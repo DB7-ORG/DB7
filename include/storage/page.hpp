@@ -61,9 +61,8 @@ private:
   PageIdentifier id_;                  // 8 bytes
   std::atomic<VersionPtr *> versions_; // 8 bytes
   byte *data_;                         // 8 bytes
+  shared::WaitList waiters_;           // 8 bytes
   std::atomic<flags_t> state_;         // 4 bytes
-
-  shared::WaitList waiters_;
   alignas(CACHE_LINE_SIZE) mutable shared::AdaptiveVersionLock lock_;
 
 public:
