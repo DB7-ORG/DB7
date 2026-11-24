@@ -191,7 +191,7 @@ static void BM_RandomWriteStream(benchmark::State &state) {
 
 #define DB7_POOL_BENCHMARK(fn, ...)                                                                \
   BENCHMARK(fn)                                                                                    \
-      ->ArgsProduct({{5'000} __VA_OPT__(, __VA_ARGS__)})                                           \
+      ->ArgsProduct({{12'000} __VA_OPT__(, __VA_ARGS__)})                                          \
       ->Setup(Setup)                                                                               \
       ->Teardown(Teardown)                                                                         \
       ->ThreadRange(16, 32)                                                                        \
