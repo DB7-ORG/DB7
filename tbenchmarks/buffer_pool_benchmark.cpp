@@ -96,6 +96,7 @@ static void Teardown(const benchmark::State &s) {
   vm_.reset();
   sched_.reset();
   dm_.reset();
+  db7::shared::detail::ResetQueueId();
 }
 
 static void SimulateWork(Page *page, i64 passes) {
