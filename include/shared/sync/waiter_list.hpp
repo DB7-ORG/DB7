@@ -1,42 +1,63 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 
 namespace db7::shared {
+
 struct Waiter {
   Waiter *next = nullptr;
-  void (*wake_fn)(Waiter *) = nullptr; // task: re-enqueue; thread: unblock
+  void (*wake_fn)(Waiter *) = nullptr;
   void Wake() { wake_fn(this); }
 };
 
 class WaitList {
-private:
-  static inline Waiter *const kSignaled = reinterpret_cast<Waiter *>(uintptr_t{1});
-  std::atomic<Waiter *> head_{kSignaled};
+  std::atomic<Waiter *> head_{nullptr}; // nullptr = empty. No sentinel, no Reset.
 
 public:
-  // The operation owner calls this BEFORE publishing "in progress".
-  void Reset() { head_.store(nullptr, std::memory_order_relaxed); }
-
-  // Returns false if already signaled: don't park, just continue.
-  bool TryPark(Waiter *w) {
-    Waiter *h = head_.load(std::memory_order_acquire);
+  void Push(Waiter *w) {
+    Waiter *h = head_.load(std::memory_order_relaxed);
     do {
-      if (h == kSignaled) return false;
       w->next = h;
     } while (
-        !head_.compare_exchange_weak(h, w, std::memory_order_release, std::memory_order_acquire));
-    return true;
+        !head_.compare_exchange_weak(h, w, std::memory_order_seq_cst, std::memory_order_relaxed));
   }
 
   void Signal() {
-    Waiter *w = head_.exchange(kSignaled, std::memory_order_acq_rel);
+    if (head_.load(std::memory_order_seq_cst) == nullptr) return; // fast path: nobody parked
+    Waiter *w = head_.exchange(nullptr, std::memory_order_seq_cst);
     while (w) {
-      Waiter *next = w->next; // read BEFORE Wake: the waker relinks w into the ready queue
+      Waiter *next = w->next;
       w->Wake();
       w = next;
     }
   }
 };
+
+struct BlockingWaiter : Waiter {
+  std::mutex m;
+  std::condition_variable cv;
+  bool signaled = false;
+
+  BlockingWaiter() {
+    wake_fn = [](Waiter *w) {
+      auto *t = static_cast<BlockingWaiter *>(w);
+      std::lock_guard lk(t->m);
+      t->signaled = true;
+      t->cv.notify_one();
+    };
+  }
+};
+
+inline thread_local BlockingWaiter tls_waiter;
+
+template <class ParkFn>
+inline void BlockOn(ParkFn park) {
+  BlockingWaiter &w = tls_waiter;
+  if (!park(&w)) return;
+  std::unique_lock lk(w.m);
+  w.cv.wait(lk, [&] { return w.signaled; });
+  w.signaled = false;
+}
 
 } // namespace db7::shared

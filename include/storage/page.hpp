@@ -64,8 +64,6 @@ private:
   std::atomic<flags_t> state_;         // 4 bytes
 
   shared::WaitList waiters_;
-  alignas(CACHE_LINE_SIZE) mutable std::mutex latch_; // ~56 bytes typically
-  mutable std::condition_variable io_cv_;
   alignas(CACHE_LINE_SIZE) mutable shared::AdaptiveVersionLock lock_;
 
 public:
@@ -222,31 +220,30 @@ public:
    * Channel
    */
 
-  // void SignalIO() {
-  //   DB7_ASSERT(IsIOInProgress(), "Io in progress not set");
-  //   ClearIOInProgress();
-  //   waiters_.Signal();
-  // }
-
-  // void SignalWrite() {
-  //   DB7_ASSERT(IsWriteInProgress(), "write in progress not set");
-  //   ClearWriteInProgress();
-  //   waiters_.Signal();
-  // }
-
-  // void NotifyIO() { // TODO lockfree
-  //   waiters_.Signal();
-  // }
-
-  bool WaitIO(shared::Waiter *obj) {
-    if (!IsIOInProgress()) { return; }
-    return waiters_.TryPark(obj);
+  void SignalIO() {
+    DB7_ASSERT(IsIOInProgress(), "Io in progress not set");
+    ClearIOInProgress();
+    waiters_.Signal();
   }
 
-  void WaitWrite(shared::Waiter *obj) {
-    if (!IsIOOrWriteInProgress()) return;
-    return waiters_.TryPark(obj);
+  void SignalWrite() {
+    DB7_ASSERT(IsWriteInProgress(), "write in progress not set");
+    ClearWriteInProgress();
+    waiters_.Signal();
   }
+
+  void NotifyIO() { waiters_.Signal(); }
+
+  bool Park(shared::Waiter *w, u32 mask) {
+    if (!(state_.load(std::memory_order_seq_cst) & mask)) return false;
+    waiters_.Push(w);
+    if (!(state_.load(std::memory_order_seq_cst) & mask))
+      waiters_.Signal(); // completed while we were pushing; it may have missed us
+    return true;
+  }
+
+  bool WaitIO(shared::Waiter *w) { return Park(w, kIOInProgressFlag); }
+  bool WaitWrite(shared::Waiter *w) { return Park(w, kIOInProgressFlag | kWriteInProgressFlag); }
 
   bool IsIOOrWriteInProgress() const {
     return state_.load() & (kIOInProgressFlag | kWriteInProgressFlag);
@@ -254,35 +251,10 @@ public:
 
   // TODO remove this //////////////////////////////////////////////
   void WaitIO() {
-    if (!IsIOInProgress()) { return; }
-
-    std::unique_lock lk(latch_);
-    io_cv_.wait(lk, [&] { return !IsIOInProgress(); });
+    while (IsIOInProgress()) shared::BlockOn([&](auto *w) { return WaitIO(w); });
   }
-
   void WaitWrite() {
-    if (!IsIOOrWriteInProgress()) return;
-    std::unique_lock lk(latch_);
-    io_cv_.wait(lk, [&] { return !IsIOOrWriteInProgress(); });
-  }
-
-  void SignalIO() {
-    DB7_ASSERT(IsIOInProgress(), "Io in progress not set");
-    ClearIOInProgress();
-    { std::unique_lock lk(latch_); }
-    io_cv_.notify_all();
-  }
-
-  void SignalWrite() {
-    DB7_ASSERT(IsWriteInProgress(), "write in progress not set");
-    ClearWriteInProgress();
-    { std::unique_lock lk(latch_); }
-    io_cv_.notify_all();
-  }
-
-  void NotifyIO() {
-    { std::unique_lock lk(latch_); }
-    io_cv_.notify_all();
+    while (IsIOOrWriteInProgress()) shared::BlockOn([&](auto *w) { return WaitWrite(w); });
   }
   ////////////////////////////////////////////////
 };
