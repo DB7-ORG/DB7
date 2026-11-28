@@ -79,5 +79,6 @@ public:
 static_assert(sizeof(void *) == 8);
 static_assert(sizeof(VarlenEntry) == 16 && alignof(VarlenEntry) == 8);
 static_assert(sizeof(VarlenEntry) == SizeOf(type_id::VARCHAR), "Entry size mismatch");
+static_assert(sizeof(VarlenEntry) == SizeOf(PhysicalType::STRING), "Entry size mismatch");
 
 } // namespace db7::storage

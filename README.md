@@ -93,11 +93,11 @@ online index creation:
 # Buffer pool scheduling mechanism:
 
 - TODO remove this
-- parking lot for pages
 
 # Execution
 
 - read some papers about vectorization and compilation
+- // TODO type_id seperate logical and physical types
 
 # Papers
 
