@@ -52,3 +52,4 @@ perf.*
 specs/**/*.old
 specs/**/*.tlc
 specs/**/states
+obj/
