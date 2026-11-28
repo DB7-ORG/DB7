@@ -10,7 +10,7 @@ endif
 MAKEFLAGS += --no-print-directory
 
 
-CXX = clang++
+CXX = clang++-22
 CC = gcc
 BASE_CXXFLAGS = -std=c++20 -Iinclude -Isrc -march=native -Wall -Wextra \
         -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-return-type
@@ -35,7 +35,7 @@ TPDE_DIR   := include/third_party/tpde
 TPDE_BUILD := obj/tpde
 TPDE_STAMP := $(TPDE_BUILD)/.built
 
-BASE_CXXFLAGS += -isystem $(shell $(LLVM_CONFIG) --includedir) \
+BASE_CXXFLAGS += -idirafter $(shell $(LLVM_CONFIG) --includedir) \
                  -isystem $(TPDE_DIR)/tpde-llvm/include
 LDFLAGS += $(shell $(LLVM_CONFIG) --ldflags --link-shared --libs core) \
            -Wl,-rpath,$(shell $(LLVM_CONFIG) --libdir)
@@ -135,10 +135,12 @@ clean-force:
 	$(MAKE) -C $(PG_QUERY_DIR) clean
 
 install:
-	sudo apt install -y liburing-dev libxxhash-dev libfmt-dev build-essential libjemalloc-dev libutf8proc-dev libgtest-dev lld cmake llvm-22-dev
+	sudo apt install -y liburing-dev libxxhash-dev libfmt-dev build-essential libjemalloc-dev \
+	libutf8proc-dev libgtest-dev lld cmake llvm-22-dev
 
 format:
-	find src include tests \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' \)   -not -path '*/third_party/*' -print0 | xargs -0 clang-format -i
+	find src include tests \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' \)  \
+	-not -path '*/third_party/*' -print0 | xargs -0 clang-format -i
 
 .PHONY: all clean clean-force run install test run-test clean-test format
 
