@@ -23,6 +23,7 @@
 #include "parser/pg_node.hpp"
 #include "shared/types/sql_type_defs.hpp"
 
+#include <cstring>
 #include <fmt/format.h>
 #include <unordered_set>
 
@@ -224,6 +225,17 @@ std::unique_ptr<AbstractExpression> PostgresParser::ExprTransform(ParseResult *p
     expr = NullTestTransform(parse_result, reinterpret_cast<NullTest *>(node));
     break;
   }
+  case T_CoalesceExpr: {
+    auto *coalesce = reinterpret_cast<CoalesceExpr *>(node);
+    std::vector<std::unique_ptr<AbstractExpression>> args;
+    for (int i = 0; i < list_length(coalesce->args); i++) {
+      args.emplace_back(
+          ExprTransform(parse_result, static_cast<Node *>(list_nth(coalesce->args, i)), nullptr));
+    }
+    expr = std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_COALESCE,
+                                                SqlType(SqlTypeId::Invalid), std::move(args));
+    break;
+  }
   case T_ParamRef: {
     expr = ParamRefTransform(parse_result, reinterpret_cast<ParamRef *>(node));
     break;
@@ -352,9 +364,58 @@ std::unique_ptr<AbstractExpression> PostgresParser::AExprTransform(ParseResult *
       auto in_expr = std::make_unique<ComparisonExpression>(target_type, std::move(children));
       std::vector<std::unique_ptr<AbstractExpression>> in_child;
       in_child.emplace_back(std::move(in_expr));
-      return std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT,
-                                                  SqlType(SqlTypeId::Invalid), std::move(in_child));
+      return std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT, SqlType(SqlTypeId::Invalid),
+                                                  std::move(in_child));
     }
+  } else if (root->kind == AEXPR_NOT_DISTINCT) {
+    // a IS NOT DISTINCT FROM b == NOT (a IS DISTINCT FROM b). Postgres names
+    // it "=", but plain = is wrong for NULLs: NULL IS NOT DISTINCT FROM NULL is TRUE.
+    std::vector<std::unique_ptr<AbstractExpression>> distinct_children;
+    distinct_children.emplace_back(ExprTransform(parse_result, root->lexpr, nullptr));
+    distinct_children.emplace_back(ExprTransform(parse_result, root->rexpr, nullptr));
+    std::vector<std::unique_ptr<AbstractExpression>> not_child;
+    not_child.emplace_back(std::make_unique<ComparisonExpression>(
+        ExpressionType::COMPARE_IS_DISTINCT_FROM, std::move(distinct_children)));
+    return std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT,
+                                                SqlType(SqlTypeId::Boolean), std::move(not_child));
+  } else if (root->kind == AEXPR_NULLIF) {
+    // NULLIF(a, b) is also named "=" by Postgres; it is not a comparison
+    target_type = ExpressionType::OPERATOR_NULL_IF;
+    children.emplace_back(ExprTransform(parse_result, root->lexpr, nullptr));
+    children.emplace_back(ExprTransform(parse_result, root->rexpr, nullptr));
+  } else if (root->kind == AEXPR_BETWEEN || root->kind == AEXPR_NOT_BETWEEN) {
+    // x BETWEEN lo AND hi     -> x >= lo AND x <= hi
+    // x NOT BETWEEN lo AND hi -> x < lo OR x > hi
+    const bool negated = root->kind == AEXPR_NOT_BETWEEN;
+    auto *bounds = reinterpret_cast<List *>(root->rexpr);
+    auto value = ExprTransform(parse_result, root->lexpr, nullptr);
+    auto compare = [&](ExpressionType type, std::unique_ptr<AbstractExpression> lhs, Node *rhs) {
+      std::vector<std::unique_ptr<AbstractExpression>> cmp_children;
+      cmp_children.emplace_back(std::move(lhs));
+      cmp_children.emplace_back(ExprTransform(parse_result, rhs, nullptr));
+      return std::make_unique<ComparisonExpression>(type, std::move(cmp_children));
+    };
+    std::vector<std::unique_ptr<AbstractExpression>> parts;
+    parts.emplace_back(compare(negated ? ExpressionType::COMPARE_LESS_THAN
+                                       : ExpressionType::COMPARE_GREATER_THAN_OR_EQUAL_TO,
+                               value->Copy(), static_cast<Node *>(linitial(bounds))));
+    parts.emplace_back(compare(negated ? ExpressionType::COMPARE_GREATER_THAN
+                                       : ExpressionType::COMPARE_LESS_THAN_OR_EQUAL_TO,
+                               std::move(value), static_cast<Node *>(lsecond(bounds))));
+    return std::make_unique<ConjunctionExpression>(
+        negated ? ExpressionType::CONJUNCTION_OR : ExpressionType::CONJUNCTION_AND,
+        std::move(parts));
+  } else if (root->kind == AEXPR_OP && root->lexpr == nullptr) {
+    // prefix operator. Postgres already folds -5 into a constant, but -a
+    // arrives as "-" with no left operand.
+    const char *name = strVal(llast(root->name));
+    auto operand = ExprTransform(parse_result, root->rexpr, nullptr);
+    if (std::strcmp(name, "+") == 0) return operand; // +a is just a
+    if (std::strcmp(name, "-") != 0) {
+      throw PARSER_EXCEPTION(std::string("AExprTransform: unsupported prefix operator ") + name);
+    }
+    target_type = ExpressionType::OPERATOR_UNARY_MINUS;
+    children.emplace_back(std::move(operand));
   } else {
     const char *name = strVal(llast(root->name));
     target_type = StringToExpressionType(name);
@@ -373,7 +434,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::AExprTransform(ParseResult *
   case ExpressionType::OPERATOR_NOT:
   case ExpressionType::OPERATOR_IS_NULL:
   case ExpressionType::OPERATOR_IS_NOT_NULL:
-  case ExpressionType::OPERATOR_EXISTS: {
+  case ExpressionType::OPERATOR_EXISTS:
+  case ExpressionType::OPERATOR_NULL_IF: {
     return std::make_unique<OperatorExpression>(target_type, SqlType(SqlTypeId::Invalid),
                                                 std::move(children));
   }
@@ -420,8 +482,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::BoolExprTransform(ParseResul
     break;
   }
   case NOT_EXPR: {
-    result = std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT,
-                                                  SqlType(SqlTypeId::Invalid), std::move(children));
+    result = std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT, SqlType(SqlTypeId::Invalid),
+                                                  std::move(children));
     break;
   }
   default: {
@@ -625,8 +687,9 @@ std::unique_ptr<AbstractExpression> PostgresParser::SubqueryExprTransform(ParseR
   }
   case EXISTS_SUBLINK: {
     children.emplace_back(std::move(subquery_expr));
-    result = std::make_unique<OperatorExpression>(
-        ExpressionType::OPERATOR_EXISTS, SqlType(SqlTypeId::Boolean, false), std::move(children));
+    result = std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_EXISTS,
+                                                  SqlType(SqlTypeId::Boolean, false),
+                                                  std::move(children));
     break;
   }
   case EXPR_SUBLINK: {
@@ -713,8 +776,14 @@ std::unique_ptr<AbstractExpression> PostgresParser::ValueTransform(ParseResult *
 
   case T_String: {
     auto string_val = ValueUtil::CreateStringVal(std::string_view{strVal(&root->val)});
-    return std::make_unique<ConstantValueExpression>(
-        SqlType(SqlTypeId::Varchar, false), string_val.first, std::move(string_val.second));
+    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Varchar, false),
+                                                     string_val.first,
+                                                     std::move(string_val.second));
+  }
+
+  case T_Boolean: { // TRUE / FALSE (their own node kind since Postgres 15)
+    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Boolean, false),
+                                                     BoolVal(root->val.boolval.boolval));
   }
 
   case T_Float: {
@@ -1452,9 +1521,10 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
     }
   }
 
-  auto result = std::make_unique<ColumnDefinition>(root->colname, datatype, is_primary, is_not_null,
-                                                   is_unique, default_expr, check_expr, varlen,
-                                                   precision, scale);
+  auto result =
+      std::make_unique<ColumnDefinition>(root->colname, datatype, is_primary, is_not_null,
+                                         is_unique, default_expr, check_expr, varlen, precision,
+                                         scale);
 
   return {std::move(result), std::move(foreign_keys)};
 }

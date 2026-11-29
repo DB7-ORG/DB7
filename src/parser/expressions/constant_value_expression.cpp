@@ -259,10 +259,12 @@ std::string ConstantValueExpression::ToString() const {
   switch (type.id) {
   case SqlTypeId::Boolean: return GetBoolVal().val_ ? "true" : "false";
 
+  // Integer stores a u64: signed types must be printed as signed, or -5
+  // shows up as 18446744073709551611
   case SqlTypeId::TinyInt:
   case SqlTypeId::SmallInt:
   case SqlTypeId::Integer:
-  case SqlTypeId::BigInt:
+  case SqlTypeId::BigInt: return std::to_string(static_cast<i64>(GetInteger().val_));
   case SqlTypeId::UTinyInt:
   case SqlTypeId::USmallInt:
   case SqlTypeId::UInteger:
