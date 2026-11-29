@@ -3,9 +3,11 @@
 #include "execution/codegen/values/value.hpp"
 #include "shared/macro_helper.hpp"
 #include "shared/number_util.hpp"
-#include "shared/pointers/optional_ptr.hpp"
 #include "shared/types/sql_type_defs.hpp"
 #include "shared/types/type_defs.hpp"
+
+#include <optional>
+#include <span>
 
 namespace db7::execution {
 
@@ -239,6 +241,30 @@ SqlValue Operators::IsNull(Codegen &cg, const SqlValue &a) {
   CodeBuilder &cb = cg.CodeBuilder();
   Value<bool> res = a.Null() ? *a.Null() : Value<bool>(cb, false);
   return SqlValue(SqlType{SqlTypeId::Boolean, false}, res.ir(), std::nullopt);
+}
+
+// COALESCE(x0, x1, ..., xn): first non-NULL argument. The binder has cast all
+// arguments to the common result type.
+SqlValue Operators::Coalesce(Codegen &cg, std::span<const SqlValue> args, const SqlType &result) {
+  DB7_ASSERT(!args.empty(), "COALESCE needs at least one argument");
+  CodeBuilder &cb = cg.CodeBuilder();
+
+  // Running result: the first non-NULL argument seen so far.
+  IRValue value = args[0].IR();
+  std::optional<Value<bool>> null = args[0].Null();
+
+  // Stop once the running result can't be NULL: later arguments can never win.
+  for (size_t i = 1; i < args.size() && null; i++) {
+    value = cb.Select(null->ir(), args[i].IR(), value); // all NULL so far ? x_i : keep
+    if (args[i].Null())
+      null = *null & *args[i].Null(); // still NULL only if x_i is NULL too
+    else
+      null = std::nullopt; // x_i is never NULL: result never is
+  }
+
+  SqlType type = result;
+  type.nullable = null.has_value();
+  return SqlValue(type, value, null);
 }
 
 Value<bool> Operators::IsTrue(CodeBuilder &cb, const SqlValue &v) {

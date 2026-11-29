@@ -77,4 +77,8 @@ struct SqlType {
   }
 };
 
+enum class ArithOp { Add, Sub, Mul, Div, Mod };
+
+enum class CmpOp { Eq, Ne, Lt, Le, Gt, Ge };
+
 } // namespace db7

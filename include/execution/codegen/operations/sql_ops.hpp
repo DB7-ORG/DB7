@@ -9,9 +9,6 @@
 
 namespace db7::execution {
 
-enum class ArithOp { Add, Sub, Mul, Div, Mod };
-enum class CmpOp { Eq, Ne, Lt, Le, Gt, Ge };
-
 class Operators {
 private:
   template <class F>
@@ -63,7 +60,7 @@ public:
   static SqlValue Or(Codegen &cg, const SqlValue &a, const SqlValue &b);
   static SqlValue Not(Codegen &cg, const SqlValue &a);
   static SqlValue IsNull(Codegen &cg, const SqlValue &a); // never NULL itself
-  static SqlValue Coalesce(Codegen &cg, const SqlValue &a, const SqlValue &b);
+  static SqlValue Coalesce(Codegen &cg, std::span<const SqlValue> args, const SqlType &result);
 
   // bridge to machine-level control flow (WHERE semantics: NULL -> false)
   static Value<bool> IsTrue(CodeBuilder &cb, const SqlValue &v);
