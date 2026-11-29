@@ -18,6 +18,23 @@
 
 namespace db7::parser {
 
+// SqlType is a struct now, not an enum: serialize it field by field.
+static nlohmann::json SqlTypeToJson(const SqlType &t) {
+  nlohmann::json j;
+  j["id"] = static_cast<int>(t.id);
+  j["nullable"] = t.nullable;
+  j["precision"] = t.precision;
+  j["scale"] = t.scale;
+  return j;
+}
+
+static SqlType SqlTypeFromJson(const nlohmann::json &j) {
+  SqlType t(static_cast<SqlTypeId>(j.at("id").get<int>()), j.at("nullable").get<bool>());
+  t.precision = j.at("precision").get<u8>();
+  t.scale = j.at("scale").get<u8>();
+  return t;
+}
+
 nlohmann::json AliasType::ToJson() const {
   nlohmann::json j;
   j["name"] = name_;
@@ -43,7 +60,7 @@ void AbstractExpression::SetMutableStateForCopy(const AbstractExpression &copy_e
 hash_t AbstractExpression::Hash() const {
   hash_t hash = HashUtil::Hash(expression_type_);
   for (const auto &child : children_) { hash = HashUtil::CombineHashes(hash, child->Hash()); }
-  hash = HashUtil::CombineHashes(hash, HashUtil::Hash(return_value_type_));
+  hash = HashUtil::CombineHashes(hash, HashSqlType(return_value_type_));
   hash = HashUtil::CombineHashes(hash, HashUtil::Hash(expression_name_));
   hash = HashUtil::CombineHashes(hash, std::hash<AliasType>{}(alias_));
   hash = HashUtil::CombineHashes(hash, HashUtil::Hash(depth_));
@@ -63,7 +80,7 @@ bool AbstractExpression::operator==(const AbstractExpression &rhs) const {
   if (children_.size() != rhs.children_.size()) return false;
   for (size_t i = 0; i < children_.size(); i++)
     if (*(children_[i]) != *(rhs.children_[i])) return false;
-  return return_value_type_ == rhs.return_value_type_;
+  return SqlType::SameType(return_value_type_, rhs.return_value_type_);
 }
 
 std::vector<ManagedPointer<AbstractExpression>> AbstractExpression::GetChildren() const {
@@ -86,7 +103,7 @@ nlohmann::json AbstractExpression::ToJson() const {
   j["alias"] = alias_.GetName();
   j["depth"] = depth_;
   j["has_subquery"] = has_subquery_;
-  j["return_value_type"] = return_value_type_;
+  j["return_value_type"] = SqlTypeToJson(return_value_type_);
   std::vector<nlohmann::json> children_json;
   children_json.reserve(children_.size());
   for (const auto &child : children_) { children_json.emplace_back(child->ToJson()); }
@@ -101,7 +118,7 @@ AbstractExpression::FromJson(const nlohmann::json &j) {
   expression_type_ = ExpressionTypeFromString(j.at("expression_type").get<std::string>());
   expression_name_ = j.at("expression_name").get<std::string>();
   alias_ = parser::AliasType(j.at("alias").get<std::string>());
-  return_value_type_ = j.at("return_value_type").get<type_id>();
+  return_value_type_ = SqlTypeFromJson(j.at("return_value_type"));
   depth_ = j.at("depth").get<int>();
   has_subquery_ = j.at("has_subquery").get<bool>();
 

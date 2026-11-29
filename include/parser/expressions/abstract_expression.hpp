@@ -3,6 +3,7 @@
 #include "binder/sql_node_visitor.hpp"
 #include "common.hpp"
 #include "parser/expression_defs.hpp"
+#include "shared/hash_util.hpp"
 #include "shared/json/json_util.hpp"
 #include "shared/managed_pointer.hpp"
 #include "shared/types/sql_type_defs.hpp"
@@ -12,6 +13,16 @@
 #include <vector>
 
 namespace db7::parser {
+
+/**
+ * Hash of an expression's SqlType. Nullability is a derived property, so like
+ * SqlType::SameType this ignores it: types that compare equal hash equally.
+ */
+inline hash_t HashSqlType(const SqlType &t) {
+  hash_t hash = HashUtil::Hash(static_cast<int>(t.id));
+  hash = HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<int>(t.precision)));
+  return HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<int>(t.scale)));
+}
 /**
  * Type to represent aliases. This was added to account for the fact that you
  * can have duplicate aliases in queries that still need to have distinguishable

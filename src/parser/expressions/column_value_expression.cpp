@@ -16,7 +16,7 @@ std::unique_ptr<AbstractExpression> ColumnValueExpression::Copy() const {
 
 hash_t ColumnValueExpression::Hash() const {
   hash_t hash = HashUtil::Hash(GetExpressionType());
-  hash = HashUtil::CombineHashes(hash, HashUtil::Hash(GetReturnValueType()));
+  hash = HashUtil::CombineHashes(hash, HashSqlType(GetReturnValueType()));
   hash = HashUtil::CombineHashes(hash, std::hash<parser::AliasType>{}(table_alias_));
   hash = HashUtil::CombineHashes(hash, HashUtil::Hash(column_name_));
   hash = HashUtil::CombineHashes(hash, HashUtil::Hash(database_oid_));
@@ -28,7 +28,7 @@ hash_t ColumnValueExpression::Hash() const {
 
 bool ColumnValueExpression::operator==(const AbstractExpression &rhs) const {
   if (GetExpressionType() != rhs.GetExpressionType()) return false;
-  if (GetReturnValueType() != rhs.GetReturnValueType()) return false;
+  if (!SqlType::SameType(GetReturnValueType(), rhs.GetReturnValueType())) return false;
 
   auto const &other = dynamic_cast<const ColumnValueExpression &>(rhs);
   if (GetColumnName() != other.GetColumnName()) return false;

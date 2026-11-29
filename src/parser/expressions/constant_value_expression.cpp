@@ -2,7 +2,10 @@
 #include "parser/expressions/value_util.hpp"
 #include "shared/types/sql_type_defs.hpp"
 
+#include <cmath>
+#include <limits>
 #include <fmt/format.h>
+#include <stdexcept>
 
 namespace db7::parser {
 
@@ -177,7 +180,10 @@ hash_t ConstantValueExpression::Hash() const {
 
   case SqlTypeId::Double: {
     double d = Peek<double>();
-    if (d == 0.0) d = 0.0; // -0.0 == 0.0, so they must hash equally
+    // equal values must hash equally: -0.0 == 0.0, and operator== treats all
+    // NaNs as equal, whatever their bit pattern
+    if (d == 0.0) d = 0.0;
+    else if (std::isnan(d)) d = std::numeric_limits<double>::quiet_NaN();
     return HashUtil::CombineHashes(hash, HashUtil::Hash(d));
   }
 
@@ -188,9 +194,10 @@ hash_t ConstantValueExpression::Hash() const {
         GetReturnValueType().precision <= 18 ? Peek<Decimal64>().Hash() : Peek<Decimal128>().Hash();
     return HashUtil::CombineHashes(hash, h);
   }
-    // case SqlTypeId::Date: return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<date_t>()));
-    // case SqlTypeId::Timestamp: return HashUtil::CombineHashes(hash,
-    // HashUtil::Hash(Peek<timestamp_t>()));
+  // no DateVal / TimestampVal yet: a DATE / TIMESTAMP constant can only be NULL,
+  // which returned above
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp: break;
 
   case SqlTypeId::Varchar:
   case SqlTypeId::Varbinary:
@@ -234,9 +241,8 @@ bool ConstantValueExpression::operator==(const AbstractExpression &other) const 
     return type.precision <= 18 ? Peek<Decimal64>() == other_cve.Peek<Decimal64>()
                                 : Peek<Decimal128>() == other_cve.Peek<Decimal128>();
 
-    // case SqlTypeId::Date: return Peek<Date>() == other_cve.Peek<Date>();
-    // case SqlTypeId::Timestamp:
-    //   return Peek<execution::sql::Timestamp>() == other_cve.Peek<execution::sql::Timestamp>();
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp: break; // only NULL possible, see Hash()
 
   case SqlTypeId::Varchar:
   case SqlTypeId::Varbinary: return Peek<std::string_view>() == other_cve.Peek<std::string_view>();
@@ -270,8 +276,8 @@ std::string ConstantValueExpression::ToString() const {
     return std::to_string(scaled / std::pow(10.0, type.scale));
   }
 
-    // case SqlTypeId::Date: return Peek<execution::sql::Date>().ToString();
-    // case SqlTypeId::Timestamp: return Peek<execution::sql::Timestamp>().ToString();
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp: break; // only NULL possible, see Hash()
 
   case SqlTypeId::Varchar:
   case SqlTypeId::Varbinary: return std::string(Peek<std::string_view>());
@@ -280,59 +286,71 @@ std::string ConstantValueExpression::ToString() const {
   }
   DB7_UNREACHABLE();
 }
-ConstantValueExpression ConstantValueExpression::FromString(const std::string &val,
-                                                            SqlType type_id) {
-  if (val.empty()) return ConstantValueExpression(type_id);
-  switch (type_id) {
-  case type_id::BOOLEAN: {
-    return ConstantValueExpression(type_id, BoolVal(std::stoi(val) != 0));
+ConstantValueExpression ConstantValueExpression::FromString(const std::string &val, SqlType type) {
+  if (val.empty()) return ConstantValueExpression(type);
+
+  switch (type.id) {
+  case SqlTypeId::Boolean: return ConstantValueExpression(type, BoolVal(std::stoi(val) != 0));
+
+  case SqlTypeId::TinyInt:
+  case SqlTypeId::SmallInt:
+  case SqlTypeId::Integer:
+  case SqlTypeId::BigInt:
+  case SqlTypeId::UTinyInt:
+  case SqlTypeId::USmallInt:
+  case SqlTypeId::UInteger:
+  case SqlTypeId::UBigInt: return ConstantValueExpression(type, Integer(std::stoll(val)));
+
+  case SqlTypeId::Double: return ConstantValueExpression(type, Real(std::stod(val)));
+
+  case SqlTypeId::Decimal: {
+    // "12.34" with scale 2 -> 1234 (simple: exact up to ~15 significant digits)
+    const auto scaled = std::llround(std::stod(val) * std::pow(10.0, type.scale));
+    return ConstantValueExpression(type, DecimalVal(static_cast<i64>(scaled)));
   }
-  case type_id::TINYINT:
-  case type_id::SMALLINT:
-  case type_id::INTEGER:
-  case type_id::BIGINT: {
-    return ConstantValueExpression(type_id, Integer(std::stoll(val)));
-  }
-  case type_id::DOUBLE: {
-    return ConstantValueExpression(type_id, Real(std::stod(val)));
-  }
-  case type_id::VARCHAR:
-  case type_id::VARBINARY: {
+
+  case SqlTypeId::Varchar:
+  case SqlTypeId::Varbinary: {
     auto string_val = ValueUtil::CreateStringVal(val);
-    return ConstantValueExpression(type_id, string_val.first, std::move(string_val.second));
+    return ConstantValueExpression(type, string_val.first, std::move(string_val.second));
   }
-  default: __builtin_unreachable();
+
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp:
+    throw std::runtime_error("DATE / TIMESTAMP constants are not supported yet");
+
+  case SqlTypeId::Invalid: break;
   }
+  DB7_UNREACHABLE();
 }
 
 nlohmann::json ConstantValueExpression::ToJson() const {
   nlohmann::json j = AbstractExpression::ToJson();
+  if (IsNull()) return j;
 
-  if (!IsNull()) {
-    switch (return_value_type_) {
-    case type_id::BOOLEAN: {
-      j["value"] = Peek<bool>();
-      break;
-    }
-    case type_id::TINYINT:
-    case type_id::SMALLINT:
-    case type_id::INTEGER:
-    case type_id::BIGINT: {
-      j["value"] = Peek<i64>();
-      break;
-    }
-    case type_id::DOUBLE: {
-      j["value"] = Peek<double>();
-      break;
-    }
-    case type_id::VARCHAR:
-    case type_id::VARBINARY: {
-      std::string val{Peek<std::string_view>()};
-      j["value"] = val;
-      break;
-    }
-    default: __builtin_unreachable();
-    }
+  switch (return_value_type_.id) {
+  case SqlTypeId::Boolean: j["value"] = Peek<bool>(); break;
+
+  case SqlTypeId::TinyInt:
+  case SqlTypeId::SmallInt:
+  case SqlTypeId::Integer:
+  case SqlTypeId::BigInt:
+  case SqlTypeId::UTinyInt:
+  case SqlTypeId::USmallInt:
+  case SqlTypeId::UInteger:
+  case SqlTypeId::UBigInt: j["value"] = Peek<i64>(); break;
+
+  case SqlTypeId::Double: j["value"] = Peek<double>(); break;
+
+  // the stored integer, exact; the scale comes back with the type
+  case SqlTypeId::Decimal: j["value"] = static_cast<i64>(Peek<Decimal64>()); break;
+
+  case SqlTypeId::Varchar:
+  case SqlTypeId::Varbinary: j["value"] = std::string(Peek<std::string_view>()); break;
+
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp: // no DateVal / TimestampVal yet: only NULL exists
+  case SqlTypeId::Invalid: DB7_UNREACHABLE();
   }
   return j;
 }
@@ -343,41 +361,42 @@ ConstantValueExpression::FromJson(const nlohmann::json &j) {
   auto e1 = AbstractExpression::FromJson(j);
   exprs.insert(exprs.end(), std::make_move_iterator(e1.begin()), std::make_move_iterator(e1.end()));
 
-  if (j.find("value") != j.end()) {
-    // it's not NULL
-    switch (return_value_type_) {
-    case type_id::BOOLEAN: {
-      value_ = BoolVal(j.at("value").get<bool>());
-      break;
-    }
-    case type_id::TINYINT:
-    case type_id::SMALLINT:
-    case type_id::INTEGER:
-    case type_id::BIGINT: {
-      value_ = Integer(j.at("value").get<i64>());
-      break;
-    }
-    case type_id::DOUBLE: {
-      value_ = Real(j.at("value").get<double>());
-      break;
-    }
-    case type_id::VARCHAR:
-    case type_id::VARBINARY: {
-      auto string_val = ValueUtil::CreateStringVal(j.at("value").get<std::string>());
+  if (j.find("value") == j.end()) {
+    value_ = Val(true); // NULL
+    Validate();
+    return exprs;
+  }
 
-      value_ = string_val.first;
-      buffer_ = std::move(string_val.second);
+  switch (return_value_type_.id) {
+  case SqlTypeId::Boolean: value_ = BoolVal(j.at("value").get<bool>()); break;
 
-      break;
-    }
-    default: __builtin_unreachable();
-    }
-  } else {
-    value_ = Val(true);
+  case SqlTypeId::TinyInt:
+  case SqlTypeId::SmallInt:
+  case SqlTypeId::Integer:
+  case SqlTypeId::BigInt:
+  case SqlTypeId::UTinyInt:
+  case SqlTypeId::USmallInt:
+  case SqlTypeId::UInteger:
+  case SqlTypeId::UBigInt: value_ = Integer(j.at("value").get<i64>()); break;
+
+  case SqlTypeId::Double: value_ = Real(j.at("value").get<double>()); break;
+
+  case SqlTypeId::Decimal: value_ = DecimalVal(j.at("value").get<i64>()); break;
+
+  case SqlTypeId::Varchar:
+  case SqlTypeId::Varbinary: {
+    auto string_val = ValueUtil::CreateStringVal(j.at("value").get<std::string>());
+    value_ = string_val.first;
+    buffer_ = std::move(string_val.second);
+    break;
+  }
+
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp: // see ToJson
+  case SqlTypeId::Invalid: DB7_UNREACHABLE();
   }
 
   Validate();
-
   return exprs;
 }
 
@@ -387,21 +406,21 @@ void ConstantValueExpression::Accept(ManagedPointer<binder::SqlNodeVisitor> v) {
 
 DEFINE_JSON_BODY_DECLARATIONS(ConstantValueExpression);
 
-template ConstantValueExpression::ConstantValueExpression(const type_id type, const Val value);
-template ConstantValueExpression::ConstantValueExpression(const type_id type, const BoolVal value);
-template ConstantValueExpression::ConstantValueExpression(const type_id type, const Integer value);
-template ConstantValueExpression::ConstantValueExpression(const type_id type, const Real value);
-template ConstantValueExpression::ConstantValueExpression(const type_id type,
+template ConstantValueExpression::ConstantValueExpression(const SqlType type, const Val value);
+template ConstantValueExpression::ConstantValueExpression(const SqlType type, const BoolVal value);
+template ConstantValueExpression::ConstantValueExpression(const SqlType type, const Integer value);
+template ConstantValueExpression::ConstantValueExpression(const SqlType type, const Real value);
+template ConstantValueExpression::ConstantValueExpression(const SqlType type,
                                                           const DecimalVal value);
-template ConstantValueExpression::ConstantValueExpression(const type_id type,
+template ConstantValueExpression::ConstantValueExpression(const SqlType type,
                                                           const StringVal value);
 
-template void ConstantValueExpression::SetValue(const type_id type, const Val value);
-template void ConstantValueExpression::SetValue(const type_id type, const BoolVal value);
-template void ConstantValueExpression::SetValue(const type_id type, const Integer value);
-template void ConstantValueExpression::SetValue(const type_id type, const Real value);
-template void ConstantValueExpression::SetValue(const type_id type, const DecimalVal value);
-template void ConstantValueExpression::SetValue(const type_id type, const StringVal value);
+template void ConstantValueExpression::SetValue(const SqlType type, const Val value);
+template void ConstantValueExpression::SetValue(const SqlType type, const BoolVal value);
+template void ConstantValueExpression::SetValue(const SqlType type, const Integer value);
+template void ConstantValueExpression::SetValue(const SqlType type, const Real value);
+template void ConstantValueExpression::SetValue(const SqlType type, const DecimalVal value);
+template void ConstantValueExpression::SetValue(const SqlType type, const StringVal value);
 
 template bool ConstantValueExpression::Peek() const;
 template i8 ConstantValueExpression::Peek() const;

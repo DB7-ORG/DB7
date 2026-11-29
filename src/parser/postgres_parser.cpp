@@ -233,11 +233,13 @@ std::unique_ptr<AbstractExpression> PostgresParser::ExprTransform(ParseResult *p
     break;
   }
   case T_TypeCast: {
-    expr = AExprTransform(parse_result, reinterpret_cast<A_Expr *>(node));
+    // a TypeCast node is not an A_Expr: reading it as one used garbage fields
+    expr = TypeCastTransform(parse_result, reinterpret_cast<TypeCast *>(node));
     break;
   }
   case T_Integer: {
-    expr = std::make_unique<ConstantValueExpression>(type_id::INTEGER, Integer(PgIntVal(node)));
+    expr = std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Integer, false),
+                                                     Integer(PgIntVal(node)));
     break;
   }
   default: {
@@ -350,8 +352,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::AExprTransform(ParseResult *
       auto in_expr = std::make_unique<ComparisonExpression>(target_type, std::move(children));
       std::vector<std::unique_ptr<AbstractExpression>> in_child;
       in_child.emplace_back(std::move(in_expr));
-      return std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT, type_id::INVALID,
-                                                  std::move(in_child));
+      return std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT,
+                                                  SqlType(SqlTypeId::Invalid), std::move(in_child));
     }
   } else {
     const char *name = strVal(llast(root->name));
@@ -372,7 +374,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::AExprTransform(ParseResult *
   case ExpressionType::OPERATOR_IS_NULL:
   case ExpressionType::OPERATOR_IS_NOT_NULL:
   case ExpressionType::OPERATOR_EXISTS: {
-    return std::make_unique<OperatorExpression>(target_type, type_id::INVALID, std::move(children));
+    return std::make_unique<OperatorExpression>(target_type, SqlType(SqlTypeId::Invalid),
+                                                std::move(children));
   }
   case ExpressionType::OPERATOR_CAST: {
     return TypeCastTransform(parse_result, reinterpret_cast<TypeCast *>(root));
@@ -417,8 +420,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::BoolExprTransform(ParseResul
     break;
   }
   case NOT_EXPR: {
-    result = std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT, type_id::INVALID,
-                                                  std::move(children));
+    result = std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_NOT,
+                                                  SqlType(SqlTypeId::Invalid), std::move(children));
     break;
   }
   default: {
@@ -549,7 +552,7 @@ std::unique_ptr<AbstractExpression> PostgresParser::FuncCallTransform(ParseResul
       auto *expr_node = static_cast<Node *>(list_nth(root->args, i));
       children.emplace_back(ExprTransform(parse_result, expr_node, nullptr));
     }
-    result = std::make_unique<FunctionExpression>(std::move(func_name), type_id::INVALID,
+    result = std::make_unique<FunctionExpression>(std::move(func_name), SqlType(SqlTypeId::Invalid),
                                                   std::move(children));
   } else {
     // aggregate function
@@ -583,7 +586,9 @@ std::unique_ptr<AbstractExpression> PostgresParser::NullTestTransform(ParseResul
   ExpressionType type = root->nulltesttype == IS_NULL ? ExpressionType::OPERATOR_IS_NULL
                                                       : ExpressionType::OPERATOR_IS_NOT_NULL;
 
-  return std::make_unique<OperatorExpression>(type, type_id::BOOLEAN, std::move(children));
+  // IS [NOT] NULL is never NULL itself
+  return std::make_unique<OperatorExpression>(type, SqlType(SqlTypeId::Boolean, false),
+                                              std::move(children));
 }
 
 // Postgres.ParamRef -> noisepage.ParameterValueExpression
@@ -620,8 +625,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::SubqueryExprTransform(ParseR
   }
   case EXISTS_SUBLINK: {
     children.emplace_back(std::move(subquery_expr));
-    result = std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_EXISTS, type_id::BOOLEAN,
-                                                  std::move(children));
+    result = std::make_unique<OperatorExpression>(
+        ExpressionType::OPERATOR_EXISTS, SqlType(SqlTypeId::Boolean, false), std::move(children));
     break;
   }
   case EXPR_SUBLINK: {
@@ -641,11 +646,54 @@ std::unique_ptr<AbstractExpression> PostgresParser::SubqueryExprTransform(ParseR
 // Postgres.TypeCast -> noisepage.TypeCastExpression
 std::unique_ptr<AbstractExpression> PostgresParser::TypeCastTransform(ParseResult *parse_result,
                                                                       TypeCast *root) {
-  char *type_name = strVal(llast(root->typeName->names));
-  auto type = ColumnDefinition::StrToValueType(type_name);
+  // nullable is a placeholder: a cast is NULL exactly when its argument is,
+  // which only the binder knows
+  SqlType type = TypeNameToSqlType(root->typeName, /*nullable=*/true);
   std::vector<std::unique_ptr<AbstractExpression>> children;
   children.emplace_back(ExprTransform(parse_result, root->arg, nullptr));
-  return std::make_unique<TypeCastExpression>(SqlType{type, true}, std::move(children));
+  return std::make_unique<TypeCastExpression>(type, std::move(children));
+}
+
+// TypeName.typmods -> integers, e.g. DECIMAL(10, 2) -> {10, 2}
+std::vector<int64_t> PostgresParser::TypeModifiersTransform(TypeName *type_name) {
+  std::vector<int64_t> mods;
+  for (int i = 0; i < list_length(type_name->typmods); i++) {
+    auto *node = static_cast<Node *>(list_nth(type_name->typmods, i));
+    if (nodeTag(node) != T_A_Const) {
+      ThrowUnsupported("TypeModifiersTransform", "type modifier", static_cast<int>(nodeTag(node)));
+    }
+    auto *c = reinterpret_cast<A_Const *>(node);
+    if (c->isnull || nodeTag(&c->val) != T_Integer) {
+      ThrowUnsupported("TypeModifiersTransform", "type modifier value",
+                       static_cast<int>(nodeTag(&c->val)));
+    }
+    mods.push_back(PgIntVal(&c->val));
+  }
+  return mods;
+}
+
+// DECIMAL -> (18, 3), DECIMAL(p) -> (p, 0), DECIMAL(p, s) -> (p, s).
+// Range-checked here because SqlType stores them as u8: DECIMAL(1000) would
+// otherwise silently wrap into a valid-looking precision.
+std::pair<u8, u8> PostgresParser::DecimalParams(const std::vector<int64_t> &mods) {
+  if (mods.empty()) return {18, 3};
+  const int64_t precision = mods[0];
+  const int64_t scale = mods.size() > 1 ? mods[1] : 0;
+  if (mods.size() > 2 || precision < 1 || precision > 38 || scale < 0 || scale > precision) {
+    throw PARSER_EXCEPTION("DECIMAL precision must be 1..38 and scale 0..precision");
+  }
+  return {static_cast<u8>(precision), static_cast<u8>(scale)};
+}
+
+// Postgres.TypeName -> SqlType
+SqlType PostgresParser::TypeNameToSqlType(TypeName *type_name, bool nullable) {
+  SqlType type(ColumnDefinition::StrToValueType(PgStrVal(llast(type_name->names))), nullable);
+  if (type.id == SqlTypeId::Decimal) {
+    auto [precision, scale] = DecimalParams(TypeModifiersTransform(type_name));
+    type.precision = precision;
+    type.scale = scale;
+  }
+  return type;
 }
 
 // Postgres.A_Const -> noisepage.ConstantValueExpression
@@ -653,19 +701,20 @@ std::unique_ptr<AbstractExpression> PostgresParser::ValueTransform(ParseResult *
                                                                    A_Const *root) {
   // NULL literals no longer have their own node type
   if (root->isnull) {
-    return std::make_unique<ConstantValueExpression>(type_id::INVALID, Val(true));
+    // type unknown until the binder sees where the NULL is used
+    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Invalid, true), Val(true));
   }
 
   switch (nodeTag(&root->val)) {
   case T_Integer: {
-    return std::make_unique<ConstantValueExpression>(type_id::INTEGER,
+    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Integer, false),
                                                      Integer(PgIntVal(&root->val)));
   }
 
   case T_String: {
     auto string_val = ValueUtil::CreateStringVal(std::string_view{strVal(&root->val)});
-    return std::make_unique<ConstantValueExpression>(type_id::VARCHAR, string_val.first,
-                                                     std::move(string_val.second));
+    return std::make_unique<ConstantValueExpression>(
+        SqlType(SqlTypeId::Varchar, false), string_val.first, std::move(string_val.second));
   }
 
   case T_Float: {
@@ -673,9 +722,11 @@ std::unique_ptr<AbstractExpression> PostgresParser::ValueTransform(ParseResult *
     // T_Float is also used for oversized ints, e.g. BIGINT.
     const char *str = root->val.fval.fval;
     if (std::strpbrk(str, ".eE") == nullptr) {
-      return std::make_unique<ConstantValueExpression>(type_id::BIGINT, Integer(std::stoll(str)));
+      return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::BigInt, false),
+                                                       Integer(std::stoll(str)));
     }
-    return std::make_unique<ConstantValueExpression>(type_id::DOUBLE, Real(std::stod(str)));
+    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Double, false),
+                                                     Real(std::stod(str)));
   }
 
   default: {
@@ -1335,23 +1386,18 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
                                                                         ColumnDef *root) {
   TypeName *type_name = root->typeName;
 
-  // varchar(32) -> typmods = [A_Const 32]
-  int32_t varlen = -1;
-  if (type_name->typmods != nullptr) {
-    auto *node = static_cast<Node *>(linitial(type_name->typmods));
-    if (nodeTag(node) != T_A_Const) {
-      ThrowUnsupported("ColumnDefTransform", "type modifier", static_cast<int>(nodeTag(node)));
-    }
-    auto *c = reinterpret_cast<A_Const *>(node);
-    if (c->isnull || nodeTag(&c->val) != T_Integer) {
-      ThrowUnsupported("ColumnDefTransform", "type modifier value",
-                       static_cast<int>(nodeTag(&c->val)));
-    }
-    varlen = static_cast<int32_t>(PgIntVal(&c->val));
-  }
+  // varchar(32) -> typmods = [A_Const 32], decimal(10, 2) -> [10, 2]
+  const std::vector<int64_t> mods = TypeModifiersTransform(type_name);
+  const int32_t varlen = mods.empty() ? -1 : static_cast<int32_t>(mods[0]);
 
   const char *datatype_name = PgStrVal(llast(type_name->names));
   auto datatype = ColumnDefinition::StrToDataType(datatype_name);
+
+  u8 precision = 0;
+  u8 scale = 0;
+  if (datatype == ColumnDefinition::DataType::DECIMAL) {
+    std::tie(precision, scale) = DecimalParams(mods);
+  }
 
   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
 
@@ -1407,7 +1453,8 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
   }
 
   auto result = std::make_unique<ColumnDefinition>(root->colname, datatype, is_primary, is_not_null,
-                                                   is_unique, default_expr, check_expr, varlen);
+                                                   is_unique, default_expr, check_expr, varlen,
+                                                   precision, scale);
 
   return {std::move(result), std::move(foreign_keys)};
 }

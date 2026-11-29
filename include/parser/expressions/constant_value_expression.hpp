@@ -52,7 +52,7 @@ public:
    * @param buffer StringVal might not be inlined, so take ownership of that
    * buffer
    */
-  ConstantValueExpression(type_id type, StringVal value, std::unique_ptr<byte[]> buffer);
+  ConstantValueExpression(SqlType type, StringVal value, std::unique_ptr<byte[]> buffer);
 
   /** Default constructor for deserialization. */
   ConstantValueExpression() = default;
@@ -207,10 +207,11 @@ public:
     case SqlTypeId::UBigInt: return GetInteger().is_null_;
 
     case SqlTypeId::Double: return GetReal().is_null_;
-    case SqlTypeId::Decimal:
-      return GetDecimalVal().is_null_;
-      // case SqlTypeId::Date: return GetDateVal().is_null_;
-      // case SqlTypeId::Timestamp: return GetTimestampVal().is_null_;
+    case SqlTypeId::Decimal: return GetDecimalVal().is_null_;
+
+    // no DateVal / TimestampVal yet: only NULL (a plain Val) exists, handled above
+    case SqlTypeId::Date:
+    case SqlTypeId::Timestamp: break;
 
     case SqlTypeId::Varchar:
     case SqlTypeId::Varbinary: return GetStringVal().is_null_;
@@ -237,7 +238,7 @@ public:
   std::string ToString() const;
 
   /** @return A ConstantValueExpression from input string and type. */
-  static ConstantValueExpression FromString(const std::string &val_string, type_id type_id);
+  static ConstantValueExpression FromString(const std::string &val_string, SqlType type);
 
   /**
    * @return expression serialized to json

@@ -19,7 +19,10 @@ std::unique_ptr<AbstractExpression> AggregateExpression::CopyWithChildren(
 void AggregateExpression::DeriveReturnValueType() {
   auto expr_type = this->GetExpressionType();
   switch (expr_type) {
-  case ExpressionType::AGGREGATE_COUNT: this->SetReturnValueType(type_id::INTEGER); break;
+  // COUNT is never NULL: an empty group counts 0
+  case ExpressionType::AGGREGATE_COUNT:
+    this->SetReturnValueType(SqlType(SqlTypeId::Integer, false));
+    break;
   // keep the type of the base
   case ExpressionType::AGGREGATE_MAX:
   case ExpressionType::AGGREGATE_MIN:
@@ -28,9 +31,14 @@ void AggregateExpression::DeriveReturnValueType() {
     const_cast<parser::AbstractExpression *>(this->GetChild(0).Get())->DeriveReturnValueType();
     this->SetReturnValueType(this->GetChild(0)->GetReturnValueType());
     break;
-  case ExpressionType::AGGREGATE_AVG: this->SetReturnValueType(type_id::DOUBLE); break;
+  // AVG over an empty group is NULL
+  case ExpressionType::AGGREGATE_AVG:
+    this->SetReturnValueType(SqlType(SqlTypeId::Double, true));
+    break;
   case ExpressionType::AGGREGATE_TOP_K:
-  case ExpressionType::AGGREGATE_HISTOGRAM: this->SetReturnValueType(type_id::VARBINARY); break;
+  case ExpressionType::AGGREGATE_HISTOGRAM:
+    this->SetReturnValueType(SqlType(SqlTypeId::Varbinary, true));
+    break;
   default:
     throw std::runtime_error("Not a valid aggregation expression type: " +
                              std::to_string(static_cast<int>(expr_type)));

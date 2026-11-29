@@ -153,6 +153,14 @@ private:
                                                                    SubLink *node);
   static std::unique_ptr<AbstractExpression> TypeCastTransform(ParseResult *parse_result,
                                                                TypeCast *root);
+
+  // Type names: shared by CAST and CREATE TABLE
+  /** Integer type parameters: DECIMAL(10, 2) -> {10, 2}, VARCHAR(20) -> {20} */
+  static std::vector<int64_t> TypeModifiersTransform(TypeName *type_name);
+  /** Full SQL type of a type name, including DECIMAL precision and scale */
+  static SqlType TypeNameToSqlType(TypeName *type_name, bool nullable);
+  /** DECIMAL(p, s) parameters -> {precision, scale}; plain DECIMAL -> {18, 3} */
+  static std::pair<u8, u8> DecimalParams(const std::vector<int64_t> &mods);
   static std::unique_ptr<AbstractExpression> ValueTransform(ParseResult *parse_result,
                                                             A_Const *root);
 

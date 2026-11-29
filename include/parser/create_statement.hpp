@@ -79,13 +79,16 @@ struct ColumnDefinition {
    * @param check_expr check expression
    * @param type_modifier max length of varlen, or precision of decimal
    * (atttypmod)
+   * @param precision DECIMAL precision (0 for other types)
+   * @param scale DECIMAL scale (0 for other types)
    */
   ColumnDefinition(std::string name, DataType type, bool is_primary, bool is_not_null,
                    bool is_unique, ManagedPointer<AbstractExpression> default_expr,
-                   ManagedPointer<AbstractExpression> check_expr, int32_t type_modifier)
+                   ManagedPointer<AbstractExpression> check_expr, int32_t type_modifier,
+                   u8 precision = 0, u8 scale = 0)
       : name_(std::move(name)), type_(type), is_primary_(is_primary), is_not_null_(is_not_null),
         is_unique_(is_unique), default_expr_(default_expr), check_expr_(check_expr),
-        type_modifier_(type_modifier) {}
+        type_modifier_(type_modifier), precision_(precision), scale_(scale) {}
 
   /**
    * @param str type string
@@ -268,6 +271,8 @@ struct ColumnDefinition {
     if (default_expr_ != nullptr) hash = HashUtil::CombineHashes(hash, default_expr_->Hash());
     if (check_expr_ != nullptr) hash = HashUtil::CombineHashes(hash, check_expr_->Hash());
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(type_modifier_));
+    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(precision_));
+    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(scale_));
     hash = HashUtil::CombineHashInRange(hash, fk_sources_.begin(), fk_sources_.end());
     hash = HashUtil::CombineHashInRange(hash, fk_sinks_.begin(), fk_sinks_.end());
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_sink_table_name_));
@@ -291,6 +296,7 @@ struct ColumnDefinition {
     if (is_not_null_ != rhs.is_not_null_) return false;
     if (is_unique_ != rhs.is_unique_) return false;
     if (type_modifier_ != rhs.type_modifier_) return false;
+    if (precision_ != rhs.precision_ || scale_ != rhs.scale_) return false;
     if ((!default_expr_ && rhs.default_expr_) ||
         (default_expr_ && default_expr_ != rhs.default_expr_))
       return false;
