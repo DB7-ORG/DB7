@@ -65,6 +65,16 @@ struct SqlType {
     }
     return res;
   }
+
+  inline bool IsUnsigned() const {
+    switch (id) {
+    case SqlTypeId::UTinyInt:
+    case SqlTypeId::USmallInt:
+    case SqlTypeId::UInteger:
+    case SqlTypeId::UBigInt: return true;
+    default: return false;
+    }
+  }
 };
 
 } // namespace db7

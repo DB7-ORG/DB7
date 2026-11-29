@@ -1,0 +1,250 @@
+#include "execution/codegen/operations/sql_ops.hpp"
+#include "execution/codegen/code_builder.hpp"
+#include "execution/codegen/values/value.hpp"
+#include "shared/macro_helper.hpp"
+#include "shared/number_util.hpp"
+#include "shared/pointers/optional_ptr.hpp"
+#include "shared/types/sql_type_defs.hpp"
+#include "shared/types/type_defs.hpp"
+
+namespace db7::execution {
+
+std::optional<Value<bool>> Operators::OrNull(const std::optional<Value<bool>> &a,
+                                             const std::optional<Value<bool>> &b) {
+  if (a && b) return *a | *b; // both can be NULL: emit one `or`
+  if (a) return a;            // only a can be NULL: reuse a's flag, no code
+  if (b) return b;            // only b can be NULL: reuse b's flag, no code
+  return std::nullopt;        // neither can be NULL: result can't be either
+}
+
+void RaiseIfNotNull(Codegen &cg, Value<bool> cond, const std::optional<Value<bool>> &null,
+                    std::string_view message, shared::ErrorCode code) {
+  if (null) cond = cond & !*null;
+  cg.RaiseIf(cond, message, code);
+}
+
+template <Integer T>
+static IRValue RaiseOnOverflow(Codegen &cg, Checked<T> c, const std::optional<Value<bool>> &null) {
+  RaiseIfNotNull(cg, c.overflow, null, "integer out of range",
+                 shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+  return c.value.ir();
+}
+
+// Integer / and %. Never executes a trapping division: x86 faults on x / 0 and
+// MIN / -1, and a NULL row's divisor may hold 0. Such divisors are replaced by 1.
+template <Integer T>
+static IRValue DivMod(Codegen &cg, ArithOp op, Value<T> l, Value<T> r,
+                      const std::optional<Value<bool>> &null) {
+  CodeBuilder &cb = l.cb();
+
+  Value<bool> zero = r == T(0);
+  RaiseIfNotNull(cg, zero, null, "division by zero", shared::ErrorCode::ERRCODE_DIVISION_BY_ZERO);
+
+  Value<bool> unsafe = null ? (zero | *null) : zero;
+  if constexpr (kSigned<T>) {
+    Value<bool> minByMinusOne = (l == NumberUtil::MinOf<T>()) & (r == T(-1));
+    if (op == ArithOp::Div)
+      RaiseIfNotNull(cg, minByMinusOne, null, "integer out of range",
+                     shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE); // MIN / -1 doesn't fit
+    unsafe = unsafe | minByMinusOne; // MIN % -1 = 0 = MIN % 1
+  }
+
+  Value<T> divisor = Select(unsafe, Value<T>(cb, T(1)), r);
+  return op == ArithOp::Div ? (l / divisor).ir() : (l % divisor).ir();
+}
+
+SqlValue Operators::Arith(Codegen &cg, ArithOp op, const SqlValue &a, const SqlValue &b,
+                          const SqlType &result) {
+  PhysicalType p = result.ToPhysical();
+  DB7_ASSERT(a.Type().ToPhysical() == p && b.Type().ToPhysical() == p,
+             "binder must cast operands to the result's physical type");
+  CodeBuilder &cb = cg.CodeBuilder();
+  auto null = OrNull(a.Null(), b.Null());
+
+  IRValue r = VisitPhysical(p, [&]<class T>() -> IRValue {
+    if constexpr (Float<T>) {
+      Value<T> l = a.As<T>(cb), rr = b.As<T>(cb);
+      switch (op) {
+      case ArithOp::Add: return (l + rr).ir();
+      case ArithOp::Sub: return (l - rr).ir();
+      case ArithOp::Mul: return (l * rr).ir();
+      case ArithOp::Div: return (l / rr).ir(); // IEEE: x / 0.0 = ±inf / NaN
+      case ArithOp::Mod: break;                // binder rejects DOUBLE % DOUBLE
+      }
+    } else if constexpr (Integer<T>) {
+      Value<T> l = a.As<T>(cb), rr = b.As<T>(cb);
+      switch (op) {
+      case ArithOp::Add:
+        return RaiseOnOverflow(cg, WithOverflow(&CodeBuilder::AddWithOverflow, l, rr), null);
+      case ArithOp::Sub:
+        return RaiseOnOverflow(cg, WithOverflow(&CodeBuilder::SubWithOverflow, l, rr), null);
+      case ArithOp::Mul:
+        return RaiseOnOverflow(cg, WithOverflow(&CodeBuilder::MulWithOverflow, l, rr), null);
+      case ArithOp::Div:
+      case ArithOp::Mod: return DivMod(cg, op, l, rr, null);
+      }
+    }
+    DB7_UNREACHABLE(); // bool, strings
+  });
+
+  return SqlValue(result, r, null);
+}
+
+SqlValue Operators::Negate(Codegen &cg, const SqlValue &a) {
+  DB7_ASSERT(!a.Type().IsUnsigned(), "unary minus on unsigned type; binder must reject it");
+  CodeBuilder &cb = cg.CodeBuilder();
+
+  IRValue r = VisitPhysical(a.Type(), [&]<class T>() -> IRValue {
+    if constexpr (Number<T> && kSigned<T>) {
+      Value<T> v = a.As<T>(cb);
+      if constexpr (Integer<T>) // -MIN doesn't fit, e.g. -(-2147483648) for INTEGER
+        RaiseIfNotNull(cg, v == NumberUtil::MinOf<T>(), a.Null(), "integer out of range",
+                       shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+      return (-v).ir();
+    } else {
+      DB7_UNREACHABLE(); // bool, unsigned, strings: binder rejects unary minus
+    }
+  });
+
+  return SqlValue(a.Type(), r, a.Null());
+}
+
+// BOOLEAN ordering: false < true (as in Postgres and DuckDB).
+Value<bool> Operators::CompareBool(CmpOp op, Value<bool> l, Value<bool> r) {
+  switch (op) {
+  case CmpOp::Eq: return l == r;
+  case CmpOp::Ne: return l != r;
+  case CmpOp::Lt: return (!l) & r;
+  case CmpOp::Gt: return l & (!r);
+  case CmpOp::Le: return (!l) | r;
+  case CmpOp::Ge: return l | (!r);
+  }
+  DB7_UNREACHABLE();
+}
+
+// Integers, decimals (same scale), DATE, TIMESTAMP. Value<T> picks signed/unsigned.
+template <Integer T>
+Value<bool> Operators::CompareInt(CmpOp op, Value<T> l, Value<T> r) {
+  switch (op) {
+  case CmpOp::Eq: return l == r;
+  case CmpOp::Ne: return l != r;
+  case CmpOp::Lt: return l < r;
+  case CmpOp::Le: return l <= r;
+  case CmpOp::Gt: return l > r;
+  case CmpOp::Ge: return l >= r;
+  }
+  DB7_UNREACHABLE();
+}
+
+// SQL float semantics (Postgres, DuckDB): NaN = NaN, and NaN is greater than
+// every other value. Plain IEEE comparisons would make every NaN comparison false.
+template <Float T>
+Value<bool> Operators::CompareFloat(CmpOp op, Value<T> l, Value<T> r) {
+  Value<bool> ln = l != l; // true only for NaN
+  Value<bool> rn = r != r;
+  Value<bool> eq = (l == r) | (ln & rn);
+  switch (op) {
+  case CmpOp::Eq: return eq;
+  case CmpOp::Ne: return !eq;
+  case CmpOp::Gt: return (!rn) & (ln | (l > r));
+  case CmpOp::Le: return !((!rn) & (ln | (l > r)));
+  case CmpOp::Lt: return (!ln) & (rn | (l < r));
+  case CmpOp::Ge: return !((!ln) & (rn | (l < r)));
+  }
+  DB7_UNREACHABLE();
+}
+
+SqlValue Operators::Compare(Codegen &cg, CmpOp op, const SqlValue &a, const SqlValue &b) {
+  DB7_ASSERT(SqlType::SameType(a.Type(), b.Type()), "binder must cast both sides to a common type");
+  CodeBuilder &cb = cg.CodeBuilder();
+  auto null = OrNull(a.Null(), b.Null());
+
+  Value<bool> r = VisitPhysical(a.Type(), [&]<class T>() -> Value<bool> {
+    if constexpr (std::is_same_v<T, bool>)
+      return CompareBool(op, a.As<bool>(cb), b.As<bool>(cb));
+    else if constexpr (Integer<T>)
+      return CompareInt(op, a.As<T>(cb), b.As<T>(cb));
+    else if constexpr (Float<T>)
+      return CompareFloat(op, a.As<T>(cb), b.As<T>(cb));
+    // TODO else if constexpr (String<T>) {}
+    else
+      DB7_UNREACHABLE(); // strings: separate CompareStrings (runtime call), not done yet
+  });
+
+  return SqlValue(SqlType{SqlTypeId::Boolean, null.has_value()}, r.ir(), null);
+}
+
+// SqlValue Operators::Cast(Codegen &cg, const SqlValue &v, const SqlType &to) {
+//   DB7_ASSERT(!SqlType::SameType(v.Type(), to), "same type cast, not an error just extra code");
+//   CodeBuilder &cb = cg.CodeBuilder();
+// }
+
+SqlValue Operators::And(Codegen &cg, const SqlValue &a, const SqlValue &b) {
+  DB7_ASSERT(a.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
+  DB7_ASSERT(b.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
+  CodeBuilder &cb = cg.CodeBuilder();
+  Value<bool> l = a.As<bool>(cb);
+  Value<bool> r = b.As<bool>(cb);
+  auto res = (l & r).ir();
+
+  const auto &an = a.Null();
+  const auto &bn = b.Null();
+  std::optional<Value<bool>> null;
+  if (an && bn) {
+    Value<bool> aFalse = !(*an | l); // a is a definite FALSE
+    Value<bool> bFalse = !(*bn | r);
+    null = (*an | *bn) & !(aFalse | bFalse);
+  } else if (an) {
+    null = *an & r;
+  } else if (bn) {
+    null = *bn & l;
+  }
+
+  return SqlValue(SqlType{SqlTypeId::Boolean, null.has_value()}, res, null);
+}
+
+SqlValue Operators::Or(Codegen &cg, const SqlValue &a, const SqlValue &b) {
+  DB7_ASSERT(a.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
+  DB7_ASSERT(b.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
+  CodeBuilder &cb = cg.CodeBuilder();
+  Value<bool> l = a.As<bool>(cb);
+  Value<bool> r = b.As<bool>(cb);
+  auto res = (l | r).ir();
+
+  const auto &an = a.Null();
+  const auto &bn = b.Null();
+  std::optional<Value<bool>> null;
+  if (an && bn) {
+    Value<bool> aTrue = (!*an) & l; // a is a definite TRUE
+    Value<bool> bTrue = (!*bn) & r;
+    null = (*an | *bn) & !(aTrue | bTrue);
+  } else if (an) {
+    null = *an & (!r); // NULL OR FALSE = NULL, NULL OR TRUE = TRUE
+  } else if (bn) {
+    null = *bn & (!l);
+  }
+
+  return SqlValue(SqlType{SqlTypeId::Boolean, null.has_value()}, res, null);
+}
+
+SqlValue Operators::Not(Codegen &cg, const SqlValue &a) {
+  DB7_ASSERT(a.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
+  CodeBuilder &cb = cg.CodeBuilder();
+  Value<bool> l = a.As<bool>(cb);
+  IRValue r = (!l).ir();
+  return SqlValue(a.Type(), r, a.Null());
+}
+
+SqlValue Operators::IsNull(Codegen &cg, const SqlValue &a) {
+  CodeBuilder &cb = cg.CodeBuilder();
+  Value<bool> res = a.Null() ? *a.Null() : Value<bool>(cb, false);
+  return SqlValue(SqlType{SqlTypeId::Boolean, false}, res.ir(), std::nullopt);
+}
+
+Value<bool> Operators::IsTrue(CodeBuilder &cb, const SqlValue &v) {
+  DB7_ASSERT(v.Type().id == SqlTypeId::Boolean, "IsTrue requires a BOOLEAN");
+  Value<bool> b = v.As<bool>(cb);
+  return v.Null() ? (b & (!*v.Null())) : b;
+}
+
+} // namespace db7::execution

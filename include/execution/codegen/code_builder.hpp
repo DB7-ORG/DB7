@@ -3,6 +3,8 @@
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/MDBuilder.h>
 #include <llvm/IR/Module.h>
 
 #include <array>
@@ -20,6 +22,7 @@ using IRValue = llvm::Value *;
 using IRType = llvm::Type *;
 using IRBlock = llvm::BasicBlock *;
 using IRFunction = llvm::Function *;
+using IRCallee = llvm::FunctionCallee;
 
 // Untyped emission layer. It knows nothing about signedness or C++ semantics;
 // the typed Value<T> layer picks the right method (SDiv vs UDiv, ...).
@@ -158,8 +161,15 @@ public:
   // --------------------------------------------------------- control flow
 
   void Br(IRBlock target) { builder_.CreateBr(target); }
-  void CondBr(IRValue cond, IRBlock then, IRBlock otherwise) {
-    builder_.CreateCondBr(cond, then, otherwise);
+  // `unlikely = true` tells LLVM the `then` side is rarely taken (error paths),
+  // so it lays out the hot path as the fall-through.
+  void CondBr(IRValue cond, IRBlock then, IRBlock otherwise, bool unlikely = false) {
+    llvm::MDNode *weights = nullptr;
+    if (unlikely) {
+      llvm::MDBuilder md(builder_.getContext());
+      weights = md.createBranchWeights(1, 1u << 20);
+    }
+    builder_.CreateCondBr(cond, then, otherwise, weights);
   }
   void Ret(IRValue v) { builder_.CreateRet(v); }
   void RetVoid() { builder_.CreateRetVoid(); }
@@ -168,6 +178,40 @@ public:
   IRValue Phi(IRType type, unsigned reserved = 2) { return builder_.CreatePHI(type, reserved); }
   void AddIncoming(IRValue phi, IRValue value, IRBlock from) {
     llvm::cast<llvm::PHINode>(phi)->addIncoming(value, from);
+  }
+
+  IRBlock CurrentBlock() { return builder_.GetInsertBlock(); }
+  void SetInsertPoint(IRBlock b) { builder_.SetInsertPoint(b); }
+
+  // ------------------------------------------------------------ overflow arythmetic
+  // Each returns {result, overflowed}.
+private:
+  std::pair<IRValue, IRValue> WithOverflow(llvm::Intrinsic::ID id, IRValue a, IRValue b) {
+    IRValue pair = builder_.CreateBinaryIntrinsic(id, a, b); // returns {iN, i1}
+    return {builder_.CreateExtractValue(pair, 0), builder_.CreateExtractValue(pair, 1)};
+  }
+
+public:
+  std::pair<IRValue, IRValue> AddWithOverflow(IRValue a, IRValue b, bool isSigned) {
+    return WithOverflow(
+        isSigned ? llvm::Intrinsic::sadd_with_overflow : llvm::Intrinsic::uadd_with_overflow, a, b);
+  }
+  std::pair<IRValue, IRValue> SubWithOverflow(IRValue a, IRValue b, bool isSigned) {
+    return WithOverflow(
+        isSigned ? llvm::Intrinsic::ssub_with_overflow : llvm::Intrinsic::usub_with_overflow, a, b);
+  }
+  std::pair<IRValue, IRValue> MulWithOverflow(IRValue a, IRValue b, bool isSigned) {
+    return WithOverflow(
+        isSigned ? llvm::Intrinsic::smul_with_overflow : llvm::Intrinsic::umul_with_overflow, a, b);
+  }
+  // ------------------------------------------------------------ global
+
+  IRValue GlobalString(std::string_view s) { return builder_.CreateGlobalString(s); }
+
+  // ------------------------------------------------------------ function call
+
+  IRValue Call(IRCallee f, std::initializer_list<IRValue> args) {
+    return builder_.CreateCall(f, llvm::ArrayRef<IRValue>(args.begin(), args.end()));
   }
 };
 

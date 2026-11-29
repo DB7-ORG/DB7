@@ -42,13 +42,21 @@ private:
   static std::optional<Value<bool>> OrNull(const std::optional<Value<bool>> &a,
                                            const std::optional<Value<bool>> &b);
 
+  static Value<bool> CompareBool(CmpOp op, Value<bool> l, Value<bool> r);
+
+  template <Integer T>
+  static Value<bool> CompareInt(CmpOp op, Value<T> l, Value<T> r);
+
+  template <Float T>
+  static Value<bool> CompareFloat(CmpOp op, Value<T> l, Value<T> r);
+
 public:
   // result type always comes from the bound expression, never recomputed here
   static SqlValue Arith(Codegen &cg, ArithOp op, const SqlValue &a, const SqlValue &b,
                         const SqlType &result);
   static SqlValue Negate(Codegen &cg, const SqlValue &a);
   static SqlValue Compare(Codegen &cg, CmpOp op, const SqlValue &a, const SqlValue &b);
-  static SqlValue Cast(Codegen &cg, const SqlValue &v, const SqlType &to);
+  // static SqlValue Cast(Codegen &cg, const SqlValue &v, const SqlType &to);
 
   // special NULL handling
   static SqlValue And(Codegen &cg, const SqlValue &a, const SqlValue &b); // three-valued logic

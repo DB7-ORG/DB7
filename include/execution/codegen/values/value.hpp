@@ -272,5 +272,20 @@ Value<To> Cast(Value<From> v) {
     static_assert(kAlwaysFalse<To>, "Cast: unsupported conversion");
   }
 }
+// -------------------------------------------------------------------- overflow
+template <Integer T>
+struct Checked {
+  Value<T> value;
+  Value<bool> overflow;
+};
+
+using OverflowFn = std::pair<IRValue, IRValue> (CodeBuilder::*)(IRValue, IRValue, bool);
+
+template <Integer T>
+Checked<T> WithOverflow(OverflowFn fn, Value<T> a, Value<T> b) {
+  CodeBuilder &cb = a.cb();
+  auto [v, o] = (cb.*fn)(a.ir(), b.ir(), kSigned<T>);
+  return {Value<T>(cb, v), Value<bool>(cb, o)};
+}
 
 } // namespace db7::execution
