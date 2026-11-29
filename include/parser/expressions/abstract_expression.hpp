@@ -5,6 +5,7 @@
 #include "parser/expression_defs.hpp"
 #include "shared/json/json_util.hpp"
 #include "shared/managed_pointer.hpp"
+#include "shared/types/sql_type_defs.hpp"
 #include "shared/types/type_defs.hpp"
 
 #include <memory>
@@ -153,7 +154,7 @@ protected:
   AliasType alias_;
   /** Type of the return value */
 
-  type_id return_value_type_;
+  SqlType return_value_type_;
 
   /**
    * MUTABLE Sub-query depth level for the current expression.
@@ -191,7 +192,7 @@ protected:
    */
   void SetChild(int index, ManagedPointer<AbstractExpression> expr);
 
-  AbstractExpression(const ExpressionType expression_type, const type_id return_value_type,
+  AbstractExpression(const ExpressionType expression_type, const SqlType return_value_type,
                      std::vector<std::unique_ptr<AbstractExpression>> &&children)
       : expression_type_(expression_type), return_value_type_(return_value_type),
         children_(std::move(children)) {}
@@ -204,7 +205,7 @@ protected:
    * @param alias alias of the column (used in column value expression)
    * @param children the list of children for this node
    */
-  AbstractExpression(const ExpressionType expression_type, const type_id return_value_type,
+  AbstractExpression(const ExpressionType expression_type, const SqlType return_value_type,
                      AliasType alias, std::vector<std::unique_ptr<AbstractExpression>> &&children)
       : expression_type_(expression_type), alias_(std::move(alias)),
         return_value_type_(return_value_type), children_(std::move(children)) {}
@@ -235,7 +236,7 @@ protected:
    * @param return_value_type Set the return value type of the current
    * expression
    */
-  void SetReturnValueType(type_id return_value_type) { return_value_type_ = return_value_type; }
+  void SetReturnValueType(SqlType return_value_type) { return_value_type_ = return_value_type; }
 
   /**
    * @param depth Set the depth of the current expression
@@ -302,7 +303,7 @@ public:
   /**
    * @return type of the return value
    */
-  type_id GetReturnValueType() const { return return_value_type_; }
+  SqlType GetReturnValueType() const { return return_value_type_; }
 
   /**
    * @return number of children in this abstract expression

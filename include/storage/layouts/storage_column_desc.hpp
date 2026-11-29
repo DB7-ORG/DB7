@@ -27,15 +27,15 @@ public:
 struct StorageColumnDesc {
   column_t column_id;
   u16 slot_size;
-  type_id type;
+  PhysicalType type;
   bool isVarlen;
   // default value for column, used for insert
   DefaultValue default_val;
   bool isDropped;
   bool isNullable;
 
-  StorageColumnDesc(column_t column_id, type_id type, DefaultValue def = {}, bool dropped = false,
-                    bool isNullable = false)
+  StorageColumnDesc(column_t column_id, PhysicalType type, DefaultValue def = {},
+                    bool dropped = false, bool isNullable = false)
       : column_id(column_id), slot_size(SizeOf(type)), type(type), isVarlen(IsVarlen(type)),
         default_val(def), isDropped(dropped), isNullable(isNullable) {}
 };

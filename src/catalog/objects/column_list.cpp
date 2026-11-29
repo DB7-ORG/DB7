@@ -2,9 +2,10 @@
 
 #include "catalog/objects/column_list.hpp"
 #include "shared/error/exception.hpp"
+#include "shared/types/sql_type_defs.hpp"
 
 namespace db7::catalog {
-ColumnDefinition::ColumnDefinition(Identifier name_p, type_id type_p)
+ColumnDefinition::ColumnDefinition(Identifier name_p, SqlType type_p)
     : name(std::move(name_p)), type(std::move(type_p)) {}
 
 ColumnDefinition ColumnDefinition::Copy() const {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.hpp"
+#include "shared/types/sql_type_defs.hpp"
 #include "shared/types/type_defs.hpp"
 
 #include <cstdint>
@@ -13,7 +14,7 @@ namespace db7::storage {
 
 class VarlenEntry {
 public:
-  static constexpr u16 slot_size = SizeOf(type_id::VARCHAR);
+  static constexpr u16 slot_size = SizeOf(PhysicalType::STRING);
   static constexpr u16 inline_bytes = slot_size - sizeof(u16);
 
   static constexpr u16 HeapSizeFor(u16 size) { return size <= inline_bytes ? 0 : u16(size); }
@@ -78,7 +79,6 @@ public:
 
 static_assert(sizeof(void *) == 8);
 static_assert(sizeof(VarlenEntry) == 16 && alignof(VarlenEntry) == 8);
-static_assert(sizeof(VarlenEntry) == SizeOf(type_id::VARCHAR), "Entry size mismatch");
 static_assert(sizeof(VarlenEntry) == SizeOf(PhysicalType::STRING), "Entry size mismatch");
 
 } // namespace db7::storage

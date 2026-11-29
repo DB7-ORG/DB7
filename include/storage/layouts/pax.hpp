@@ -214,7 +214,7 @@ private:
 
   static u16 CalcHeapBytes(u16 size);
 
-  static u16 CalcHeapBytes(type_id type, u16 size);
+  static u16 CalcHeapBytes(PhysicalType type, u16 size);
 
   static byte *CalcColumnPos(byte *page, u16 stripped_col_offset);
   static byte *CalcCellPos(byte *page, u16 stripped_col_offset, u16 row_idx, u16 slot_size);

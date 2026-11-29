@@ -5,6 +5,8 @@
 #include "access/objects/add_table_index_info.hpp"
 #include "catalog/database_catalog.hpp"
 #include "catalog/entries/table_catalog_entry.hpp"
+#include "shared/types/sql_type_defs.hpp"
+#include "shared/types/type_defs.hpp"
 #include "storage/columns_chunk.hpp"
 #include "storage/data_chunk.hpp"
 #include "storage/storage_manager.hpp"
@@ -108,8 +110,8 @@ protected:
     auto &schema_entry = schema->Cast<SchemaCatalogEntry>();
 
     ColumnList cols;
-    cols.AddColumn({"id", type_id::BIGINT});
-    cols.AddColumn({"name", type_id::VARCHAR});
+    cols.AddColumn({"id", SqlType(SqlTypeId::BigInt)});
+    cols.AddColumn({"name", SqlType(SqlTypeId::Varchar)});
     UniqueConstraint pk({"id"}, true);
 
     CreateTableInfo info(schema_entry, Identifier("customers"));
@@ -183,7 +185,7 @@ protected:
   /// updates in place and the row keeps its TupleId.
   bool Update(Txn &txn, int64_t id, const std::string &name) {
     std::vector<storage::StorageColumnDesc> cols;
-    cols.emplace_back(kNameOid, type_id::VARCHAR, storage::DefaultValue{}, false, true);
+    cols.emplace_back(kNameOid, PhysicalType::STRING, storage::DefaultValue{}, false, true);
     DataChunkPtr init = Table().Initializer(cols);
 
     DataChunkPtr row(DataChunk::BuildDataChunk(init.get(), name.size()));
@@ -198,8 +200,9 @@ protected:
   bool UpdateKey(Txn &txn, int64_t id, int64_t new_id,
                  const std::optional<std::string> &name = std::nullopt) {
     std::vector<storage::StorageColumnDesc> cols;
-    cols.emplace_back(kIdOid, type_id::BIGINT);
-    if (name) cols.emplace_back(kNameOid, type_id::VARCHAR, storage::DefaultValue{}, false, true);
+    cols.emplace_back(kIdOid, PhysicalType::I64);
+    if (name)
+      cols.emplace_back(kNameOid, PhysicalType::STRING, storage::DefaultValue{}, false, true);
     DataChunkPtr init = Table().Initializer(cols);
 
     DataChunkPtr row(DataChunk::BuildDataChunk(init.get(), name ? name->size() : 0));
@@ -218,8 +221,8 @@ protected:
 
   static std::vector<storage::StorageColumnDesc> AllColumns() {
     std::vector<storage::StorageColumnDesc> cols;
-    cols.emplace_back(kIdOid, type_id::BIGINT);
-    cols.emplace_back(kNameOid, type_id::VARCHAR, storage::DefaultValue{}, false, true);
+    cols.emplace_back(kIdOid, PhysicalType::I64);
+    cols.emplace_back(kNameOid, PhysicalType::STRING, storage::DefaultValue{}, false, true);
     return cols;
   }
 
@@ -333,7 +336,7 @@ TEST_F(DataTableScanTest, ProjectionReturnsOnlyRequestedColumn) {
 
   Txn *txn = Begin();
   std::vector<storage::StorageColumnDesc> only_name;
-  only_name.emplace_back(kNameOid, type_id::VARCHAR, storage::DefaultValue{}, false, true);
+  only_name.emplace_back(kNameOid, PhysicalType::STRING, storage::DefaultValue{}, false, true);
   auto shared = Table().InitParallelScan(*txn, std::move(only_name));
   auto local = Table().InitLocalScan(*shared);
 

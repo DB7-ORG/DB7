@@ -7,6 +7,7 @@
 
 #include "abstract_expression.hpp"
 #include "catalog/catalog_common.hpp"
+#include "shared/types/sql_type_defs.hpp"
 
 namespace db7::parser {
 
@@ -35,7 +36,7 @@ public:
    * @param alias alias of the expression
    */
   ColumnValueExpression(AliasType table_alias, std::string col_name, AliasType alias)
-      : AbstractExpression(ExpressionType::COLUMN_VALUE, type_id::INVALID, std::move(alias), {}),
+      : AbstractExpression(ExpressionType::COLUMN_VALUE, SqlType(), std::move(alias), {}),
         table_alias_(std::move(table_alias)), column_name_(std::move(col_name)) {}
 
   /**
@@ -43,7 +44,7 @@ public:
    * @param col_name column name
    */
   ColumnValueExpression(AliasType table_alias, std::string col_name)
-      : AbstractExpression(ExpressionType::COLUMN_VALUE, type_id::INVALID, {}),
+      : AbstractExpression(ExpressionType::COLUMN_VALUE, SqlType(), {}),
         table_alias_(std::move(table_alias)), column_name_(std::move(col_name)) {}
 
   /**
@@ -53,7 +54,7 @@ public:
    */
   ColumnValueExpression(catalog::db_oid_t database_oid, catalog::rel_oid_t table_oid,
                         catalog::col_oid_t column_oid)
-      : AbstractExpression(ExpressionType::COLUMN_VALUE, type_id::INVALID, {}),
+      : AbstractExpression(ExpressionType::COLUMN_VALUE, SqlType(), {}),
         database_oid_(database_oid), table_oid_(table_oid), column_oid_(column_oid) {}
 
   /**
@@ -61,7 +62,7 @@ public:
    * @param column_oid OID of the column.
    * @param type Type of the column.
    */
-  ColumnValueExpression(catalog::rel_oid_t table_oid, catalog::col_oid_t column_oid, type_id type)
+  ColumnValueExpression(catalog::rel_oid_t table_oid, catalog::col_oid_t column_oid, SqlType type)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, type, {}), table_oid_(table_oid),
         column_oid_(column_oid) {}
 
@@ -74,7 +75,7 @@ public:
    * @param alias Alias of the column this is referencing
    * @param column_oid Oid of the column (it should be a temp oid in this case)
    */
-  ColumnValueExpression(std::string table_name, std::string col_name, type_id type, AliasType alias,
+  ColumnValueExpression(std::string table_name, std::string col_name, SqlType type, AliasType alias,
                         catalog::col_oid_t column_oid)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, type, std::move(alias), {}),
         table_alias_(std::move(table_name)), column_name_(std::move(col_name)),
@@ -89,7 +90,7 @@ public:
    * @param alias Alias of the column this is referencing
    * @param column_oid Oid of the column (it should be a temp oid in this case)
    */
-  ColumnValueExpression(AliasType table_alias, std::string col_name, type_id type, AliasType alias,
+  ColumnValueExpression(AliasType table_alias, std::string col_name, SqlType type, AliasType alias,
                         catalog::col_oid_t column_oid)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, type, std::move(alias), {}),
         table_alias_(std::move(table_alias)), column_name_(std::move(col_name)),
@@ -104,7 +105,7 @@ public:
    * @param type Type of the column.
    */
   ColumnValueExpression(AliasType table_alias, std::string col_name, catalog::db_oid_t database_oid,
-                        catalog::rel_oid_t table_oid, catalog::col_oid_t column_oid, type_id type)
+                        catalog::rel_oid_t table_oid, catalog::col_oid_t column_oid, SqlType type)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, type, {}),
         table_alias_(std::move(table_alias)), column_name_(std::move(col_name)),
         database_oid_(database_oid), table_oid_(table_oid), column_oid_(column_oid) {}

@@ -8,6 +8,7 @@
 #include "expressions/abstract_expression.hpp"
 #include "parser_defs.hpp"
 #include "select_statement.hpp"
+#include "shared/types/sql_type_defs.hpp"
 #include "shared/types/type_defs.hpp"
 #include "sql_statement.hpp"
 
@@ -128,83 +129,82 @@ struct ColumnDefinition {
   }
 
   /**
-   * @param str type name
-   * @return type ID
+   * @param str type name, as libpg_query reports it (lowercase)
+   * @return the SQL type id
    */
-  static type_id StrToValueType(char *str) { // TODO(Matt): compare with
-                                             // type_idFromString to check redundancy
-    type_id value_type;
-    // Transform column type
-    if ((strcmp(str, "int") == 0) || (strcmp(str, "int4") == 0)) {
-      value_type = type_id::INTEGER;
-    } else if ((strcmp(str, "varchar") == 0) || (strcmp(str, "bpchar") == 0) ||
-               (strcmp(str, "text") == 0)) {
-      value_type = type_id::VARCHAR;
-    } else if (strcmp(str, "int8") == 0) {
-      value_type = type_id::BIGINT;
-    } else if (strcmp(str, "int2") == 0) {
-      value_type = type_id::SMALLINT;
-    } else if (strcmp(str, "timestamp") == 0) {
-      value_type = type_id::BIGINT; // TODO parser timestamp
-    } else if (strcmp(str, "bool") == 0) {
-      value_type = type_id::BOOLEAN;
-    } else if ((strcmp(str, "double") == 0) || (strcmp(str, "float8") == 0) ||
-               (strcmp(str, "real") == 0) || (strcmp(str, "float4") == 0) ||
-               (strcmp(str, "numeric") == 0) || (strcmp(str, "decimal") == 0)) {
-      value_type = type_id::DOUBLE;
-      // TODO(Matt): when we support fixed point DECIMAL properly:
+  static SqlTypeId StrToValueType(std::string_view str) {
+    if (str == "int" || str == "int4" || str == "integer") return SqlTypeId::Integer;
+    if (str == "int8" || str == "bigint") return SqlTypeId::BigInt;
+    if (str == "int2" || str == "smallint") return SqlTypeId::SmallInt;
+    if (str == "tinyint") return SqlTypeId::TinyInt;
 
-      //    } else if ((strcmp(str, "numeric") == 0) || (strcmp(str, "decimal")
-      //    == 0)) {
-      //      value_type = type_id::Decimal;
-    } else if (strcmp(str, "tinyint") == 0) {
-      value_type = type_id::TINYINT;
-    } else if (strcmp(str, "varbinary") == 0) {
-      value_type = type_id::VARBINARY;
-    } else if (strcmp(str, "date") == 0) {
-      value_type = type_id::BIGINT; // TODO parser date
-    } else {
-      throw std::runtime_error("Unsupported datatype");
-    }
-    return value_type;
+    if (str == "utinyint") return SqlTypeId::UTinyInt;
+    if (str == "usmallint") return SqlTypeId::USmallInt;
+    if (str == "uinteger") return SqlTypeId::UInteger;
+    if (str == "ubigint") return SqlTypeId::UBigInt;
+
+    if (str == "bool" || str == "boolean") return SqlTypeId::Boolean;
+
+    // no 4-byte float type: REAL / FLOAT4 widen to DOUBLE (exact)
+    if (str == "double" || str == "float8" || str == "real" || str == "float4")
+      return SqlTypeId::Double;
+    if (str == "numeric" || str == "decimal") return SqlTypeId::Decimal;
+
+    if (str == "varchar" || str == "bpchar" || str == "text") return SqlTypeId::Varchar;
+    if (str == "varbinary" || str == "bytea") return SqlTypeId::Varbinary;
+
+    if (str == "date") return SqlTypeId::Date;
+    if (str == "timestamp") return SqlTypeId::Timestamp;
+
+    throw std::runtime_error("Unsupported datatype: " + std::string(str));
   }
 
   /**
-   * @return type ID
+   * @return the column's SQL type. Not validated here: the binder checks e.g.
+   *         decimal precision and reports a proper error.
    */
-  type_id GetValueType() {
+  SqlType GetValueType() const {
+    SqlType t{SqlTypeId::Invalid, IsNullable()};
+
     switch (type_) {
     case DataType::INT:
-    case DataType::INTEGER: return type_id::INTEGER;
-    case DataType::TINYINT: return type_id::TINYINT;
-    case DataType::SMALLINT: return type_id::SMALLINT;
-    case DataType::BIGINT: return type_id::BIGINT;
+    case DataType::INTEGER: t.id = SqlTypeId::Integer; break;
+    case DataType::TINYINT: t.id = SqlTypeId::TinyInt; break;
+    case DataType::SMALLINT: t.id = SqlTypeId::SmallInt; break;
+    case DataType::BIGINT: t.id = SqlTypeId::BigInt; break;
 
     case DataType::DECIMAL:
-      // TODO(Matt): when we support fixed point DECIMAL properly:
+      t.id = SqlTypeId::Decimal;
+      if (precision_ == 0) { // plain DECIMAL / NUMERIC: no precision given
+        t.precision = 18;
+        t.scale = 3;
+      } else { // DECIMAL(p) means scale 0; DECIMAL(p, s) as given
+        t.precision = precision_;
+        t.scale = scale_;
+      }
+      break;
 
-      //        return type_id::Decimal;
     case DataType::DOUBLE:
-    case DataType::FLOAT: return type_id::DOUBLE;
+    case DataType::FLOAT: t.id = SqlTypeId::Double; break;
 
-    case DataType::BOOLEAN: return type_id::BOOLEAN;
+    case DataType::BOOLEAN: t.id = SqlTypeId::Boolean; break;
 
-    case DataType::TIMESTAMP: return type_id::BIGINT; // TODO parser timestamp
+    case DataType::DATE: t.id = SqlTypeId::Date; break;
+    case DataType::TIMESTAMP: t.id = SqlTypeId::Timestamp; break;
 
     case DataType::CHAR:
     case DataType::TEXT:
-    case DataType::VARCHAR: return type_id::VARCHAR;
+    case DataType::VARCHAR: t.id = SqlTypeId::Varchar; break;
 
-    case DataType::VARBINARY: return type_id::VARBINARY;
-
-    case DataType::DATE: return type_id::BIGINT; // TODO parser date
+    case DataType::VARBINARY: t.id = SqlTypeId::Varbinary; break;
 
     case DataType::INVALID:
     case DataType::PRIMARY:
     case DataType::FOREIGN:
-    case DataType::MULTIUNIQUE:
-    default: return type_id::INVALID;
+    case DataType::MULTIUNIQUE: // constraint entries, not columns: stays Invalid
+    case DataType::ADDRESS: break;
     }
+    return t;
   }
 
   /** @return column name */
@@ -220,7 +220,7 @@ struct ColumnDefinition {
   bool IsPrimaryKey() { return is_primary_; }
 
   /** @return true if column nullable */
-  bool IsNullable() { return !is_not_null_; }
+  bool IsNullable() const { return !is_not_null_; }
 
   /** @return true if column should be unique */
   bool IsUnique() { return is_unique_; }
@@ -334,6 +334,9 @@ private:
   const FKConstrActionType fk_delete_action_ = FKConstrActionType::INVALID;
   const FKConstrActionType fk_update_action_ = FKConstrActionType::INVALID;
   const FKConstrMatchType fk_match_type_ = FKConstrMatchType::SIMPLE;
+
+  u8 precision_ = 0; // 0 = not specified
+  u8 scale_ = 0;
 };
 
 /**

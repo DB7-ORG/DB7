@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "shared/types/type_defs.hpp"
 #include "storage/columns_chunk.hpp"
 #include "storage/data_chunk.hpp"
 #include "storage/layouts/storage_column_desc.hpp"
@@ -41,7 +42,7 @@ std::unique_ptr<byte[]> Page(size_t n = 1024) { return std::make_unique<byte[]>(
 /// ColumnsChunk only reads slot_size, isVarlen and isNullable, so build any valid
 /// descriptor and overwrite those. `type` stays VARCHAR, which nothing here reads.
 storage::StorageColumnDesc Desc(column_t oid, u16 slot, bool varlen, bool nullable) {
-  storage::StorageColumnDesc d(oid, type_id::VARCHAR);
+  storage::StorageColumnDesc d(oid, PhysicalType::STRING);
   d.slot_size = slot;
   d.isVarlen = varlen;
   d.isNullable = nullable;

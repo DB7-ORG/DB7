@@ -108,28 +108,29 @@ public:
   }
 
   static u16 MaxEncodedSize(const TypeSize &t, KeySpecs specs) {
-    u16 n = specs.is_nullable ? 1 : 0;
+    const u16 null_byte = specs.is_nullable ? 1 : 0;
 
     switch (t.type) {
-    case type_id::BOOLEAN:
-    case type_id::TINYINT:
-    case type_id::UTINYINT: return n + 1;
-    case type_id::SMALLINT:
-    case type_id::USMALLINT: return n + 2;
-    case type_id::INTEGER:
-    case type_id::UINTEGER: return n + 4;
-    case type_id::BIGINT:
-    case type_id::UBIGINT:
-    case type_id::DOUBLE: return n + 8;
+    case PhysicalType::BOOL:
+    case PhysicalType::I8:
+    case PhysicalType::U8: return null_byte + 1;
+    case PhysicalType::I16:
+    case PhysicalType::U16: return null_byte + 2;
+    case PhysicalType::I32:
+    case PhysicalType::U32: return null_byte + 4;
+    case PhysicalType::I64:
+    case PhysicalType::U64:
+    case PhysicalType::F64: return null_byte + 8;
+    case PhysicalType::I128: return null_byte + 16;
 
-    case type_id::VARCHAR:
-    case type_id::VARBINARY:
+    case PhysicalType::STRING:
       // NFD ≤ 3x codepoints, full casefold ≤ 3x; 8x input bytes is a safe
       // ceiling with margin. +1 for the 0x00 terminator.
-      return n + 4 * (12 + 1);
+      return null_byte + 4 * (12 + 1);
 
-    default: DB7_UNREACHABLE();
+    case PhysicalType::INVALID: break;
     }
+    DB7_UNREACHABLE();
   }
 
   static u16 MaxKeyLen(std::span<const TypeSize> types) {
@@ -139,35 +140,28 @@ public:
   }
 
   static u32 SwitchType(byte *buf, void *ptr, const DataChunk *chunk, bool is_data_null,
-                        type_id type, KeySpecs specs) {
+                        PhysicalType type, KeySpecs specs) {
     switch (type) {
-    case type_id::BOOLEAN:
-    case type_id::UTINYINT: return Encode(buf, *(u8 *)ptr, is_data_null, specs);
-
-    case type_id::TINYINT: return Encode(buf, *(i8 *)ptr, is_data_null, specs);
-
-    case type_id::USMALLINT: return Encode(buf, *(u16 *)ptr, is_data_null, specs);
-
-    case type_id::SMALLINT: return Encode(buf, *(i16 *)ptr, is_data_null, specs);
-
-    case type_id::UINTEGER: return Encode(buf, *(u32 *)ptr, is_data_null, specs);
-
-    case type_id::INTEGER: return Encode(buf, *(i32 *)ptr, is_data_null, specs);
-
-    case type_id::UBIGINT: return Encode(buf, *(u64 *)ptr, is_data_null, specs);
-
-    case type_id::BIGINT: return Encode(buf, *(i64 *)ptr, is_data_null, specs);
-
-    case type_id::DOUBLE: return Encode(buf, *(double *)ptr, is_data_null, specs);
-
-    case type_id::VARCHAR:
-    case type_id::VARBINARY: {
+    case PhysicalType::BOOL:
+    case PhysicalType::U8: return Encode(buf, *(u8 *)ptr, is_data_null, specs);
+    case PhysicalType::I8: return Encode(buf, *(i8 *)ptr, is_data_null, specs);
+    case PhysicalType::U16: return Encode(buf, *(u16 *)ptr, is_data_null, specs);
+    case PhysicalType::I16: return Encode(buf, *(i16 *)ptr, is_data_null, specs);
+    case PhysicalType::U32: return Encode(buf, *(u32 *)ptr, is_data_null, specs);
+    case PhysicalType::I32: return Encode(buf, *(i32 *)ptr, is_data_null, specs);
+    case PhysicalType::U64: return Encode(buf, *(u64 *)ptr, is_data_null, specs);
+    case PhysicalType::I64: return Encode(buf, *(i64 *)ptr, is_data_null, specs);
+    case PhysicalType::I128: return Encode(buf, *(__int128 *)ptr, is_data_null, specs);
+    case PhysicalType::F64: return Encode(buf, *(double *)ptr, is_data_null, specs);
+    case PhysicalType::STRING: {
       auto *entry = storage::VarlenEntry::Cast(reinterpret_cast<byte *>(ptr));
       std::span<const byte> data = entry->Data(chunk->Bytes());
       return Encode(buf, data, is_data_null, specs);
     }
-    default: DB7_UNREACHABLE();
+
+    case PhysicalType::INVALID: break;
     }
+    DB7_UNREACHABLE();
   }
 
   static Key BuildKey(byte *out, DataChunk *chunk, u64 key_value, std::vector<TypeSize> &types) {

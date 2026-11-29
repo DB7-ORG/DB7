@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "abstract_expression.hpp"
+#include "shared/types/sql_type_defs.hpp"
 
 namespace db7::parser {
 
@@ -22,7 +23,7 @@ public:
    */
   ConjunctionExpression(const ExpressionType cmp_type,
                         std::vector<std::unique_ptr<AbstractExpression>> &&children)
-      : AbstractExpression(cmp_type, type_id::BOOLEAN, std::move(children)) {}
+      : AbstractExpression(cmp_type, SqlType(SqlTypeId::Boolean), std::move(children)) {}
 
   /** Default constructor for deserialization. */
   ConjunctionExpression() = default;

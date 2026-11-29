@@ -12,6 +12,8 @@
 #include "common.hpp"
 #include "shared/arena/fixed_bump_arena.hpp"
 #include "shared/arena/object_pool.hpp"
+#include "shared/types/sql_type_defs.hpp"
+#include "shared/types/type_defs.hpp"
 #include "storage/buffer_pool/iostream.hpp"
 #include "storage/storage_manager.hpp"
 #include "transaction/transaction_manager.hpp"
@@ -128,9 +130,9 @@ int main2() {
   /////
   auto cust_tbl_name = Identifier("customers");
   ColumnList columns_cust;
-  columns_cust.AddColumn({"id", type_id::BIGINT});
+  columns_cust.AddColumn({"id", SqlType(SqlTypeId::BigInt)});
   UniqueConstraint pk({"id"}, true);
-  columns_cust.AddColumn({"name", type_id::VARCHAR});
+  columns_cust.AddColumn({"name", SqlType(SqlTypeId::Varchar)});
 
   CreateTableInfo customer_info(schema_entry, cust_tbl_name);
   customer_info.columns = std::move(columns_cust);
@@ -151,10 +153,10 @@ int main2() {
 
   auto orders_tbl_name = Identifier("orders");
   ColumnList columns;
-  columns.AddColumn({"order_id", type_id::BIGINT});
+  columns.AddColumn({"order_id", SqlType(SqlTypeId::BigInt)});
   UniqueConstraint pk2({"order_id"}, true);
-  columns.AddColumn({"product_name", type_id::VARCHAR});
-  columns.AddColumn({"customer_id", type_id::BIGINT});
+  columns.AddColumn({"product_name", SqlType(SqlTypeId::Varchar)});
+  columns.AddColumn({"customer_id", SqlType(SqlTypeId::BigInt)});
 
   ForeignKeyInfo key_info;
   key_info.type = ForeignKeyType::FK_TYPE_FOREIGN_KEY_TABLE;
@@ -261,7 +263,7 @@ int main2() {
   }
 
   {
-    std::vector<ChunkColumn> columns = {{1, SizeOf(db7::type_id::VARCHAR)}};
+    std::vector<ChunkColumn> columns = {{1, SizeOf(db7::PhysicalType::STRING)}};
     auto initializer2 = orders.storage->Initializer(columns);
     auto *chunk = DataChunk::BuildDataChunk(initializer2.get(), 0);
     std::string product_name = "neki drugi";
@@ -272,8 +274,8 @@ int main2() {
   }
 
   {
-    std::vector<ChunkColumn> columns = {{0, SizeOf(db7::type_id::BIGINT)},
-                                        {2, SizeOf(db7::type_id::BIGINT)}};
+    std::vector<ChunkColumn> columns = {{0, SizeOf(PhysicalType::I64)},
+                                        {2, SizeOf(PhysicalType::I64)}};
     auto initializer2 = orders.storage->Initializer(columns);
     auto *chunk = DataChunk::BuildDataChunk(initializer2.get(), 0);
     u64 order_id = 2;
@@ -340,9 +342,9 @@ int main() {
   /////
   auto cust_tbl_name = Identifier("customers");
   ColumnList columns_cust;
-  columns_cust.AddColumn({"id", type_id::BIGINT});
+  columns_cust.AddColumn({"id", SqlType(SqlTypeId::BigInt)});
   UniqueConstraint pk({"id"}, true);
-  columns_cust.AddColumn({"name", type_id::VARCHAR});
+  columns_cust.AddColumn({"name", SqlType(SqlTypeId::Varchar)});
 
   CreateTableInfo customer_info(schema_entry, cust_tbl_name);
   customer_info.columns = std::move(columns_cust);

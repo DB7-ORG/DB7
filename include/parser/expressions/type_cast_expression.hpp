@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/types/sql_type_defs.hpp"
 #pragma once
 
 #include <memory>
@@ -31,7 +32,7 @@ class TypeCastExpression : public AbstractExpression {
   // being used?
 public:
   /** Instantiates a new type cast expression. */
-  TypeCastExpression(type_id type, std::vector<std::unique_ptr<AbstractExpression>> &&children)
+  TypeCastExpression(SqlType type, std::vector<std::unique_ptr<AbstractExpression>> &&children)
       : AbstractExpression(ExpressionType::OPERATOR_CAST, type, std::move(children)) {}
 
   /** Default constructor for JSON deserialization. */

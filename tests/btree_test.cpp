@@ -4,6 +4,7 @@
 #include "concurrency.hpp"
 #include "shared/models/tuple_id.hpp"
 #include "shared/models/vector_result.hpp"
+#include "shared/types/type_defs.hpp"
 #include "storage/buffer_pool/buffer_pool.hpp"
 
 #include <algorithm>
@@ -80,10 +81,10 @@ enum ColIdx : size_t {
 /// The schema under test, declared once.
 std::vector<TypeSize> Schema() {
   return {
-      {1, type_id::BOOLEAN},
-      {2, type_id::INTEGER},
-      {3, type_id::VARCHAR},
-      {4, type_id::DOUBLE},
+      {1, PhysicalType::BOOL},
+      {2, PhysicalType::I32},
+      {3, PhysicalType::STRING},
+      {4, PhysicalType::F64},
   };
 }
 

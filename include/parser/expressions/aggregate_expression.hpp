@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "abstract_expression.hpp"
+#include "shared/types/sql_type_defs.hpp"
 
 namespace db7::parser {
 
@@ -24,7 +25,7 @@ public:
    */
   AggregateExpression(ExpressionType type,
                       std::vector<std::unique_ptr<AbstractExpression>> &&children, bool distinct)
-      : AbstractExpression(type, type_id::INVALID, std::move(children)), distinct_(distinct) {}
+      : AbstractExpression(type, SqlType(), std::move(children)), distinct_(distinct) {}
 
   /** Default constructor for deserialization. */
   AggregateExpression() = default;

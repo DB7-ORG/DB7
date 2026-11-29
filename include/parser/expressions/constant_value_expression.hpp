@@ -8,6 +8,7 @@
 
 #include "abstract_expression.hpp"
 #include "common.hpp"
+#include "shared/types/sql_type_defs.hpp"
 #include "value.hpp"
 
 namespace db7::parser {
@@ -29,7 +30,7 @@ public:
    * @param type SQL type for NULL, apparently can be INVALID coming out of the
    * parser for NULLs
    */
-  explicit ConstantValueExpression(const type_id type) : ConstantValueExpression(type, Val(true)) {
+  explicit ConstantValueExpression(const SqlType type) : ConstantValueExpression(type, Val(true)) {
     Validate();
   }
 
@@ -41,7 +42,7 @@ public:
    * @param value underlying value to copy
    */
   template <typename T>
-  ConstantValueExpression(type_id type, T value);
+  ConstantValueExpression(SqlType type, T value);
 
   /**
    * Construct a CVE of provided type and value
@@ -164,7 +165,7 @@ public:
    * @param buffer StringVal might not be inlined, so take ownership of that
    * buffer
    */
-  void SetValue(const type_id type, const StringVal value, std::unique_ptr<byte[]> buffer) {
+  void SetValue(const SqlType type, const StringVal value, std::unique_ptr<byte[]> buffer) {
     return_value_type_ = type;
     value_ = value;
     buffer_ = std::move(buffer);
@@ -180,7 +181,7 @@ public:
    * @param value underlying value to copy
    */
   template <typename T>
-  void SetValue(type_id type, T value) {
+  void SetValue(SqlType type, T value) {
     return_value_type_ = type;
     value_ = value;
     buffer_ = nullptr;
@@ -192,25 +193,31 @@ public:
    */
   bool IsNull() const {
     if (std::holds_alternative<Val>(value_) && std::get<Val>(value_).is_null_) return true;
-    switch (return_value_type_) {
-    case type_id::BOOLEAN: {
-      return GetBoolVal().is_null_;
+
+    switch (return_value_type_.id) {
+    case SqlTypeId::Boolean: return GetBoolVal().is_null_;
+
+    case SqlTypeId::TinyInt:
+    case SqlTypeId::SmallInt:
+    case SqlTypeId::Integer:
+    case SqlTypeId::BigInt:
+    case SqlTypeId::UTinyInt:
+    case SqlTypeId::USmallInt:
+    case SqlTypeId::UInteger:
+    case SqlTypeId::UBigInt: return GetInteger().is_null_;
+
+    case SqlTypeId::Double: return GetReal().is_null_;
+    case SqlTypeId::Decimal:
+      return GetDecimalVal().is_null_;
+      // case SqlTypeId::Date: return GetDateVal().is_null_;
+      // case SqlTypeId::Timestamp: return GetTimestampVal().is_null_;
+
+    case SqlTypeId::Varchar:
+    case SqlTypeId::Varbinary: return GetStringVal().is_null_;
+
+    case SqlTypeId::Invalid: break;
     }
-    case type_id::TINYINT:
-    case type_id::SMALLINT:
-    case type_id::INTEGER:
-    case type_id::BIGINT: {
-      return GetInteger().is_null_;
-    }
-    case type_id::DOUBLE: {
-      return GetReal().is_null_;
-    }
-    case type_id::VARCHAR:
-    case type_id::VARBINARY: {
-      return GetStringVal().is_null_;
-    }
-    default: assert(false && "Invalid TypeId."); __builtin_unreachable();
-    }
+    DB7_UNREACHABLE();
   }
 
   /**
@@ -246,25 +253,25 @@ public:
 DEFINE_JSON_HEADER_DECLARATIONS(ConstantValueExpression);
 
 /// @cond DOXYGEN_IGNORE
-extern template ConstantValueExpression::ConstantValueExpression(const type_id type,
+extern template ConstantValueExpression::ConstantValueExpression(const SqlType type,
                                                                  const Val value);
-extern template ConstantValueExpression::ConstantValueExpression(const type_id type,
+extern template ConstantValueExpression::ConstantValueExpression(const SqlType type,
                                                                  const BoolVal value);
-extern template ConstantValueExpression::ConstantValueExpression(const type_id type,
+extern template ConstantValueExpression::ConstantValueExpression(const SqlType type,
                                                                  const Integer value);
-extern template ConstantValueExpression::ConstantValueExpression(const type_id type,
+extern template ConstantValueExpression::ConstantValueExpression(const SqlType type,
                                                                  const Real value);
-extern template ConstantValueExpression::ConstantValueExpression(const type_id type,
+extern template ConstantValueExpression::ConstantValueExpression(const SqlType type,
                                                                  const DecimalVal value);
-extern template ConstantValueExpression::ConstantValueExpression(const type_id type,
+extern template ConstantValueExpression::ConstantValueExpression(const SqlType type,
                                                                  const StringVal value);
 
-extern template void ConstantValueExpression::SetValue(const type_id type, const Val value);
-extern template void ConstantValueExpression::SetValue(const type_id type, const BoolVal value);
-extern template void ConstantValueExpression::SetValue(const type_id type, const Integer value);
-extern template void ConstantValueExpression::SetValue(const type_id type, const Real value);
-extern template void ConstantValueExpression::SetValue(const type_id type, const DecimalVal value);
-extern template void ConstantValueExpression::SetValue(const type_id type, const StringVal value);
+extern template void ConstantValueExpression::SetValue(const SqlType type, const Val value);
+extern template void ConstantValueExpression::SetValue(const SqlType type, const BoolVal value);
+extern template void ConstantValueExpression::SetValue(const SqlType type, const Integer value);
+extern template void ConstantValueExpression::SetValue(const SqlType type, const Real value);
+extern template void ConstantValueExpression::SetValue(const SqlType type, const DecimalVal value);
+extern template void ConstantValueExpression::SetValue(const SqlType type, const StringVal value);
 
 extern template bool ConstantValueExpression::Peek() const;
 extern template int8_t ConstantValueExpression::Peek() const;

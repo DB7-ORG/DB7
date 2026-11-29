@@ -1,4 +1,5 @@
 #include "storage/layouts/pax.hpp"
+#include "shared/types/type_defs.hpp"
 
 namespace db7::storage {
 
@@ -33,7 +34,7 @@ size_t Pax::CalculateNumTuples(size_t row_heap_size, size_t row_size, size_t pad
 
 u16 Pax::CalcHeapBytes(u16 size) { return VarlenEntry::HeapSizeFor(size); }
 
-u16 Pax::CalcHeapBytes(type_id type, u16 size) {
+u16 Pax::CalcHeapBytes(PhysicalType type, u16 size) {
   if (!IsVarlen(type)) { return 0; }
   return CalcHeapBytes(size);
 }

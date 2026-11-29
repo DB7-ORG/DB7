@@ -21,6 +21,7 @@
 #include "parser/expressions/value_util.hpp"
 
 #include "parser/pg_node.hpp"
+#include "shared/types/sql_type_defs.hpp"
 
 #include <fmt/format.h>
 #include <unordered_set>
@@ -644,7 +645,7 @@ std::unique_ptr<AbstractExpression> PostgresParser::TypeCastTransform(ParseResul
   auto type = ColumnDefinition::StrToValueType(type_name);
   std::vector<std::unique_ptr<AbstractExpression>> children;
   children.emplace_back(ExprTransform(parse_result, root->arg, nullptr));
-  return std::make_unique<TypeCastExpression>(type, std::move(children));
+  return std::make_unique<TypeCastExpression>(SqlType{type, true}, std::move(children));
 }
 
 // Postgres.A_Const -> noisepage.ConstantValueExpression

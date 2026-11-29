@@ -2,7 +2,7 @@
 
 #include "shared/error/exception.hpp"
 #include "shared/identifier.hpp"
-#include "shared/types/type_defs.hpp"
+#include "shared/types/sql_type_defs.hpp"
 #include "storage/layouts/storage_column_desc.hpp"
 
 namespace db7::catalog {
@@ -12,20 +12,20 @@ private:
   //! The name of the entry
   Identifier name;
   //! The type of the column
-  type_id type;
+  SqlType type;
   //! Default value for column
   storage::DefaultValue default_val; // TODO emptry for now
   //! Is column dropped
   bool isDropped = false;
 
 public:
-  ColumnDefinition(Identifier name_p, type_id type_p);
+  ColumnDefinition(Identifier name_p, SqlType type_p);
 
   ColumnDefinition Copy() const;
 
   Identifier GetName() const { return name; };
 
-  type_id GetType() const { return type; };
+  SqlType GetType() const { return type; };
 
   bool IsDropped() const { return isDropped; }
 };

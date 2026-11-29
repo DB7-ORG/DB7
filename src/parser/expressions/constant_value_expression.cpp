@@ -1,17 +1,18 @@
 #include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/value_util.hpp"
+#include "shared/types/sql_type_defs.hpp"
 
 #include <fmt/format.h>
 
 namespace db7::parser {
 
 template <typename T>
-ConstantValueExpression::ConstantValueExpression(const type_id type, const T value)
+ConstantValueExpression::ConstantValueExpression(const SqlType type, const T value)
     : AbstractExpression(ExpressionType::VALUE_CONSTANT, type, {}), value_(value) {
   Validate();
 }
 
-ConstantValueExpression::ConstantValueExpression(const type_id type, const StringVal value,
+ConstantValueExpression::ConstantValueExpression(const SqlType type, const StringVal value,
                                                  std::unique_ptr<byte[]> buffer)
     : AbstractExpression(ExpressionType::VALUE_CONSTANT, type, {}), value_(value),
       buffer_(std::move(buffer)) {
@@ -19,23 +20,35 @@ ConstantValueExpression::ConstantValueExpression(const type_id type, const Strin
 }
 
 void ConstantValueExpression::Validate() const {
+  const SqlTypeId id = return_value_type_.id;
+
   if (std::holds_alternative<Val>(value_)) {
     assert(std::get<Val>(value_).is_null_ &&
            "Should have only constructed a base-type Val in the event of a "
            "NULL (likely coming out of PostgresParser).");
   } else if (std::holds_alternative<BoolVal>(value_)) {
-    assert(return_value_type_ == type_id::BOOLEAN && "Invalid TypeId for Val type.");
+    assert(id == SqlTypeId::Boolean && "Invalid SqlTypeId for BoolVal.");
   } else if (std::holds_alternative<Integer>(value_)) {
-    assert((return_value_type_ == type_id::TINYINT || return_value_type_ == type_id::SMALLINT ||
-            return_value_type_ == type_id::INTEGER || return_value_type_ == type_id::BIGINT) &&
-           "Invalid TypeId for Val type.");
+    assert((id == SqlTypeId::TinyInt || id == SqlTypeId::SmallInt || id == SqlTypeId::Integer ||
+            id == SqlTypeId::BigInt || id == SqlTypeId::UTinyInt || id == SqlTypeId::USmallInt ||
+            id == SqlTypeId::UInteger || id == SqlTypeId::UBigInt) &&
+           "Invalid SqlTypeId for Integer.");
   } else if (std::holds_alternative<Real>(value_)) {
-    assert(return_value_type_ == type_id::DOUBLE && "Invalid TypeId for Val type.");
+    assert(id == SqlTypeId::Double && "Invalid SqlTypeId for Real.");
+  } else if (std::holds_alternative<DecimalVal>(value_)) {
+    assert(id == SqlTypeId::Decimal && "Invalid SqlTypeId for DecimalVal.");
+    assert(return_value_type_.precision >= 1 && return_value_type_.precision <= 38 &&
+           return_value_type_.scale <= return_value_type_.precision &&
+           "Invalid DECIMAL precision/scale.");
+    // } else if (std::holds_alternative<DateVal>(value_)) {
+    //   assert(id == SqlTypeId::Date && "Invalid SqlTypeId for DateVal.");
+    // } else if (std::holds_alternative<TimestampVal>(value_)) {
+    //   assert(id == SqlTypeId::Timestamp && "Invalid SqlTypeId for TimestampVal.");
   } else if (std::holds_alternative<StringVal>(value_)) {
-    assert((return_value_type_ == type_id::VARCHAR || return_value_type_ == type_id::VARBINARY) &&
-           "Invalid TypeId for Val type.");
+    assert((id == SqlTypeId::Varchar || id == SqlTypeId::Varbinary) &&
+           "Invalid SqlTypeId for StringVal.");
   } else {
-    __builtin_unreachable();
+    DB7_UNREACHABLE();
   }
 }
 
@@ -150,25 +163,42 @@ hash_t ConstantValueExpression::Hash() const {
   const auto hash = HashUtil::CombineHashes(AbstractExpression::Hash(), HashUtil::Hash(IsNull()));
   if (IsNull()) return hash;
 
-  switch (GetReturnValueType()) {
-  case type_id::BOOLEAN: {
-    return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<bool>()));
+  switch (GetReturnValueType().id) {
+  case SqlTypeId::Boolean: return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<bool>()));
+
+  case SqlTypeId::TinyInt:
+  case SqlTypeId::SmallInt:
+  case SqlTypeId::Integer:
+  case SqlTypeId::BigInt:
+  case SqlTypeId::UTinyInt:
+  case SqlTypeId::USmallInt:
+  case SqlTypeId::UInteger:
+  case SqlTypeId::UBigInt: return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<i64>()));
+
+  case SqlTypeId::Double: {
+    double d = Peek<double>();
+    if (d == 0.0) d = 0.0; // -0.0 == 0.0, so they must hash equally
+    return HashUtil::CombineHashes(hash, HashUtil::Hash(d));
   }
-  case type_id::TINYINT:
-  case type_id::SMALLINT:
-  case type_id::INTEGER:
-  case type_id::BIGINT: {
-    return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<i64>()));
+
+  // use whatever Peek<> supports for these in your ConstantValueExpression
+  case SqlTypeId::Decimal: {
+    // the storage width follows the precision, like ToPhysical()
+    hash_t h =
+        GetReturnValueType().precision <= 18 ? Peek<Decimal64>().Hash() : Peek<Decimal128>().Hash();
+    return HashUtil::CombineHashes(hash, h);
   }
-  case type_id::DOUBLE: {
-    return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<double>()));
-  }
-  case type_id::VARCHAR:
-  case type_id::VARBINARY: {
+    // case SqlTypeId::Date: return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<date_t>()));
+    // case SqlTypeId::Timestamp: return HashUtil::CombineHashes(hash,
+    // HashUtil::Hash(Peek<timestamp_t>()));
+
+  case SqlTypeId::Varchar:
+  case SqlTypeId::Varbinary:
     return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<std::string_view>()));
+
+  case SqlTypeId::Invalid: break;
   }
-  default: __builtin_unreachable();
-  }
+  DB7_UNREACHABLE();
 }
 
 bool ConstantValueExpression::operator==(const AbstractExpression &other) const {
@@ -178,51 +208,80 @@ bool ConstantValueExpression::operator==(const AbstractExpression &other) const 
   if (IsNull() != other_cve.IsNull()) return false;
   if (IsNull() && other_cve.IsNull()) return true;
 
-  switch (other.GetReturnValueType()) {
-  case type_id::BOOLEAN: {
-    return Peek<bool>() == other_cve.Peek<bool>();
+  const SqlType &type = GetReturnValueType();
+  switch (type.id) {
+  case SqlTypeId::Boolean: return Peek<bool>() == other_cve.Peek<bool>();
+
+  case SqlTypeId::TinyInt:
+  case SqlTypeId::SmallInt:
+  case SqlTypeId::Integer:
+  case SqlTypeId::BigInt:
+  case SqlTypeId::UTinyInt:
+  case SqlTypeId::USmallInt:
+  case SqlTypeId::UInteger:
+  case SqlTypeId::UBigInt: return Peek<i64>() == other_cve.Peek<i64>();
+
+  case SqlTypeId::Double: {
+    double a = Peek<double>();
+    double b = other_cve.Peek<double>();
+    // a constant must equal itself: treat NaN == NaN (as SQL does)
+    return a == b || (std::isnan(a) && std::isnan(b));
   }
-  case type_id::TINYINT:
-  case type_id::SMALLINT:
-  case type_id::INTEGER:
-  case type_id::BIGINT: {
-    return Peek<i64>() == other_cve.Peek<i64>();
+
+  case SqlTypeId::Decimal:
+    // Decimal<T> converts to its underlying integer; the scales are equal because
+    // AbstractExpression::operator== already compared the full types
+    return type.precision <= 18 ? Peek<Decimal64>() == other_cve.Peek<Decimal64>()
+                                : Peek<Decimal128>() == other_cve.Peek<Decimal128>();
+
+    // case SqlTypeId::Date: return Peek<Date>() == other_cve.Peek<Date>();
+    // case SqlTypeId::Timestamp:
+    //   return Peek<execution::sql::Timestamp>() == other_cve.Peek<execution::sql::Timestamp>();
+
+  case SqlTypeId::Varchar:
+  case SqlTypeId::Varbinary: return Peek<std::string_view>() == other_cve.Peek<std::string_view>();
+
+  case SqlTypeId::Invalid: break;
   }
-  case type_id::DOUBLE: {
-    return Peek<double>() == other_cve.Peek<double>();
-  }
-  case type_id::VARCHAR:
-  case type_id::VARBINARY: {
-    return Peek<std::string_view>() == other_cve.Peek<std::string_view>();
-  }
-  default: __builtin_unreachable();
-  }
+  DB7_UNREACHABLE();
 }
 
 std::string ConstantValueExpression::ToString() const {
-  switch (GetReturnValueType()) {
-  case type_id::BOOLEAN: {
-    return fmt::format("{}", GetBoolVal().val_);
-  }
-  case type_id::TINYINT:
-  case type_id::SMALLINT:
-  case type_id::INTEGER:
-  case type_id::BIGINT: {
-    return fmt::format("{}", GetInteger().val_);
-  }
-  case type_id::DOUBLE: {
-    return fmt::format("{}", GetReal().val_);
-  }
-  case type_id::VARCHAR:
-  case type_id::VARBINARY: {
-    return fmt::format("{}", GetStringVal().val_);
-  }
-  default: __builtin_unreachable();
-  }
-}
+  if (IsNull()) return "NULL";
 
+  const SqlType &type = GetReturnValueType();
+  switch (type.id) {
+  case SqlTypeId::Boolean: return GetBoolVal().val_ ? "true" : "false";
+
+  case SqlTypeId::TinyInt:
+  case SqlTypeId::SmallInt:
+  case SqlTypeId::Integer:
+  case SqlTypeId::BigInt:
+  case SqlTypeId::UTinyInt:
+  case SqlTypeId::USmallInt:
+  case SqlTypeId::UInteger:
+  case SqlTypeId::UBigInt: return std::to_string(GetInteger().val_);
+
+  case SqlTypeId::Double: return std::to_string(GetReal().val_);
+
+  case SqlTypeId::Decimal: {
+    // approximate, for display only
+    double scaled = static_cast<double>(static_cast<int64_t>(Peek<Decimal64>()));
+    return std::to_string(scaled / std::pow(10.0, type.scale));
+  }
+
+    // case SqlTypeId::Date: return Peek<execution::sql::Date>().ToString();
+    // case SqlTypeId::Timestamp: return Peek<execution::sql::Timestamp>().ToString();
+
+  case SqlTypeId::Varchar:
+  case SqlTypeId::Varbinary: return std::string(Peek<std::string_view>());
+
+  case SqlTypeId::Invalid: break;
+  }
+  DB7_UNREACHABLE();
+}
 ConstantValueExpression ConstantValueExpression::FromString(const std::string &val,
-                                                            type_id type_id) {
+                                                            SqlType type_id) {
   if (val.empty()) return ConstantValueExpression(type_id);
   switch (type_id) {
   case type_id::BOOLEAN: {

@@ -39,7 +39,7 @@ using Value = std::variant<Null, bool, int32_t, double, std::string>;
 using Row = std::map<column_t, Value>; // live columns only, by column id
 
 struct Col {
-  type_id type;
+  PhysicalType type;
   bool nullable = false;
   bool dropped = false;
   Value dflt = Null{}; // what readers get on pages that predate the column
@@ -49,8 +49,10 @@ using Schema = std::vector<Col>;
 enum : column_t { kFlag, kId, kName, kScore, kAdded };
 
 Schema Base() {
-  return {
-      {type_id::BOOLEAN}, {type_id::INTEGER}, {type_id::VARCHAR, true}, {type_id::DOUBLE, true}};
+  return {{PhysicalType::BOOL},
+          {PhysicalType::I32},
+          {PhysicalType::STRING, true},
+          {PhysicalType::F64, true}};
 }
 Schema Add(Schema s, Col c) {
   s.push_back(std::move(c));
@@ -83,7 +85,7 @@ Row Nth(size_t i, size_t name_len) {
           {kScore, i * 0.5}};
 }
 
-const Col kAddedInt{type_id::INTEGER, false, false, int32_t{42}};
+const Col kAddedInt{PhysicalType::I32, false, false, int32_t{42}};
 
 // ---------------------------------------------------------------------------
 // Encoding and printing
@@ -109,26 +111,26 @@ std::optional<std::vector<byte>> Encode(const Value &v) {
       v);
 }
 
-Value Decode(DataChunk &chunk, u16 i, type_id type) {
+Value Decode(DataChunk &chunk, u16 i, PhysicalType type) {
   if (chunk.IsNull(i)) { return Null{}; }
   const byte *p = chunk.GetByIdx(i);
   switch (type) {
-  case type_id::BOOLEAN: {
+  case PhysicalType::BOOL: {
     u8 b;
     std::memcpy(&b, p, 1);
     return b != 0;
   }
-  case type_id::INTEGER: {
+  case PhysicalType::I32: {
     int32_t v;
     std::memcpy(&v, p, sizeof(v));
     return v;
   }
-  case type_id::DOUBLE: {
+  case PhysicalType::F64: {
     double v;
     std::memcpy(&v, p, sizeof(v));
     return v;
   }
-  case type_id::VARCHAR: {
+  case PhysicalType::STRING: {
     const auto d = VarlenEntry::Cast(p)->Data(chunk.Bytes());
     return std::string(reinterpret_cast<const char *>(d.data()), d.size());
   }
@@ -183,7 +185,7 @@ protected:
     for (column_t id = 0; id < schema.size(); ++id) {
       const Col &c = schema[id];
       cols.emplace_back(id, c.type, DefaultValue{}, c.dropped, c.nullable);
-      if (!c.dropped && c.type == type_id::VARCHAR) {
+      if (!c.dropped && c.type == PhysicalType::STRING) {
         avg_heap += VarlenEntry::HeapSizeFor(kAvgString);
       }
     }
@@ -203,7 +205,9 @@ protected:
       if (c.dropped) { continue; }
       const auto it = row.find(id);
       auto bytes = Encode(it == row.end() ? Value{Null{}} : it->second);
-      if (bytes && c.type == type_id::VARCHAR) { heap += VarlenEntry::HeapSizeFor(bytes->size()); }
+      if (bytes && c.type == PhysicalType::STRING) {
+        heap += VarlenEntry::HeapSizeFor(bytes->size());
+      }
       layout.emplace_back(id, u16(SizeOf(c.type)));
       live.push_back(all.back());
       values.push_back(std::move(bytes));
@@ -214,7 +218,7 @@ protected:
     for (u16 i = 0; i < values.size(); ++i) {
       if (!values[i])
         chunk->SetNull(i, true);
-      else if (live[i].type == type_id::VARCHAR)
+      else if (live[i].type == PhysicalType::STRING)
         chunk->WriteVarlenByIdx(i, *values[i]);
       else
         chunk->WriteByIdx(i, *values[i]);
@@ -397,7 +401,7 @@ void PrintTo(const ReadCase &c, std::ostream *os) { *os << c.name; }
 
 std::vector<ReadCase> ReadCases() {
   const Row row = BaseRow();
-  auto added_with = [](Value dflt, type_id t = type_id::VARCHAR, bool nullable = false) {
+  auto added_with = [](Value dflt, PhysicalType t = PhysicalType::STRING, bool nullable = false) {
     return Add(Base(), Col{t, nullable, false, std::move(dflt)});
   };
   const std::string spill(3 * VarlenEntry::slot_size, 'd');
@@ -406,7 +410,7 @@ std::vector<ReadCase> ReadCases() {
       {"ReaderDroppedColumn", Base(), row, Drop(Base(), kName), Without(row, kName)},
       {"ReaderAddedColumn_IntDefault", Base(), row, Add(Base(), kAddedInt),
        With(row, kAdded, int32_t{42})},
-      {"ReaderAddedColumn_NullDefault", Base(), row, added_with(Null{}, type_id::DOUBLE, true),
+      {"ReaderAddedColumn_NullDefault", Base(), row, added_with(Null{}, PhysicalType::F64, true),
        With(row, kAdded, Null{})},
       {"ReaderAddedColumn_InlineStringDefault", Base(), row, added_with(std::string("abc")),
        With(row, kAdded, std::string("abc"))},

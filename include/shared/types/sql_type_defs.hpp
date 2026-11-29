@@ -36,6 +36,12 @@ struct SqlType {
   bool nullable;
   u8 precision = 0, scale = 0;
 
+  SqlType() : id(SqlTypeId::Invalid), nullable(false) {}
+
+  SqlType(SqlTypeId id) : id(id) {}
+
+  SqlType(SqlTypeId id, bool null) : id(id), nullable(null) {}
+
   PhysicalType ToPhysical() const {
     switch (id) {
     case SqlTypeId::Boolean: return PhysicalType::BOOL;
