@@ -96,10 +96,9 @@ online index creation:
 
 # Execution
 
-- read some papers about vectorization and compilation
-- // TODO type_id seperate logical and physical types
 - // TODO else if constexpr (String<T>) {}
 - Cast implementation (hard)
+- fix compile constant
 
 # Papers
 

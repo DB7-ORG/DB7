@@ -87,4 +87,6 @@ enum class ArithOp { Add, Sub, Mul, Div, Mod };
 
 enum class CmpOp { Eq, Ne, Lt, Le, Gt, Ge };
 
+enum class LogicalOp { And, Or, Not };
+
 } // namespace db7
