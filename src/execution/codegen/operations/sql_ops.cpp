@@ -60,7 +60,7 @@ SqlValue Operators::Arith(Codegen &cg, ArithOp op, const SqlValue &a, const SqlV
   PhysicalType p = result.ToPhysical();
   DB7_ASSERT(a.Type().ToPhysical() == p && b.Type().ToPhysical() == p,
              "binder must cast operands to the result's physical type");
-  CodeBuilder &cb = cg.CodeBuilder();
+  CodeBuilder &cb = cg.Builder();
   auto null = OrNull(a.Null(), b.Null());
 
   IRValue r = VisitPhysical(p, [&]<class T>() -> IRValue {
@@ -94,7 +94,7 @@ SqlValue Operators::Arith(Codegen &cg, ArithOp op, const SqlValue &a, const SqlV
 
 SqlValue Operators::Negate(Codegen &cg, const SqlValue &a) {
   DB7_ASSERT(!a.Type().IsUnsigned(), "unary minus on unsigned type; binder must reject it");
-  CodeBuilder &cb = cg.CodeBuilder();
+  CodeBuilder &cb = cg.Builder();
 
   IRValue r = VisitPhysical(a.Type(), [&]<class T>() -> IRValue {
     if constexpr (Number<T> && kSigned<T>) {
@@ -158,7 +158,7 @@ Value<bool> Operators::CompareFloat(CmpOp op, Value<T> l, Value<T> r) {
 
 SqlValue Operators::Compare(Codegen &cg, CmpOp op, const SqlValue &a, const SqlValue &b) {
   DB7_ASSERT(SqlType::SameType(a.Type(), b.Type()), "binder must cast both sides to a common type");
-  CodeBuilder &cb = cg.CodeBuilder();
+  CodeBuilder &cb = cg.Builder();
   auto null = OrNull(a.Null(), b.Null());
 
   Value<bool> r = VisitPhysical(a.Type(), [&]<class T>() -> Value<bool> {
@@ -178,13 +178,13 @@ SqlValue Operators::Compare(Codegen &cg, CmpOp op, const SqlValue &a, const SqlV
 
 // SqlValue Operators::Cast(Codegen &cg, const SqlValue &v, const SqlType &to) {
 //   DB7_ASSERT(!SqlType::SameType(v.Type(), to), "same type cast, not an error just extra code");
-//   CodeBuilder &cb = cg.CodeBuilder();
+//   CodeBuilder &cb = cg.Builder();
 // }
 
 SqlValue Operators::And(Codegen &cg, const SqlValue &a, const SqlValue &b) {
   DB7_ASSERT(a.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
   DB7_ASSERT(b.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
-  CodeBuilder &cb = cg.CodeBuilder();
+  CodeBuilder &cb = cg.Builder();
   Value<bool> l = a.As<bool>(cb);
   Value<bool> r = b.As<bool>(cb);
   auto res = (l & r).ir();
@@ -208,7 +208,7 @@ SqlValue Operators::And(Codegen &cg, const SqlValue &a, const SqlValue &b) {
 SqlValue Operators::Or(Codegen &cg, const SqlValue &a, const SqlValue &b) {
   DB7_ASSERT(a.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
   DB7_ASSERT(b.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
-  CodeBuilder &cb = cg.CodeBuilder();
+  CodeBuilder &cb = cg.Builder();
   Value<bool> l = a.As<bool>(cb);
   Value<bool> r = b.As<bool>(cb);
   auto res = (l | r).ir();
@@ -231,14 +231,14 @@ SqlValue Operators::Or(Codegen &cg, const SqlValue &a, const SqlValue &b) {
 
 SqlValue Operators::Not(Codegen &cg, const SqlValue &a) {
   DB7_ASSERT(a.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
-  CodeBuilder &cb = cg.CodeBuilder();
+  CodeBuilder &cb = cg.Builder();
   Value<bool> l = a.As<bool>(cb);
   IRValue r = (!l).ir();
   return SqlValue(a.Type(), r, a.Null());
 }
 
 SqlValue Operators::IsNull(Codegen &cg, const SqlValue &a) {
-  CodeBuilder &cb = cg.CodeBuilder();
+  CodeBuilder &cb = cg.Builder();
   Value<bool> res = a.Null() ? *a.Null() : Value<bool>(cb, false);
   return SqlValue(SqlType{SqlTypeId::Boolean, false}, res.ir(), std::nullopt);
 }
@@ -247,7 +247,7 @@ SqlValue Operators::IsNull(Codegen &cg, const SqlValue &a) {
 // arguments to the common result type.
 SqlValue Operators::Coalesce(Codegen &cg, std::span<const SqlValue> args, const SqlType &result) {
   DB7_ASSERT(!args.empty(), "COALESCE needs at least one argument");
-  CodeBuilder &cb = cg.CodeBuilder();
+  CodeBuilder &cb = cg.Builder();
 
   // Running result: the first non-NULL argument seen so far.
   IRValue value = args[0].IR();

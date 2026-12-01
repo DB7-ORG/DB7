@@ -2,7 +2,7 @@
 
 #include "execution/codegen/code_builder.hpp"
 #include "execution/codegen/values/value.hpp"
-#include "shared/error/exception.hpp"
+#include "shared/error/error_code.hpp"
 
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Function.h>
@@ -31,7 +31,7 @@ private:
 public:
   explicit Codegen(llvm::Module &mod) : module_(mod), builder_(mod.getContext()) {}
 
-  CodeBuilder &CodeBuilder() { return builder_; }
+  CodeBuilder &Builder() { return builder_; }
 
   template <class R, class... Args>
   llvm::Function *BeginFunction(std::string_view name) {
