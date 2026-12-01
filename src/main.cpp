@@ -318,7 +318,7 @@ double CpuSeconds() {
   return s(ru.ru_utime) + s(ru.ru_stime);
 }
 
-int main() {
+int main7() {
   using namespace db7::catalog;
 
   storage::StorageManager storage(".data");
@@ -433,4 +433,32 @@ int main() {
          kVectored ? "readv" : "single", kThreads, kN, secs * 1e3, mb / secs, cpu * 1e6 / kPages);
 
   storage.GetDiskScheduler().Stop();
+}
+
+int main() {
+  std::string sql = "SELECT a + b";
+  try {
+    auto result = parser::PostgresParser::BuildParseTree(sql);
+    ManagedPointer<parser::SelectStatement> select;
+    for (auto statement : result->GetStatements()) {
+      if (statement->GetType() == parser::StatementType::SELECT) {
+        select = statement.CastManagedPointerTo<parser::SelectStatement>();
+        break;
+      }
+    }
+    ManagedPointer<parser::AbstractExpression> expr = select->GetSelectColumns()[0];
+
+    // From here, e.g.:
+    //   llvm::LLVMContext ctx;
+    //   llvm::Module mod("playground", ctx);
+    //   db7::execution::Codegen cg(mod);
+    //   cg.BeginFunction<int64_t, int64_t, int64_t>("eval");
+    //   ExpressionCompiler(cg, bindings).Compile(expr);
+    //   mod.print(llvm::outs(), nullptr);
+
+  } catch (const std::exception &ex) {
+    std::cerr << "error: " << ex.what() << '\n';
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
 }
