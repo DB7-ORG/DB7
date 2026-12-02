@@ -7,14 +7,14 @@
 #include "parser/expressions/column_value_expression.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
 #include "shared/macro_helper.hpp"
-#include "storage/storage_common.hpp"
 
 namespace db7::execution {
 
 enum class Ctx { Value, Condition };
 
+using parser::alias_oid_t;
 struct ColumnBinding {
-  table_id table_index;
+  alias_oid_t table_index;
   column_t column_index;
   bool operator==(const ColumnBinding &) const = default;
 };
@@ -30,7 +30,7 @@ using ColumnsMap = std::unordered_map<ColumnBinding, SqlValue, ColumnBindingHash
 class ExpressionCompiler {
 private:
   Codegen &cg_;
-  ColumnsMap &values_;
+  const ColumnsMap &values_;
 
   ArithOp MapAbstractTypeArith(parser::ExpressionType type) {
     switch (type) {
@@ -91,7 +91,7 @@ private:
   }
 
 public:
-  ExpressionCompiler(Codegen &cg, ColumnsMap &values) : cg_(cg), values_(values) {}
+  ExpressionCompiler(Codegen &cg, const ColumnsMap &values) : cg_(cg), values_(values) {}
 
   SqlValue Compile(const parser::AbstractExpression &expr, Ctx ctx = Ctx::Value) {
 
@@ -121,10 +121,11 @@ public:
     case ET::OPERATOR_IS_NOT_NULL: return CompileNullCheck(expr);
     case ET::VALUE_CONSTANT: return CompileConstant(expr);
     case ET::COLUMN_VALUE: {
-      const auto &col_expr = static_cast<const parser::ColumnValueExpression &>(expr);
-      auto key = ColumnBinding(col_expr.GetTableOid(), col_expr.GetColumnOid());
-      auto it = values_.find(key);
-      DB7_ASSERT(it != values_.end(), "Value must exist");
+      const auto &col = static_cast<const parser::ColumnValueExpression &>(expr);
+      const parser::AliasType &table = col.GetTableAlias();
+      DB7_ASSERT(table.IsSerialNoValid(), "Must be valid serial number");
+      auto it = values_.find(ColumnBinding{table.GetSerialNo(), col.GetColumnOid()});
+      DB7_ASSERT(it == values_.end(), "Must be in the table for this expression");
       return it->second;
     }
 

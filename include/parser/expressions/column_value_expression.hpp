@@ -129,7 +129,7 @@ public:
   catalog::rel_oid_t GetTableOid() const { return table_oid_; }
 
   /** @return column oid */
-  catalog::col_oid_t GetColumnOid() const { return column_oid_; }
+  column_t GetColumnOid() const { return column_oid_; }
 
   /**
    * Get Column Full Name [tbl].[col]

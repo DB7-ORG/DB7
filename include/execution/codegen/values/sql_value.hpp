@@ -12,6 +12,8 @@ private:
   IRValue value_;                   // payload, see table below
   std::optional<Value<bool>> null_; // empty = can't be NULL; no code emitted
 public:
+  SqlValue(SqlType type) : type_(type) {}
+
   SqlValue(SqlType type, IRValue value, std::optional<Value<bool>> null)
       : type_(type), value_(value), null_(std::move(null)) {}
 

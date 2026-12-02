@@ -100,6 +100,8 @@ online index creation:
 - Cast implementation (hard)
 - fix compile constant
 
+- should fix types there are multiple duplicates being used specially in parser
+
 # Papers
 
 **1. How to structure the compiler (theory of code generation)**
