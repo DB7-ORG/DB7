@@ -35,7 +35,7 @@ TPDE_DIR   := include/third_party/tpde
 TPDE_BUILD := obj/tpde
 TPDE_STAMP := $(TPDE_BUILD)/.built
 
-BASE_CXXFLAGS += -idirafter $(shell $(LLVM_CONFIG) --includedir) \
+BASE_CXXFLAGS += -isystem $(shell $(LLVM_CONFIG) --includedir) \
                  -isystem $(TPDE_DIR)/tpde-llvm/include
 LDFLAGS += $(shell $(LLVM_CONFIG) --ldflags --link-shared --libs core) \
            -Wl,-rpath,$(shell $(LLVM_CONFIG) --libdir)

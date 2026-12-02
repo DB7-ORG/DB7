@@ -53,3 +53,4 @@ specs/**/*.old
 specs/**/*.tlc
 specs/**/states
 obj/
+*.ll

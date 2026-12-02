@@ -187,6 +187,7 @@ public:
    */
   std::vector<std::unique_ptr<AbstractExpression>> FromJson(const nlohmann::json &j) override;
 
+public:
   // friend class binder::BinderContext;
   // friend class execution::sql::TableGenerator;
   /** @param database_oid Database OID to be assigned to this expression */

@@ -58,6 +58,13 @@ public:
   // special NULL handling
   static SqlValue And(Codegen &cg, const SqlValue &a, const SqlValue &b); // three-valued logic
   static SqlValue Or(Codegen &cg, const SqlValue &a, const SqlValue &b);
+
+  // sql_ops.hpp, in Operators (public)
+  // Condition context (WHERE / ON / HAVING / CASE WHEN): true iff the SQL result is TRUE.
+  // NULL and FALSE both give false, so the result is never NULL.
+  static SqlValue AndCond(Codegen &cg, const SqlValue &a, const SqlValue &b);
+  static SqlValue OrCond(Codegen &cg, const SqlValue &a, const SqlValue &b);
+
   static SqlValue Not(Codegen &cg, const SqlValue &a);
   static SqlValue IsNull(Codegen &cg, const SqlValue &a); // never NULL itself
   static SqlValue Coalesce(Codegen &cg, std::span<const SqlValue> args, const SqlType &result);

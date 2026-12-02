@@ -4,28 +4,33 @@
 #include "execution/codegen/operations/sql_ops.hpp"
 #include "execution/codegen/values/sql_value.hpp"
 #include "parser/expressions/abstract_expression.hpp"
+#include "parser/expressions/column_value_expression.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
 #include "shared/macro_helper.hpp"
+#include "storage/storage_common.hpp"
 
 namespace db7::execution {
 
-class ColumnBindings {
-public:
-  virtual ~ColumnBindings() = default;
+enum class Ctx { Value, Condition };
 
-  // Asked first for every node. Return a value if this operator already
-  // computed the expression (an aggregate result, a GROUP BY key).
-  // std::nullopt means "compile it normally".
-  virtual std::optional<SqlValue> Lookup(const parser::AbstractExpression &) {
-    return std::nullopt;
-  }
-
-  virtual SqlValue LoadColumn(const parser::AbstractExpression &column_value) = 0;
+struct ColumnBinding {
+  table_id table_index;
+  column_t column_index;
+  bool operator==(const ColumnBinding &) const = default;
 };
+
+struct ColumnBindingHash {
+  size_t operator()(const ColumnBinding &b) const {
+    return HashUtil::CombineHashes(b.table_index, b.column_index);
+  }
+};
+
+using ColumnsMap = std::unordered_map<ColumnBinding, SqlValue, ColumnBindingHash>;
+
 class ExpressionCompiler {
 private:
   Codegen &cg_;
-  ColumnBindings &cols_; // the interface instead of void*
+  ColumnsMap &values_;
 
   ArithOp MapAbstractTypeArith(parser::ExpressionType type) {
     switch (type) {
@@ -59,9 +64,9 @@ private:
 
     if (type.id == SqlTypeId::Decimal) { // DecimalVal variant, not Integer
       switch (phys) {
-      case PhysicalType::I32: return cb.Const(c.Peek<parser::Decimal32>());
-      case PhysicalType::I64: return cb.Const(c.Peek<parser::Decimal64>());
-      case PhysicalType::I128: return cb.Const(c.Peek<parser::Decimal128>());
+      case PhysicalType::I32: return cb.Const<int32_t>(c.Peek<parser::Decimal32>());
+      case PhysicalType::I64: return cb.Const<int64_t>(c.Peek<parser::Decimal64>());
+      case PhysicalType::I128: return cb.Const<__int128>(c.Peek<parser::Decimal128>());
       default: DB7_UNREACHABLE();
       }
     }
@@ -86,10 +91,9 @@ private:
   }
 
 public:
-  ExpressionCompiler(Codegen &cg, ColumnBindings &cols) : cg_(cg), cols_(cols) {}
+  ExpressionCompiler(Codegen &cg, ColumnsMap &values) : cg_(cg), values_(values) {}
 
-  SqlValue Compile(const parser::AbstractExpression &expr) {
-    if (auto v = cols_.Lookup(expr)) return *v;
+  SqlValue Compile(const parser::AbstractExpression &expr, Ctx ctx = Ctx::Value) {
 
     using ET = parser::ExpressionType;
     switch (expr.GetExpressionType()) {
@@ -108,14 +112,21 @@ public:
     case ET::COMPARE_GREATER_THAN_OR_EQUAL_TO: return CompileComparison(expr);
 
     case ET::CONJUNCTION_AND:
-    case ET::CONJUNCTION_OR: return CompileLogical(expr); // short-circuit + 3-valued logic
+    case ET::CONJUNCTION_OR:
+      return ctx == Ctx::Condition ? CompileLogicalConditionsOnly(expr) : CompileLogical(expr);
 
     case ET::OPERATOR_NOT: return CompileNot(expr);
 
     case ET::OPERATOR_IS_NULL:
     case ET::OPERATOR_IS_NOT_NULL: return CompileNullCheck(expr);
     case ET::VALUE_CONSTANT: return CompileConstant(expr);
-    case ET::COLUMN_VALUE: return cols_.LoadColumn(expr);
+    case ET::COLUMN_VALUE: {
+      const auto &col_expr = static_cast<const parser::ColumnValueExpression &>(expr);
+      auto key = ColumnBinding(col_expr.GetTableOid(), col_expr.GetColumnOid());
+      auto it = values_.find(key);
+      DB7_ASSERT(it != values_.end(), "Value must exist");
+      return it->second;
+    }
 
     // --- add one at a time, as you get to them ----------------------------
     case ET::OPERATOR_CONCAT:
@@ -181,15 +192,25 @@ public:
   }
 
   SqlValue CompileLogical(const parser::AbstractExpression &expr) {
-    DB7_ASSERT(expr.GetChildren().size() == 2, "Should have 2 children");
-    auto left = Compile(*expr.GetChild(0));
-    auto right = Compile(*expr.GetChild(1));
-    switch (expr.GetExpressionType()) {
-    case parser::ExpressionType::CONJUNCTION_AND: return Operators::And(cg_, left, right);
-    case parser::ExpressionType::CONJUNCTION_OR: return Operators::Or(cg_, left, right);
-    default: break;
+    DB7_ASSERT(expr.GetChildrenSize() >= 2, "AND/OR needs at least 2 children");
+    bool is_and = expr.GetExpressionType() == parser::ExpressionType::CONJUNCTION_AND;
+    SqlValue acc = Compile(*expr.GetChild(0));
+    for (size_t i = 1; i < expr.GetChildrenSize(); i++) {
+      SqlValue rhs = Compile(*expr.GetChild(i));
+      acc = is_and ? Operators::And(cg_, acc, rhs) : Operators::Or(cg_, acc, rhs);
     }
-    DB7_UNREACHABLE();
+    return acc;
+  }
+
+  SqlValue CompileLogicalConditionsOnly(const parser::AbstractExpression &expr) {
+    DB7_ASSERT(expr.GetChildrenSize() >= 2, "AND/OR needs at least 2 children");
+    bool is_and = expr.GetExpressionType() == parser::ExpressionType::CONJUNCTION_AND;
+    SqlValue acc = Compile(*expr.GetChild(0));
+    for (size_t i = 1; i < expr.GetChildrenSize(); i++) {
+      SqlValue rhs = Compile(*expr.GetChild(i));
+      acc = is_and ? Operators::AndCond(cg_, acc, rhs) : Operators::OrCond(cg_, acc, rhs);
+    }
+    return acc;
   }
 
   SqlValue CompileNot(const parser::AbstractExpression &expr) {
@@ -223,7 +244,7 @@ public:
 
     if (c.IsNull()) {
       DB7_ASSERT(type.id != SqlTypeId::Invalid, "untyped NULL reached codegen");
-      return SqlValue(type, cb.Zero(PayloadType(type)), Value<bool>(cb, true));
+      return SqlValue(type, nullptr, Value<bool>(cb, true));
     }
 
     return SqlValue(type, ConstantPayload(c, type), std::nullopt);

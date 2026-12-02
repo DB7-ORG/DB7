@@ -243,6 +243,7 @@ protected:
     expression_name_ = std::move(expression_name);
   }
 
+public:
   /**
    * @param return_value_type Set the return value type of the current
    * expression

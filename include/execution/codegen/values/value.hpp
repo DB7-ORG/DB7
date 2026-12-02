@@ -51,7 +51,7 @@ public:
   // Constant. A template so that a literal `0` picks this, not the IRValue
   // constructor (0 is also a null pointer constant).
   template <class U>
-    requires Scalar<T> && std::is_arithmetic_v<U>
+    requires Scalar<T> && Scalar<U>
   Value(CodeBuilder &cb, U c) : cb_(&cb), ir_(cb.Const<T>(static_cast<T>(c))) {}
 
   Value(CodeBuilder &cb, std::nullptr_t)

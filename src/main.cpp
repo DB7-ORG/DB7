@@ -10,6 +10,8 @@
 #include "catalog/entries/table_catalog_entry.hpp"
 #include "catalog/objects/column_list.hpp"
 #include "common.hpp"
+#include "execution/codegen/codegen.hpp"
+#include "execution/codegen/expression_compiler.hpp"
 #include "shared/arena/fixed_bump_arena.hpp"
 #include "shared/arena/object_pool.hpp"
 #include "shared/types/sql_type_defs.hpp"
@@ -26,6 +28,10 @@
 #include <cstdio>
 #include <cstring>
 #include <fmt/core.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/raw_ostream.h>
 #include <span>
 #include <string>
 #include <thread>
@@ -435,8 +441,44 @@ int main7() {
   storage.GetDiskScheduler().Stop();
 }
 
+// Test-only stand-in for the binder: every distinct column name becomes
+// (table 0, column i) with type BIGINT; operator types are derived bottom-up.
+static void FakeBind(parser::AbstractExpression &e, std::vector<std::string> &names,
+                     SqlType col_type) {
+  using ET = parser::ExpressionType;
+  for (size_t i = 0; i < e.GetChildrenSize(); i++) FakeBind(*e.GetChild(i), names, col_type);
+
+  if (e.GetExpressionType() == ET::COLUMN_VALUE) {
+    auto &col = static_cast<parser::ColumnValueExpression &>(e);
+    auto it = std::find(names.begin(), names.end(), col.GetColumnName());
+    size_t idx = it - names.begin();
+    if (it == names.end()) names.push_back(col.GetColumnName());
+    col.SetTableOID(table_id{0});
+    col.SetColumnOID(column_t(idx));
+    col.SetReturnValueType(col_type);
+    return;
+  }
+
+  e.DeriveReturnValueType();
+  if (e.GetReturnValueType().id == SqlTypeId::Invalid) { // no Derive override yet
+    switch (e.GetExpressionType()) {
+    case ET::OPERATOR_PLUS:
+    case ET::OPERATOR_MINUS:
+    case ET::OPERATOR_MULTIPLY:
+    case ET::OPERATOR_DIVIDE:
+    case ET::OPERATOR_MOD:
+    case ET::OPERATOR_UNARY_MINUS: e.SetReturnValueType(SqlType{SqlTypeId::BigInt, false}); break;
+    default: // comparisons, AND/OR/NOT, IS NULL
+      e.SetReturnValueType(SqlType{SqlTypeId::Boolean, false});
+    }
+  }
+}
+
 int main() {
-  std::string sql = "SELECT a + b";
+  std::string sql = "SELECT a / b";
+  SqlType col_type{SqlTypeId::BigInt, false};
+  std::unordered_set<std::string> nullable = {"a", "b"}; // columns that can be NULL; {} = none
+
   try {
     auto result = parser::PostgresParser::BuildParseTree(sql);
     ManagedPointer<parser::SelectStatement> select;
@@ -446,15 +488,62 @@ int main() {
         break;
       }
     }
-    ManagedPointer<parser::AbstractExpression> expr = select->GetSelectColumns()[0];
+    if (!select) throw std::runtime_error("no SELECT statement");
 
-    // From here, e.g.:
-    //   llvm::LLVMContext ctx;
-    //   llvm::Module mod("playground", ctx);
-    //   db7::execution::Codegen cg(mod);
-    //   cg.BeginFunction<int64_t, int64_t, int64_t>("eval");
-    //   ExpressionCompiler(cg, bindings).Compile(expr);
-    //   mod.print(llvm::outs(), nullptr);
+    ManagedPointer<parser::AbstractExpression> expr = select->GetSelectColumns()[0];
+    std::vector<std::string> cols; // "a" -> 0, "b" -> 1, ...
+
+    FakeBind(*expr, cols, col_type);
+
+    llvm::LLVMContext ctx;
+    llvm::Module mod("playground", ctx);
+    execution::Codegen cg(mod);
+    execution::CodeBuilder &cb = cg.Builder();
+    const size_t n = cols.size();
+
+    // which argument holds each column's null flag (only nullable columns get one)
+    constexpr size_t kNoFlag = SIZE_MAX;
+    std::vector<size_t> null_arg(n, kNoFlag);
+    size_t next_arg = n;
+    for (size_t i = 0; i < n; i++)
+      if (nullable.count(cols[i])) null_arg[i] = next_arg++;
+    const size_t out_null_arg = next_arg;
+
+    // eval(values..., null flags of nullable columns..., ptr out_null) -> i64 or i1
+    execution::IRType col_ir =
+        col_type.id == SqlTypeId::Boolean ? cb.Type<bool>() : cb.Type<int64_t>();
+    execution::IRType ret =
+        expr->GetReturnValueType().id == SqlTypeId::Boolean ? cb.Type<bool>() : col_ir;
+    std::vector<execution::IRType> params(n, col_ir);
+    params.insert(params.end(), out_null_arg - n, cb.Type<bool>());
+    params.push_back(cb.Type<uint8_t *>());
+    llvm::Function *fn = cg.BeginFunction(llvm::FunctionType::get(ret, params, false), "eval");
+
+    execution::ColumnsMap map;
+    for (size_t i = 0; i < n; i++) {
+      SqlType t = col_type;
+      t.nullable = null_arg[i] != kNoFlag;
+      std::optional<execution::Value<bool>> null;
+      if (t.nullable) null = execution::Value<bool>(cb, fn->getArg(null_arg[i]));
+      map.emplace(execution::ColumnBinding{table_id{0}, column_t(i)},
+                  execution::SqlValue(t, fn->getArg(i), null));
+    }
+
+    execution::SqlValue r = execution::ExpressionCompiler(cg, map).Compile(*expr);
+
+    //*out_null = result is NULL; return the value
+    execution::Value<bool> is_null = r.Null() ? *r.Null() : execution::Value<bool>(cb, false);
+    cb.Store(execution::Cast<uint8_t>(is_null).ir(), fn->getArg(out_null_arg));
+    cb.Ret(r.IR());
+
+    // Print
+    std::error_code ec;
+    llvm::raw_fd_ostream out("eval.ll", ec, llvm::sys::fs::OF_Text);
+    if (ec) throw std::runtime_error("cannot open eval.ll: " + ec.message());
+    mod.print(out, nullptr);
+
+    // Verify
+    if (llvm::verifyFunction(*fn, &llvm::errs())) return EXIT_FAILURE;
 
   } catch (const std::exception &ex) {
     std::cerr << "error: " << ex.what() << '\n';

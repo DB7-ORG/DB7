@@ -249,6 +249,16 @@ struct HashUtil {
   static hash_t HashCrc(const uint8_t *buf, uint32_t len) { return HashCrc(buf, len, 0); }
 
   /**
+   * __int128 CRC hashing.
+   */
+  static hash_t HashCrc(__int128 val, hash_t seed) {
+    auto u = static_cast<unsigned __int128>(val);
+    hash_t lo = HashCrc(static_cast<uint64_t>(u), seed);
+    return HashCrc(static_cast<uint64_t>(u >> 64), lo);
+  }
+  static hash_t HashCrc(__int128 val) { return HashCrc(val, 0); }
+
+  /**
    * Integer Murmur3 hashing.
    */
   template <typename T>
