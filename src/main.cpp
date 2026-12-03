@@ -512,6 +512,7 @@ static execution::IRValue FromSlot(execution::CodeBuilder &cb, execution::Value<
   case PhysicalType::F64: return cb.Bitcast(raw.ir(), cb.Type<double>());
   case PhysicalType::I64:
   case PhysicalType::U64: return raw.ir();
+  case PhysicalType::I128: return cb.SExt(raw.ir(), cb.Type<__int128>());
   default: return cb.Trunc(raw.ir(), execution::PayloadType(cb, t)); // narrower integers
   }
 }
@@ -527,11 +528,22 @@ static execution::IRValue ToSlot(execution::CodeBuilder &cb, const execution::Sq
   case PhysicalType::F64: return cb.Bitcast(r.IR(), i64);
   case PhysicalType::I64:
   case PhysicalType::U64: return r.IR();
+  case PhysicalType::I128: return cb.Trunc(r.IR(), i64);
   default: return cb.SExt(r.IR(), i64); // I8 / I16 / I32
   }
 }
 
 static void PrintResult(int64_t bits, const SqlType &t) {
+  if (t.id == SqlTypeId::Decimal) {
+    int64_t p10 = 1;
+    for (int i = 0; i < t.scale; i++) p10 *= 10;
+    const int64_t whole = bits / p10, frac = std::abs(bits % p10);
+    if (bits < 0 && whole == 0) std::cout << '-'; // -0.25 has whole part 0
+    std::cout << whole;
+    if (t.scale > 0) std::cout << '.' << std::setw(t.scale) << std::setfill('0') << frac;
+    std::cout << '\n';
+    return;
+  }
   switch (t.ToPhysical()) {
   case PhysicalType::BOOL: std::cout << (bits ? "true" : "false"); break;
   case PhysicalType::F64: std::cout << std::bit_cast<double>(bits); break;
@@ -545,13 +557,15 @@ static void PrintResult(int64_t bits, const SqlType &t) {
 }
 
 int main() {
-  std::string sql = "SELECT CAST(a AS BIGINT)";
-  SqlType col_type{SqlTypeId::Double, false};            // type of every column
+  std::string sql = "SELECT CAST(a AS DOUBLE PRECISION)";
+  SqlType col_type{SqlTypeId::Decimal, false}; // type of every column
+  col_type.precision = 6;
+  col_type.scale = 3;
   std::unordered_set<std::string> nullable = {"a", "b"}; // columns that can be NULL; {} = none
 
   // test input: integer or double per column, and which ones are NULL in this row
-  std::unordered_map<std::string, std::variant<int64_t, double>> input = {{"a", -123.55},
-                                                                          {"b", 2.5}};
+  std::unordered_map<std::string, std::variant<int64_t, double>> input = {{"a", int64_t{12345}},
+                                                                          {"b", int64_t{12}}};
   std::unordered_set<std::string> null_input = {}; // e.g. {"a"} to make a NULL
 
   try {

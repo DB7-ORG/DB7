@@ -306,7 +306,9 @@ SqlValue Operators::Cast(Codegen &cg, const SqlValue &v, const SqlType &to) {
 
   // DECIMAL(10,2) -> DECIMAL(12,4) can have the same physical type but still
   // needs rescaling, so decimals get their own path (later).
-  if (v.Type().id == SqlTypeId::Decimal || to.id == SqlTypeId::Decimal) DB7_UNIMPLEMENTED();
+  if (v.Type().id == SqlTypeId::Decimal || to.id == SqlTypeId::Decimal) {
+    return SqlValue(out, CastDecimal(cg, v, to), v.Null());
+  }
   if (v.Type().ToPhysical() == PhysicalType::STRING || to.ToPhysical() == PhysicalType::STRING)
     DB7_UNIMPLEMENTED();
 
@@ -361,7 +363,7 @@ IRValue Operators::CastInt(Codegen &cg, Value<From> v, const std::optional<Value
 // Round to nearest, ties to even, without an intrinsic: at 2^52 doubles have no
 // fractional bits, so (x + 2^52) - 2^52 forces the hardware to round x.
 template <Float T>
-static Value<T> RoundEven(Value<T> x) {
+Value<T> Operators::RoundEven(Value<T> x) {
   static_assert(std::is_same_v<T, double>, "the 2^52 trick is for double");
   CodeBuilder &cb = x.cb();
   const double big = 4503599627370496.0;                               // 2^52
@@ -389,6 +391,88 @@ IRValue Operators::CastFloatToInt(Codegen &cg, Value<From> v,
   // get here with one, so give them 0 instead.
   Value<From> safe = null ? Select(ok, rounded, Value<From>(cb, From(0))) : rounded;
   return execution::Cast<To>(safe).ir();
+}
+
+template <class T>
+constexpr T Pow10(int k) {
+  T r = 1;
+  while (k-- > 0) r *= 10;
+  return r;
+}
+
+// Change the scale of a scaled integer. W is wide enough for both types.
+template <Integer W>
+Value<W> Operators::Rescale(Codegen &cg, Value<W> v, int from_scale, int to_scale,
+                            const std::optional<Value<bool>> &null) {
+  CodeBuilder &cb = v.cb();
+  if (to_scale > from_scale) { // more decimal places: multiply, can overflow
+    Value<W> f(cb, Pow10<W>(to_scale - from_scale));
+    auto c = WithOverflow(&CodeBuilder::MulWithOverflow, v, f);
+    cg.RaiseIfNotNull(c.overflow, null, "numeric field overflow",
+                      shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+    return c.value;
+  }
+  if (to_scale < from_scale) { // fewer: divide, rounding half away from zero
+    const W d = Pow10<W>(from_scale - to_scale);
+    Value<W> half = Select(v < W(0), Value<W>(cb, -d / 2), Value<W>(cb, d / 2));
+    return (v + half) / d; // constant non-zero divisor: can't trap
+  }
+  return v;
+}
+template <Integer W>
+static void CheckPrecision(Codegen &cg, Value<W> x, int precision,
+                           const std::optional<Value<bool>> &null) {
+  const W limit = Pow10<W>(precision);
+  cg.RaiseIfNotNull(!((x < limit) & (x > -limit)), null, "numeric field overflow",
+                    shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+}
+
+template <Integer To>
+static IRValue DoubleToDecimal(Codegen &cg, Value<double> v, const SqlType &to,
+                               const std::optional<Value<bool>> &null) {}
+
+// Any cast with a DECIMAL on at least one side. Returns the payload.
+IRValue Operators::CastDecimal(Codegen &cg, const SqlValue &v, const SqlType &to) {
+  CodeBuilder &cb = cg.Builder();
+  const auto &null = v.Null();
+  const bool from_dec = v.Type().id == SqlTypeId::Decimal;
+  const bool to_dec = to.id == SqlTypeId::Decimal;
+
+  return VisitPhysical(v.Type(), [&]<class From>() -> IRValue {
+    return VisitPhysical(to, [&]<class To>() -> IRValue {
+      if constexpr (Integer<From>) { // depends only on From: discarded for bool/double
+        if constexpr (Integer<To>) {
+          if (from_dec && to_dec) { // DECIMAL -> DECIMAL
+            using W = std::conditional_t<(sizeof(From) >= sizeof(To)), From, To>;
+            Value<W> x = execution::Cast<W>(v.As<From>(cb));
+            x = Rescale<W>(cg, x, v.Type().scale, to.scale, null);
+            CheckPrecision<W>(cg, x, to.precision, null);
+            return execution::Cast<To>(x).ir();
+          }
+          if (to_dec) { // integer -> DECIMAL
+            using Wider = std::conditional_t<(sizeof(From) >= sizeof(To)), From, To>;
+            using W = std::conditional_t<kSigned<From>, Wider, __int128>;
+            Value<W> x = execution::Cast<W>(v.As<From>(cb));
+            x = Rescale<W>(cg, x, 0, to.scale, null);
+            CheckPrecision<W>(cg, x, to.precision, null);
+            return execution::Cast<To>(x).ir();
+          }
+          // DECIMAL -> integer
+          Value<From> whole = Rescale<From>(cg, v.As<From>(cb), v.Type().scale, 0, null);
+          return CastInt<From, To>(cg, whole, null);
+        } else if constexpr (Float<To>) { // DECIMAL -> DOUBLE
+          Value<To> d = execution::Cast<To>(v.As<From>(cb));
+          return (d / Pow10<To>(v.Type().scale)).ir();
+        } else {
+          DB7_UNIMPLEMENTED(); // DECIMAL -> BOOLEAN / strings
+        }
+      } else if constexpr (Float<From> && Integer<To>) { // DOUBLE -> DECIMAL
+        return DoubleToDecimal<To>(cg, v.As<From>(cb), to, null);
+      } else {
+        DB7_UNIMPLEMENTED(); // BOOLEAN -> DECIMAL, strings
+      }
+    });
+  });
 }
 
 } // namespace db7::execution

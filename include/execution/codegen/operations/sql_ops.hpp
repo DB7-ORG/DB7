@@ -53,6 +53,15 @@ private:
   template <Float From, Integer To>
   static IRValue CastFloatToInt(Codegen &cg, Value<From> v, const std::optional<Value<bool>> &null);
 
+  template <Float T>
+  static Value<T> RoundEven(Value<T> x);
+
+  template <Integer W>
+  static Value<W> Rescale(Codegen &cg, Value<W> v, int from_scale, int to_scale,
+                          const std::optional<Value<bool>> &null);
+
+  static IRValue CastDecimal(Codegen &cg, const SqlValue &v, const SqlType &to);
+
 public:
   // result type always comes from the bound expression, never recomputed here
   static SqlValue Arith(Codegen &cg, ArithOp op, const SqlValue &a, const SqlValue &b,
