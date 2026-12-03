@@ -125,13 +125,13 @@ public:
       const parser::AliasType &table = col.GetTableAlias();
       DB7_ASSERT(table.IsSerialNoValid(), "Must be valid serial number");
       auto it = values_.find(ColumnBinding{table.GetSerialNo(), col.GetColumnOid()});
-      DB7_ASSERT(it == values_.end(), "Must be in the table for this expression");
+      DB7_ASSERT(it != values_.end(), "Must be in the table for this expression");
       return it->second;
     }
 
     // --- add one at a time, as you get to them ----------------------------
+    case ET::OPERATOR_CAST: return CompileCast(expr);
     case ET::OPERATOR_CONCAT:
-    case ET::OPERATOR_CAST:
     case ET::COMPARE_LIKE:
     case ET::COMPARE_NOT_LIKE:
     case ET::COMPARE_IN:
@@ -249,6 +249,12 @@ public:
     }
 
     return SqlValue(type, ConstantPayload(c, type), std::nullopt);
+  }
+
+  SqlValue CompileCast(const parser::AbstractExpression &expr) {
+    DB7_ASSERT(expr.GetChildrenSize() == 1, "Invalid cast parsing");
+    SqlValue child = Compile(*expr.GetChild(0));
+    return Operators::Cast(cg_, child, expr.GetReturnValueType());
   }
 };
 } // namespace db7::execution

@@ -47,13 +47,20 @@ private:
   template <Float T>
   static Value<bool> CompareFloat(CmpOp op, Value<T> l, Value<T> r);
 
+  template <Integer From, Integer To>
+  static IRValue CastInt(Codegen &cg, Value<From> v, const std::optional<Value<bool>> &null);
+
+  template <Float From, Integer To>
+  static IRValue CastFloatToInt(Codegen &cg, Value<From> v, const std::optional<Value<bool>> &null);
+
 public:
   // result type always comes from the bound expression, never recomputed here
   static SqlValue Arith(Codegen &cg, ArithOp op, const SqlValue &a, const SqlValue &b,
                         const SqlType &result);
   static SqlValue Negate(Codegen &cg, const SqlValue &a);
   static SqlValue Compare(Codegen &cg, CmpOp op, const SqlValue &a, const SqlValue &b);
-  // static SqlValue Cast(Codegen &cg, const SqlValue &v, const SqlType &to);
+
+  static SqlValue Cast(Codegen &cg, const SqlValue &v, const SqlType &to);
 
   // special NULL handling
   static SqlValue And(Codegen &cg, const SqlValue &a, const SqlValue &b); // three-valued logic

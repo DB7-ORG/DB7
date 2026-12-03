@@ -97,10 +97,10 @@ online index creation:
 # Execution
 
 - // TODO else if constexpr (String<T>) {}
-- Cast implementation (hard)
-- fix compile constant
 
 - should fix types there are multiple duplicates being used specially in parser
+- // TODO execution date, timestamp, decimals and string
+- Unsigned types are not supported in libpg parser. One option is to add them the oder to remove them :D
 
 # Papers
 

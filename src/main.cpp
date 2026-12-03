@@ -12,6 +12,7 @@
 #include "common.hpp"
 #include "execution/codegen/codegen.hpp"
 #include "execution/codegen/expression_compiler.hpp"
+#include "execution/execution_context.hpp"
 #include "shared/arena/fixed_bump_arena.hpp"
 #include "shared/arena/object_pool.hpp"
 #include "shared/types/sql_type_defs.hpp"
@@ -21,6 +22,7 @@
 #include "transaction/transaction_manager.hpp"
 
 #include "common.hpp"
+#include "execution/codegen/runtime/raise.hpp"
 #include "parser/postgres_parser.hpp"
 
 #include <atomic>
@@ -33,6 +35,7 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
 #include <span>
 #include <string>
 #include <thread>
@@ -442,12 +445,28 @@ int main7() {
 
   storage.GetDiskScheduler().Stop();
 }
+#include <bit>
+#include <variant>
 
 // Test-only stand-in for the binder: every distinct column name becomes
-// (table 0, column i) with type BIGINT; operator types are derived bottom-up.
+// (table 0, column i) with type col_type; operator types are derived bottom-up.
 static void FakeBind(parser::AbstractExpression &e, std::vector<std::string> &names,
                      SqlType col_type) {
   using ET = parser::ExpressionType;
+
+  // CAST: the parser already gave the node its target type. Don't widen a constant
+  // under it (that's what we want to cast), but give an untyped NULL the target type.
+  if (e.GetExpressionType() == ET::OPERATOR_CAST) {
+    auto &child = *e.GetChild(0);
+    if (child.GetExpressionType() == ET::VALUE_CONSTANT) {
+      auto &c = static_cast<parser::ConstantValueExpression &>(child);
+      if (c.IsNull()) c.SetValue(e.GetReturnValueType(), parser::Val(true));
+    } else {
+      FakeBind(child, names, col_type);
+    }
+    return;
+  }
+
   for (size_t i = 0; i < e.GetChildrenSize(); i++) FakeBind(*e.GetChild(i), names, col_type);
 
   if (e.GetExpressionType() == ET::COLUMN_VALUE) {
@@ -456,8 +475,17 @@ static void FakeBind(parser::AbstractExpression &e, std::vector<std::string> &na
     size_t idx = it - names.begin();
     if (it == names.end()) names.push_back(col.GetColumnName());
     col.SetTableOID(table_id{0});
+    col.SetTableAlias(parser::AliasType("t", parser::alias_oid_t(0)));
     col.SetColumnOID(column_t(idx));
     col.SetReturnValueType(col_type);
+    return;
+  }
+  if (e.GetExpressionType() == ET::VALUE_CONSTANT) {
+    auto &c = static_cast<parser::ConstantValueExpression &>(e);
+    const SqlTypeId id = c.GetReturnValueType().id;
+    if (!c.IsNull() &&
+        (id == SqlTypeId::TinyInt || id == SqlTypeId::SmallInt || id == SqlTypeId::Integer))
+      c.SetValue(SqlType{SqlTypeId::BigInt, false}, c.GetInteger()); // same value, 64-bit
     return;
   }
 
@@ -476,12 +504,58 @@ static void FakeBind(parser::AbstractExpression &e, std::vector<std::string> &na
   }
 }
 
+// 8-byte input slot -> value of the column's type
+static execution::IRValue FromSlot(execution::CodeBuilder &cb, execution::Value<int64_t> raw,
+                                   const SqlType &t) {
+  switch (t.ToPhysical()) {
+  case PhysicalType::BOOL: return execution::Cast<bool>(raw).ir();
+  case PhysicalType::F64: return cb.Bitcast(raw.ir(), cb.Type<double>());
+  case PhysicalType::I64:
+  case PhysicalType::U64: return raw.ir();
+  default: return cb.Trunc(raw.ir(), execution::PayloadType(cb, t)); // narrower integers
+  }
+}
+
+// value of any type -> 64 bits for the return
+static execution::IRValue ToSlot(execution::CodeBuilder &cb, const execution::SqlValue &r) {
+  execution::IRType i64 = cb.Type<int64_t>();
+  switch (r.Type().ToPhysical()) {
+  case PhysicalType::BOOL:
+  case PhysicalType::U8:
+  case PhysicalType::U16:
+  case PhysicalType::U32: return cb.ZExt(r.IR(), i64);
+  case PhysicalType::F64: return cb.Bitcast(r.IR(), i64);
+  case PhysicalType::I64:
+  case PhysicalType::U64: return r.IR();
+  default: return cb.SExt(r.IR(), i64); // I8 / I16 / I32
+  }
+}
+
+static void PrintResult(int64_t bits, const SqlType &t) {
+  switch (t.ToPhysical()) {
+  case PhysicalType::BOOL: std::cout << (bits ? "true" : "false"); break;
+  case PhysicalType::F64: std::cout << std::bit_cast<double>(bits); break;
+  case PhysicalType::U8:
+  case PhysicalType::U16:
+  case PhysicalType::U32:
+  case PhysicalType::U64: std::cout << static_cast<uint64_t>(bits); break;
+  default: std::cout << bits;
+  }
+  std::cout << '\n';
+}
+
 int main() {
-  std::string sql = "SELECT a / b";
-  SqlType col_type{SqlTypeId::BigInt, false};
+  std::string sql = "SELECT CAST(a AS BIGINT)";
+  SqlType col_type{SqlTypeId::Double, false};            // type of every column
   std::unordered_set<std::string> nullable = {"a", "b"}; // columns that can be NULL; {} = none
 
+  // test input: integer or double per column, and which ones are NULL in this row
+  std::unordered_map<std::string, std::variant<int64_t, double>> input = {{"a", -123.55},
+                                                                          {"b", 2.5}};
+  std::unordered_set<std::string> null_input = {}; // e.g. {"a"} to make a NULL
+
   try {
+    // ---- parse + fake-bind ------------------------------------------------
     auto result = parser::PostgresParser::BuildParseTree(sql);
     ManagedPointer<parser::SelectStatement> select;
     for (auto statement : result->GetStatements()) {
@@ -494,58 +568,83 @@ int main() {
 
     ManagedPointer<parser::AbstractExpression> expr = select->GetSelectColumns()[0];
     std::vector<std::string> cols; // "a" -> 0, "b" -> 1, ...
-
     FakeBind(*expr, cols, col_type);
-
-    llvm::LLVMContext ctx;
-    llvm::Module mod("playground", ctx);
-    execution::Codegen cg(mod);
-    execution::CodeBuilder &cb = cg.Builder();
     const size_t n = cols.size();
 
-    // which argument holds each column's null flag (only nullable columns get one)
-    constexpr size_t kNoFlag = SIZE_MAX;
-    std::vector<size_t> null_arg(n, kNoFlag);
-    size_t next_arg = n;
-    for (size_t i = 0; i < n; i++)
-      if (nullable.count(cols[i])) null_arg[i] = next_arg++;
-    const size_t out_null_arg = next_arg;
+    // ---- module + context -------------------------------------------------
+    llvm::LLVMContext ctx;
+    llvm::Module mod("playground", ctx);
+    llvm::Triple triple(llvm::sys::getProcessTriple());
+    mod.setTargetTriple(triple); // TPDE needs it
 
-    // eval(values..., null flags of nullable columns..., ptr out_null) -> i64 or i1
-    execution::IRType col_ir =
-        col_type.id == SqlTypeId::Boolean ? cb.Type<bool>() : cb.Type<int64_t>();
-    execution::IRType ret =
-        expr->GetReturnValueType().id == SqlTypeId::Boolean ? cb.Type<bool>() : col_ir;
-    std::vector<execution::IRType> params(n, col_ir);
-    params.insert(params.end(), out_null_arg - n, cb.Type<bool>());
-    params.push_back(cb.Type<uint8_t *>());
-    llvm::Function *fn = cg.BeginFunction(llvm::FunctionType::get(ret, params, false), "eval");
+    execution::ExecutionContext context(mod);
+    execution::Codegen &cg = context.Codegen();
+    execution::CodeBuilder &cb = cg.Builder();
 
-    execution::ColumnsMap map;
-    for (size_t i = 0; i < n; i++) {
-      SqlType t = col_type;
-      t.nullable = null_arg[i] != kNoFlag;
+    // ---- produce: one placeholder per column the expression reads ---------
+    context.AddExpressionColumns(*expr);
+
+    // ---- function: int64_t eval(int64_t *vals, uint8_t *nulls, uint8_t *out_null)
+    llvm::Function *fn = cg.BeginFunction<int64_t, int64_t *, uint8_t *, uint8_t *>("eval");
+    execution::Value<int64_t *> vals(cb, fn->getArg(0));
+    execution::Value<uint8_t *> nulls(cb, fn->getArg(1));
+
+    // ---- consume: replace every placeholder with the loaded value ---------
+    for (auto &[binding, v] : context.ColsMap()) {
+      const int64_t i = static_cast<int64_t>(binding.column_index); // FakeBind: oid == index
+      SqlType t = v.Type();
+      t.nullable = nullable.count(cols[i]) > 0;
+
       std::optional<execution::Value<bool>> null;
-      if (t.nullable) null = execution::Value<bool>(cb, fn->getArg(null_arg[i]));
-      map.emplace(execution::ColumnBinding{table_id{0}, column_t(i)},
-                  execution::SqlValue(t, fn->getArg(i), null));
+      if (t.nullable) null = execution::Cast<bool>(nulls[i]);
+
+      v = execution::SqlValue(t, FromSlot(cb, vals[i], t), null);
     }
 
-    execution::SqlValue r = execution::ExpressionCompiler(cg, map).Compile(*expr);
+    // ---- compile the expression ---------------------------------------------
+    execution::SqlValue r = context.ExprCompiler().Compile(*expr);
+    const SqlType result_type = r.Type();
 
-    //*out_null = result is NULL; return the value
     execution::Value<bool> is_null = r.Null() ? *r.Null() : execution::Value<bool>(cb, false);
-    cb.Store(execution::Cast<uint8_t>(is_null).ir(), fn->getArg(out_null_arg));
-    cb.Ret(r.IR());
+    cb.Store(execution::Cast<uint8_t>(is_null).ir(), fn->getArg(2));
+    cb.Ret(ToSlot(cb, r));
+    cg.EndFunction();
 
-    // Print
+    // ---- print (before TPDE: it may modify the module) ----------------------
     std::error_code ec;
     llvm::raw_fd_ostream out("eval.ll", ec, llvm::sys::fs::OF_Text);
     if (ec) throw std::runtime_error("cannot open eval.ll: " + ec.message());
     mod.print(out, nullptr);
+    out.flush();
 
-    // Verify
-    if (llvm::verifyFunction(*fn, &llvm::errs())) return EXIT_FAILURE;
+    // ---- compile with TPDE and map into memory ------------------------------
+    auto tpde = tpde_llvm::LLVMCompiler::create(triple);
+    if (!tpde) throw std::runtime_error("TPDE: unsupported target");
+    auto mapper = tpde->compile_and_map(mod, [](std::string_view name) -> void * {
+      if (name == "db7_raise") return reinterpret_cast<void *>(&execution::db7_raise);
+      return nullptr; // unknown external symbol
+    });
+    if (!mapper) throw std::runtime_error("TPDE: compilation failed");
+
+    using EvalFn = int64_t (*)(int64_t *, uint8_t *, uint8_t *);
+    auto eval = reinterpret_cast<EvalFn>(mapper.lookup_global(fn));
+
+    // ---- run --------------------------------------------------------------
+    std::vector<int64_t> values(n);
+    std::vector<uint8_t> null_flags(n);
+    for (size_t i = 0; i < n; i++) {
+      const auto &in = input.at(cols[i]);
+      values[i] = std::holds_alternative<double>(in) ? std::bit_cast<int64_t>(std::get<double>(in))
+                                                     : std::get<int64_t>(in);
+      null_flags[i] = null_input.count(cols[i]) ? 1 : 0;
+    }
+    uint8_t out_null = 0;
+    int64_t res = eval(values.data(), null_flags.data(), &out_null);
+
+    if (out_null)
+      std::cout << "NULL\n";
+    else
+      PrintResult(res, result_type);
 
   } catch (const std::exception &ex) {
     std::cerr << "error: " << ex.what() << '\n';

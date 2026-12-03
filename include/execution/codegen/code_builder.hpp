@@ -214,6 +214,12 @@ public:
   IRValue Call(IRCallee f, std::initializer_list<IRValue> args) {
     return builder_.CreateCall(f, llvm::ArrayRef<IRValue>(args.begin(), args.end()));
   }
+
+  // ------------------------------------------------------------ round float
+
+  IRValue RoundEven(IRValue x) {
+    return builder_.CreateUnaryIntrinsic(llvm::Intrinsic::roundeven, x);
+  }
 };
 
 } // namespace db7::execution

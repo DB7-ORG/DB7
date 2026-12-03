@@ -6,6 +6,7 @@
 #include "shared/types/sql_type_defs.hpp"
 #include "shared/types/type_defs.hpp"
 
+#include <cmath>
 #include <optional>
 #include <span>
 
@@ -184,11 +185,6 @@ SqlValue Operators::Compare(Codegen &cg, CmpOp op, const SqlValue &a, const SqlV
   return SqlValue(SqlType{SqlTypeId::Boolean, null.has_value()}, r.ir(), null);
 }
 
-// SqlValue Operators::Cast(Codegen &cg, const SqlValue &v, const SqlType &to) {
-//   DB7_ASSERT(!SqlType::SameType(v.Type(), to), "same type cast, not an error just extra code");
-//   CodeBuilder &cb = cg.Builder();
-// }
-
 SqlValue Operators::And(Codegen &cg, const SqlValue &a, const SqlValue &b) {
   DB7_ASSERT(a.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
   DB7_ASSERT(b.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
@@ -294,6 +290,105 @@ Value<bool> Operators::IsTrue(CodeBuilder &cb, const SqlValue &v) {
   DB7_ASSERT(v.Type().id == SqlTypeId::Boolean, "IsTrue requires a BOOLEAN");
   Value<bool> b = v.As<bool>(cb);
   return v.Null() ? (b & (!*v.Null())) : b;
+}
+
+/**
+ * CASTS
+ */
+
+// TODO execution date, timestamp, decimals and string
+SqlValue Operators::Cast(Codegen &cg, const SqlValue &v, const SqlType &to) {
+  SqlType out = to;
+
+  /* Same type case just return same value w null type field adjusted */
+  out.nullable = v.Null().has_value();
+  if (SqlType::SameType(v.Type(), to)) { return SqlValue(out, v.IR(), v.Null()); }
+
+  // DECIMAL(10,2) -> DECIMAL(12,4) can have the same physical type but still
+  // needs rescaling, so decimals get their own path (later).
+  if (v.Type().id == SqlTypeId::Decimal || to.id == SqlTypeId::Decimal) DB7_UNIMPLEMENTED();
+  if (v.Type().ToPhysical() == PhysicalType::STRING || to.ToPhysical() == PhysicalType::STRING)
+    DB7_UNIMPLEMENTED();
+
+  // DATE AND TIMESTAMP
+  auto is_temporal = [](const SqlType &t) {
+    return t.id == SqlTypeId::Date || t.id == SqlTypeId::Timestamp;
+  };
+  if (is_temporal(v.Type()) || is_temporal(to)) DB7_UNIMPLEMENTED();
+
+  CodeBuilder &cb = cg.Builder();
+  const auto &null = v.Null();
+
+  IRValue r = VisitPhysical(v.Type(), [&]<class From>() -> IRValue {
+    return VisitPhysical(to, [&]<class To>() -> IRValue {
+      if constexpr (std::is_same_v<From, To>) {
+        return v.IR(); // different SQL types, same physical representation (e.g. DATE <-> INTEGER)
+      } else if constexpr (Integer<From> && Integer<To>) {
+        return CastInt<From, To>(cg, v.As<From>(cb), null);
+      } else if constexpr (Integer<From> && Float<To>) {
+        return execution::Cast<To>(v.As<From>(cb)).ir(); // sitofp / uitofp, never fails
+      } else if constexpr (Float<From> && Integer<To>) {
+        return CastFloatToInt<From, To>(cg, v.As<From>(cb), null);
+      } else if constexpr (std::is_same_v<From, bool> && Integer<To>) {
+        return execution::Cast<To>(v.As<bool>(cb)).ir(); // true -> 1
+      } else if constexpr (Integer<From> && std::is_same_v<To, bool>) {
+        return execution::Cast<bool>(v.As<From>(cb)).ir(); // x != 0
+      } else {
+        DB7_UNIMPLEMENTED(); // anything else: the binder shouldn't produce it yet
+      }
+    });
+  });
+
+  return SqlValue(out, r, null);
+}
+
+template <class From, class To>
+inline constexpr bool kWidening = (kSigned<From> == kSigned<To> && sizeof(To) >= sizeof(From)) ||
+                                  (!kSigned<From> && kSigned<To> && sizeof(To) > sizeof(From));
+
+template <Integer From, Integer To>
+IRValue Operators::CastInt(Codegen &cg, Value<From> v, const std::optional<Value<bool>> &null) {
+  Value<To> r = execution::Cast<To>(v); // sext / zext / trunc / nothing
+  if constexpr (!kWidening<From, To>) {
+    Value<bool> ok = execution::Cast<From>(r) == v;
+    if constexpr (kSigned<From> != kSigned<To>) ok = ok & ((r < To(0)) == (v < From(0)));
+    cg.RaiseIfNotNull(!ok, null, "integer out of range",
+                      shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+  }
+  return r.ir();
+}
+
+// Round to nearest, ties to even, without an intrinsic: at 2^52 doubles have no
+// fractional bits, so (x + 2^52) - 2^52 forces the hardware to round x.
+template <Float T>
+static Value<T> RoundEven(Value<T> x) {
+  static_assert(std::is_same_v<T, double>, "the 2^52 trick is for double");
+  CodeBuilder &cb = x.cb();
+  const double big = 4503599627370496.0;                               // 2^52
+  Value<T> s = Select(x < 0.0, Value<T>(cb, -big), Value<T>(cb, big)); // same sign as x
+  Value<T> t = (x + s) - s;
+  return Select((x > -big) & (x < big), t, x); // |x| >= 2^52 is already integral; NaN stays NaN
+}
+
+// Postgres: round to nearest (rint), error if NaN, infinite or out of range.
+template <Float From, Integer To>
+IRValue Operators::CastFloatToInt(Codegen &cg, Value<From> v,
+                                  const std::optional<Value<bool>> &null) {
+  CodeBuilder &cb = cg.Builder();
+  Value<From> rounded = RoundEven(v);
+
+  // Valid range [lo, hi): both are powers of two, so exact as doubles. NaN fails both tests.
+  constexpr int bits = sizeof(To) * 8;
+  const From hi = std::ldexp(From(1), kSigned<To> ? bits - 1 : bits);
+  const From lo = kSigned<To> ? -hi : From(0);
+  Value<bool> ok = (rounded >= lo) & (rounded < hi);
+  cg.RaiseIfNotNull(!ok, null, "integer out of range",
+                    shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+
+  // fptosi on an out-of-range value is poison in LLVM. Only NULL rows can still
+  // get here with one, so give them 0 instead.
+  Value<From> safe = null ? Select(ok, rounded, Value<From>(cb, From(0))) : rounded;
+  return execution::Cast<To>(safe).ir();
 }
 
 } // namespace db7::execution

@@ -8,13 +8,15 @@ namespace db7::execution {
 class ExecutionContext {
 private:
   ColumnsMap cols_map_;
-  Codegen codegen_;
+  execution::Codegen codegen_;
   ExpressionCompiler expr_compiler_;
   /** Result of that u  get after compiling the code */
   IRFunction fn_ = nullptr;
 
 public:
   ExecutionContext(llvm::Module &mod) : codegen_(mod), expr_compiler_(codegen_, cols_map_) {}
+  ExecutionContext(const ExecutionContext &) = delete;
+  ExecutionContext &operator=(const ExecutionContext &) = delete;
 
   Codegen &Codegen() { return codegen_; }
   ColumnsMap &ColsMap() { return cols_map_; }
@@ -22,7 +24,7 @@ public:
 
   ColumnBinding BindingOf(const parser::ColumnValueExpression &col) {
     const parser::AliasType &table = col.GetTableAlias();
-    DB7_ASSERT(!table.IsSerialNoValid(), "Invalid serial");
+    DB7_ASSERT(table.IsSerialNoValid(), "Invalid serial");
     return ColumnBinding{table.GetSerialNo(), col.GetColumnOid()};
   }
 
@@ -35,6 +37,6 @@ public:
   }
 
   void SetResultFn(IRFunction fn) { fn_ = fn; }
-  void GetResultFn() const { return fn_; }
+  IRFunction GetResultFn() const { return fn_; }
 };
 } // namespace db7::execution
