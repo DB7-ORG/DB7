@@ -13,6 +13,7 @@
 #include "execution/codegen/codegen.hpp"
 #include "execution/codegen/expression_compiler.hpp"
 #include "execution/execution_context.hpp"
+#include "execution/operators/print_operator.hpp"
 #include "shared/arena/fixed_bump_arena.hpp"
 #include "shared/arena/object_pool.hpp"
 #include "shared/types/sql_type_defs.hpp"
@@ -636,6 +637,7 @@ int main() {
     if (!tpde) throw std::runtime_error("TPDE: unsupported target");
     auto mapper = tpde->compile_and_map(mod, [](std::string_view name) -> void * {
       if (name == "db7_raise") return reinterpret_cast<void *>(&execution::db7_raise);
+      if (name == "db7_debug") return reinterpret_cast<void *>(&execution::db7_debug);
       return nullptr; // unknown external symbol
     });
     if (!mapper) throw std::runtime_error("TPDE: compilation failed");

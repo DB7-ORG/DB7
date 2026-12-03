@@ -8,7 +8,7 @@ namespace db7::execution {
 
 using GenCallback = llvm::function_ref<void(ExecutionContext &)>;
 
-enum OperatorType { SOURCE, PROJECTION, FILTER, JOIN };
+enum OperatorType { PRINT, SOURCE, PROJECTION, FILTER, JOIN };
 
 class OperatorBase {
 protected:
