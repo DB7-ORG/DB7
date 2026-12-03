@@ -64,6 +64,8 @@ struct SqlType {
     DB7_UNREACHABLE();
   }
 
+  u8 PhysicalSize() const { return SizeOf(ToPhysical()); }
+
   static bool SameType(SqlType t1, SqlType t2) {
     bool res = t1.id == t2.id;
     if (res && t1.id == SqlTypeId::Decimal) {

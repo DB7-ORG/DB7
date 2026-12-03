@@ -182,6 +182,7 @@ public:
 
   IRBlock CurrentBlock() { return builder_.GetInsertBlock(); }
   void SetInsertPoint(IRBlock b) { builder_.SetInsertPoint(b); }
+  void ClearInsertPoint() { builder_.ClearInsertionPoint(); }
 
   // ------------------------------------------------------------ overflow arythmetic
   // Each returns {result, overflowed}.

@@ -2,6 +2,8 @@
 
 #include "execution/codegen/code_builder.hpp"
 #include "shared/macro_helper.hpp"
+#include "shared/types/sql_type_defs.hpp"
+#include "shared/types/type_defs.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -286,6 +288,25 @@ Checked<T> WithOverflow(OverflowFn fn, Value<T> a, Value<T> b) {
   CodeBuilder &cb = a.cb();
   auto [v, o] = (cb.*fn)(a.ir(), b.ir(), kSigned<T>);
   return {Value<T>(cb, v), Value<bool>(cb, o)};
+}
+
+inline IRType PayloadType(CodeBuilder &cb, const SqlType &t) {
+  switch (t.ToPhysical()) {
+  case PhysicalType::BOOL: return cb.Type<bool>();
+  case PhysicalType::I8:
+  case PhysicalType::U8: return cb.Type<int8_t>();
+  case PhysicalType::I16:
+  case PhysicalType::U16: return cb.Type<int16_t>();
+  case PhysicalType::I32:
+  case PhysicalType::U32: return cb.Type<int32_t>();
+  case PhysicalType::I64:
+  case PhysicalType::U64: return cb.Type<int64_t>();
+  case PhysicalType::I128: return cb.Type<__int128>();
+  case PhysicalType::F64: return cb.Type<double>();
+  case PhysicalType::STRING: // depends on the string representation, not decided yet
+  case PhysicalType::INVALID: break;
+  }
+  DB7_UNREACHABLE();
 }
 
 } // namespace db7::execution
