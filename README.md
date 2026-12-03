@@ -99,8 +99,12 @@ online index creation:
 - // TODO else if constexpr (String<T>) {}
 
 - should fix types there are multiple duplicates being used specially in parser
-- // TODO execution date, timestamp, decimals and string
+- // TODO execution date, timestamp and string
 - Unsigned types are not supported in libpg parser. One option is to add them the oder to remove them :D
+
+# Binder
+
+- implement a binder
 
 # Papers
 
