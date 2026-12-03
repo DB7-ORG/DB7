@@ -14,6 +14,10 @@
 #include <string_view>
 #include <unordered_map>
 
+#ifndef NDB7DEBUG
+#include <llvm/IR/Verifier.h>
+#endif
+
 namespace db7::execution {
 
 class Codegen {
