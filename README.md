@@ -104,7 +104,8 @@ online index creation:
 
 # Binder
 
-- implement a binder
+- // TODO binder should be added once i have catalog layer that manages multiple databases
+- figure out should i add accessor for catalog
 
 # Papers
 

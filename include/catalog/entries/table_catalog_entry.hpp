@@ -11,7 +11,7 @@ class DiskManagerAsync;
 } // namespace storage
 
 namespace catalog {
-class TableCatalogEntry : public TableCatalogEntryBase {
+class TableCatalogEntry final : public TableCatalogEntryBase {
 
 private:
   // counter that generates table oids

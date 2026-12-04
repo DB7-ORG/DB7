@@ -3,7 +3,7 @@
 #include "parser/expressions/case_expression.hpp"
 #include "parser/expressions/column_value_expression.hpp"
 #include "parser/expressions/comparison_expression.hpp"
-#include "parser/expressions/conjuction_expression.hpp"
+#include "parser/expressions/conjunction_expression.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/default_value_expression.hpp"
 #include "parser/expressions/derived_value_expression.hpp"

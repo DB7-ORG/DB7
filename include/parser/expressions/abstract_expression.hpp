@@ -365,6 +365,13 @@ public:
    */
   virtual void Accept(ManagedPointer<binder::SqlNodeVisitor> v) = 0;
 
+  /**
+   * @param v Visitor pattern for the expression
+   */
+  virtual void AcceptChildren(ManagedPointer<binder::SqlNodeVisitor> v) {
+    for (auto &child : children_) child->Accept(v);
+  }
+
   /** @return the sub-query depth level (SEE COMMENT in depth_) */
   int GetDepth() const { return depth_; }
 

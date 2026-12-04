@@ -42,6 +42,8 @@ struct SqlType {
 
   SqlType(SqlTypeId id, bool null) : id(id), nullable(null) {}
 
+  SqlTypeId GetTypeId() const { return id; }
+
   PhysicalType ToPhysical() const {
     switch (id) {
     case SqlTypeId::Boolean: return PhysicalType::BOOL;
@@ -66,13 +68,14 @@ struct SqlType {
 
   u8 PhysicalSize() const { return SizeOf(ToPhysical()); }
 
-  static bool SameType(SqlType t1, SqlType t2) {
-    bool res = t1.id == t2.id;
-    if (res && t1.id == SqlTypeId::Decimal) {
-      return t1.precision == t2.precision && t1.scale == t2.scale;
-    }
-    return res;
+  friend bool operator==(SqlType a, SqlType b) {
+    if (a.id != b.id) return false;
+    if (a.id == SqlTypeId::Decimal) return a.precision == b.precision && a.scale == b.scale;
+    return true;
   }
+  friend bool operator!=(SqlType a, SqlType b) { return !(a == b); }
+
+  static bool SameType(SqlType t1, SqlType t2) { return t1 == t2; }
 
   inline bool IsUnsigned() const {
     switch (id) {
@@ -90,5 +93,32 @@ enum class ArithOp { Add, Sub, Mul, Div, Mod };
 enum class CmpOp { Eq, Ne, Lt, Le, Gt, Ge };
 
 enum class LogicalOp { And, Or, Not };
+
+inline std::string_view SqlTypeIdToString(SqlTypeId id) {
+  switch (id) {
+  case SqlTypeId::Boolean: return "BOOLEAN";
+  case SqlTypeId::TinyInt: return "TINYINT";
+  case SqlTypeId::SmallInt: return "SMALLINT";
+  case SqlTypeId::Integer: return "INTEGER";
+  case SqlTypeId::BigInt: return "BIGINT";
+  case SqlTypeId::UTinyInt: return "UTINYINT";
+  case SqlTypeId::USmallInt: return "USMALLINT";
+  case SqlTypeId::UInteger: return "UINTEGER";
+  case SqlTypeId::UBigInt: return "UBIGINT";
+  case SqlTypeId::Double: return "DOUBLE";
+  case SqlTypeId::Decimal: return "DECIMAL";
+  case SqlTypeId::Date: return "DATE";
+  case SqlTypeId::Timestamp: return "TIMESTAMP";
+  case SqlTypeId::Varchar: return "VARCHAR";
+  case SqlTypeId::Varbinary: return "VARBINARY";
+  case SqlTypeId::Invalid: return "INVALID";
+  }
+  DB7_UNREACHABLE();
+}
+
+inline std::string SqlTypeToString(SqlType t) {
+  if (t.id == SqlTypeId::Decimal) return fmt::format("DECIMAL({},{})", t.precision, t.scale);
+  return std::string(SqlTypeIdToString(t.id));
+}
 
 } // namespace db7
