@@ -290,5 +290,28 @@ enum class IndexConstraintType : uint8_t {
   FOREIGN = 3  // index is an index built to enforce a FOREIGN KEY constraint
 };
 
+/**
+ * Creates a temporary strong typedef'd value with the given underlying value
+ * @tparam strongtype the strongtype we want to create
+ * @param value the underlying value (this gets the temp oid mask applied to it underneath)
+ * @return a strong type'd value representing a temporary id of the given value, IsTempOid on this
+ * returned value should return true
+ */
+template <typename type>
+type MakeTempOid(type value) {
+  return value | (1 << sizeof(type));
+}
+
+/**
+ * Checks whether a value represents the a tempoerary id
+ * @tparam strongtype the strongtype whose value we are checking
+ * @param value the id being checked for whether it is temporary
+ * @return true if it is a temporary oid (i.e. was outputted by MakeTempOid)
+ */
+template <typename type>
+bool IsTempOid(type value) {
+  return (value & (1 << sizeof(type))) > 0;
+}
+
 } // namespace catalog
 } // namespace db7

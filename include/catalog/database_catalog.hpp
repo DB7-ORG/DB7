@@ -72,6 +72,8 @@ public:
 
   optional_ptr<CatalogEntry> CreateIndex(transaction::TransactionContext &context,
                                          CreateIndexInfo &info, TableCatalogEntry &table);
+
+  Identifier GetDefaultSchema() const;
 };
 } // namespace catalog
 } // namespace db7

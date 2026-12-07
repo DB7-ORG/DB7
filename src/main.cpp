@@ -14,6 +14,7 @@
 #include "execution/codegen/expression_compiler.hpp"
 #include "execution/execution_context.hpp"
 #include "execution/operators/print_operator.hpp"
+#include "profile.hpp"
 #include "shared/arena/fixed_bump_arena.hpp"
 #include "shared/arena/object_pool.hpp"
 #include "shared/types/sql_type_defs.hpp"
@@ -558,8 +559,8 @@ static void PrintResult(int64_t bits, const SqlType &t) {
 }
 
 int main() {
-  std::string sql = "SELECT CAST(a AS DOUBLE PRECISION)";
-  SqlType col_type{SqlTypeId::Decimal, false}; // type of every column
+  std::string sql = "SELECT a+b";
+  SqlType col_type{SqlTypeId::Integer, false}; // type of every column
   col_type.precision = 6;
   col_type.scale = 3;
   std::unordered_set<std::string> nullable = {"a", "b"}; // columns that can be NULL; {} = none
@@ -617,7 +618,17 @@ int main() {
     }
 
     // ---- compile the expression ---------------------------------------------
-    execution::SqlValue r = context.ExprCompiler().Compile(*expr);
+    execution::SqlValue r({});
+    // {
+    //   MeasureScope m("ExprCompile");
+    //   r = context.ExprCompiler().Compile(*expr);
+    // }
+
+    {
+      // new function/module each time, or the same one, whichever matches real use
+      MeasureScope m("ExprCompile");
+      r = context.ExprCompiler().Compile(*expr);
+    }
     const SqlType result_type = r.Type();
 
     execution::Value<bool> is_null = r.Null() ? *r.Null() : execution::Value<bool>(cb, false);

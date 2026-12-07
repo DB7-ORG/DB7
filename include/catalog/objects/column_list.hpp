@@ -15,8 +15,8 @@ private:
   SqlType type;
   //! Default value for column
   storage::DefaultValue default_val; // TODO emptry for now
-  //! Is column dropped
-  bool isDropped = false;
+  //! Column oid
+  column_t col_oid_;
 
 public:
   ColumnDefinition(Identifier name_p, SqlType type_p);
@@ -27,26 +27,39 @@ public:
 
   SqlType GetType() const { return type; };
 
-  bool IsDropped() const { return isDropped; }
+  column_t GetColumnId() const { return col_oid_; }
+
+  void SetColumnId(column_t oid) { col_oid_ = oid; }
 };
 
 class ColumnList {
 private:
   std::vector<ColumnDefinition> columns;
   //! A map of column name to column index
-  std::unordered_map<Identifier, column_t> name_map;
+  std::unordered_map<Identifier, idx_t> name_map;
+
+  column_t gen_id_ = 0;
+
+private:
+  void AddToNameMap(ColumnDefinition &col, idx_t idx);
 
 public:
   ColumnList() {}
 
-  void AddToNameMap(ColumnDefinition &col, column_t idx);
   void AddColumn(ColumnDefinition column);
   ColumnList Copy() const;
 
-  column_t GetColumnId(Identifier name) const {
+  column_t GetColumnId(const Identifier &name) const { return GetColumn(name).GetColumnId(); }
+
+  bool ExistsColumn(Identifier name) const {
+    auto it = name_map.find(name);
+    return it != name_map.end();
+  }
+
+  const ColumnDefinition &GetColumn(Identifier name) const {
     auto it = name_map.find(name);
     if (it == name_map.end()) { throw CATALOG_EXCEPTION("Column not found"); }
-    return it->second;
+    return columns[it->second];
   }
 
 public:

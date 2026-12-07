@@ -82,4 +82,6 @@ optional_ptr<CatalogEntry> DatabaseCatalog::CreateIndex(transaction::Transaction
   return table.schema.CreateIndex(context, info, table);
 }
 
+Identifier DatabaseCatalog::GetDefaultSchema() const { return DEFAULT_SCHEMA; }
+
 } // namespace db7::catalog

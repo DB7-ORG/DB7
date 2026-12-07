@@ -1,6 +1,8 @@
 #pragma once
 
+#include "shared/identifier.hpp"
 #include "shared/managed_pointer.hpp"
+
 namespace db7 {
 namespace transaction {
 class TransactionContext;
@@ -8,13 +10,25 @@ class TransactionContext;
 
 namespace catalog {
 class DatabaseCatalog;
+class SchemaCatalogEntry;
+class TableCatalogEntry;
 
 class CatalogAccessor {
 private:
   const ManagedPointer<DatabaseCatalog> catalog_;
-  const ManagedPointer<transaction::TransactionContext> txn_;
+  transaction::TransactionContext &txn_;
+  db_oid_t database_oid_ = 1;
 
 public:
+  CatalogAccessor(ManagedPointer<DatabaseCatalog> catalog, transaction::TransactionContext &txn);
+
+  SchemaCatalogEntry &GetNamespace(const Identifier &name);
+
+  TableCatalogEntry &GetTable(SchemaCatalogEntry &ns, const Identifier &name);
+
+  TableCatalogEntry &GetTable(const Identifier &name);
+
+  db_oid_t GetDatabaseOid() const { return database_oid_; }
 };
 } // namespace catalog
 } // namespace db7

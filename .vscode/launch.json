@@ -31,7 +31,7 @@
         // "--gtest_filter=SchedulerTest.*:TaskTest.*"
         // "--gtest_filter=-BufferPool*"
         // "--gtest_filter=ColumnsChunk*"
-        // "--gtest_filter=DataTableScan*"
+        // "--gtest_filter=DataTable*"
         // "--gtest_filter=ParserExpression*"
       ],
       "cwd": "${workspaceFolder}",

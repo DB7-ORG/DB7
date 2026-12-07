@@ -20,6 +20,8 @@ public:
 
   TableCatalogEntryBase(DatabaseCatalog &catalog, SchemaCatalogEntryBase &schema,
                         CreateTableInfo &info);
+
+  const ColumnList &GetColumns() const { return columns; }
 };
 
 } // namespace db7::catalog

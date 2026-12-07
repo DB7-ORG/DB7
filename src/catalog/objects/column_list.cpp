@@ -13,7 +13,7 @@ ColumnDefinition ColumnDefinition::Copy() const {
   return copy;
 }
 
-void ColumnList::AddToNameMap(ColumnDefinition &col, column_t idx) {
+void ColumnList::AddToNameMap(ColumnDefinition &col, idx_t idx) {
 
   if (name_map.find(col.GetName()) != name_map.end()) {
     throw CATALOG_EXCEPTION(
@@ -24,7 +24,11 @@ void ColumnList::AddToNameMap(ColumnDefinition &col, column_t idx) {
 }
 
 void ColumnList::AddColumn(ColumnDefinition column) {
-  AddToNameMap(column, columns.size());
+  DB7_ASSERT(gen_id_ <= (std::numeric_limits<uint16_t>::max() >> 1),
+             "column id would collide with the temp oid bit");
+  const idx_t size = columns.size();
+  AddToNameMap(column, size);
+  column.SetColumnId(gen_id_++);
   columns.push_back(std::move(column));
 }
 
