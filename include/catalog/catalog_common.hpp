@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 
+#include <limits>
 #include <span>
 #include <string>
 
@@ -16,16 +17,17 @@ namespace catalog {
 constexpr u32 INVALID_OID = 0;
 
 // TODO catalog do i need all of these seems stupid
-using db_oid_t = u32;
-using rel_oid_t = u32;
-using col_oid_t = u32;
-using namespace_oid_t = u32;
-using class_oid_t = u32;
-using attribute_oid_t = u32;
-using attribute_type_oid_t = u32;
-using index_oid_t = u32;
-using constraint_oid_t = u32;
-using proc_oid_t = u32;
+using db_oid_t = idx_t;
+using rel_oid_t = idx_t;
+using col_oid_t = column_t;
+using namespace_oid_t = idx_t;
+using class_oid_t = idx_t;
+using attribute_oid_t = idx_t;
+using attribute_type_oid_t = idx_t;
+using index_oid_t = idx_t;
+using constraint_oid_t = idx_t;
+using proc_oid_t = idx_t;
+using type_oid_t = idx_t;
 
 struct CatalogTableColCount {
   static constexpr u32 DATABASE = 2;  // DATOID, DATNAME
@@ -312,6 +314,9 @@ template <typename type>
 bool IsTempOid(type value) {
   return (value & (1 << sizeof(type))) > 0;
 }
+
+constexpr idx_t INVALID_TABLE_OID = std::numeric_limits<idx_t>::max();
+constexpr column_t INVALID_COLUMN_OID = std::numeric_limits<column_t>::max();
 
 } // namespace catalog
 } // namespace db7

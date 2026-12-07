@@ -12,7 +12,13 @@
 #include <memory>
 #include <vector>
 
-namespace db7::parser {
+namespace db7 {
+
+namespace binder {
+class BindNodeVisitor;
+}
+
+namespace parser {
 
 /**
  * Hash of an expression's SqlType. Nullability is a derived property, so like
@@ -190,7 +196,7 @@ protected:
   /** List of children expressions. */
   std::vector<std::unique_ptr<AbstractExpression>> children_;
 
-  // friend class binder::BindNodeVisitor;
+  friend class binder::BindNodeVisitor;
   // friend class binder::BinderUtil;
   // friend class optimizer::QueryToOperatorTransformer;
 
@@ -431,7 +437,8 @@ struct JSONDeserializeExprIntermediate {
 JSONDeserializeExprIntermediate DeserializeExpression(const nlohmann::json &j);
 
 DEFINE_JSON_HEADER_DECLARATIONS(AbstractExpression);
-} // namespace db7::parser
+} // namespace parser
+} // namespace db7
 
 namespace std {
 /**

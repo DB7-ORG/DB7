@@ -305,7 +305,7 @@ DEFINE_JSON_HEADER_DECLARATIONS(GroupByDescription);
  */
 class SelectStatement : public SQLStatement {
 private:
-  // friend class binder::BindNodeVisitor;
+  friend class binder::BindNodeVisitor;
 
   // The columns targeted by the SELECT
   std::vector<ManagedPointer<AbstractExpression>> select_;

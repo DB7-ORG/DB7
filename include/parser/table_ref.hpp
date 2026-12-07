@@ -10,7 +10,12 @@
 #include "shared/managed_pointer.hpp"
 #include "sql_statement.hpp"
 
-namespace db7::parser {
+namespace db7 {
+namespace binder {
+class BindNodeVisitor;
+}
+
+namespace parser {
 class SelectStatement;
 class TableRef;
 
@@ -107,7 +112,7 @@ DEFINE_JSON_HEADER_DECLARATIONS(JoinDefinition);
  */
 class TableRef {
 private:
-  // friend class binder::BindNodeVisitor;
+  friend class binder::BindNodeVisitor;
 
   // TODO(Kyle): It seems that this implementation of TableRef
   // is trying to be "too general" - maybe we should look into
@@ -345,4 +350,5 @@ public:
 
 DEFINE_JSON_HEADER_DECLARATIONS(TableRef);
 
-} // namespace db7::parser
+} // namespace parser
+} // namespace db7

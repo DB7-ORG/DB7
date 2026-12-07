@@ -1,11 +1,8 @@
 #pragma once
 
-#include "catalog/catalog_common.hpp"
 #include "common.hpp"
 #include "shared/types/type_defs.hpp"
 #include "storage/storage_common.hpp"
-
-#include <vector>
 
 namespace db7::access {
 struct BaseLyHeader {
