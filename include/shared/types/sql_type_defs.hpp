@@ -42,6 +42,9 @@ struct SqlType {
 
   SqlType(SqlTypeId id, bool null) : id(id), nullable(null) {}
 
+  SqlType(SqlTypeId id, bool null, u8 prec, u8 scale)
+      : id(id), nullable(null), precision(prec), scale(scale) {}
+
   SqlTypeId GetTypeId() const { return id; }
 
   PhysicalType ToPhysical() const {

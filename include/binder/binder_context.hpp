@@ -224,12 +224,13 @@ public:
    * successfully found
    * @param alias Table alias
    * @param expr Column value expression
-   * @param tuple Tuple of database oid, table oid, and schema object
+   * @param[out] tuple set to the table's catalog entry when the alias is found. Must be a
+   * reference: a by-value ManagedPointer would only change the callee's copy.
    * @return Return true if the alias is found, false otherwise
    */
   bool GetRegularTableObj(const std::string &alias,
                           ManagedPointer<parser::ColumnValueExpression> expr,
-                          ManagedPointer<catalog::TableCatalogEntry> tuple);
+                          ManagedPointer<catalog::TableCatalogEntry> &tuple);
 
   /**
    * Check if the table, represented by the table alias, has the column indicated by the column

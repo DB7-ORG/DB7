@@ -36,6 +36,8 @@ namespace db7::binder {
 BindNodeVisitor::BindNodeVisitor(const ManagedPointer<catalog::CatalogAccessor> catalog)
     : catalog_(catalog), sherpa_(nullptr) {}
 
+BindNodeVisitor::~BindNodeVisitor() = default;
+
 void BindNodeVisitor::BindNameToNode(
     ManagedPointer<parser::ParseResult> parse_result,
     const ManagedPointer<std::vector<parser::ConstantValueExpression>> parameters,
@@ -168,7 +170,10 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
     // If NULL was provided as a select column, in postgres the default type is "text". See #1020.
     if (select_element->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT) {
       auto cve = select_element.CastManagedPointerTo<parser::ConstantValueExpression>();
-      if (cve->IsNull() && sherpa_->GetDesiredType(select_element) == SqlType(SqlTypeId::Invalid)) {
+      // Compare only the type id: SqlType(SqlTypeId::Invalid) may differ from the parser's NULL
+      // type in other fields (nullable), and then == would never be true.
+      if (cve->IsNull() &&
+          sherpa_->GetDesiredType(select_element).GetTypeId() == SqlTypeId::Invalid) {
         sherpa_->SetDesiredType(select_element, SqlType(SqlTypeId::Varchar));
       }
     }
@@ -211,7 +216,9 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
                              shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
     }
     for (uint32_t ind = 0; ind < new_select_list.size(); ind++) {
-      if (new_select_list[ind]->GetReturnValueType() != union_cols[ind]->GetReturnValueType()) {
+      // SameType ignores nullability: a nullable and a NOT NULL INTEGER column can be unioned.
+      if (!SqlType::SameType(new_select_list[ind]->GetReturnValueType(),
+                             union_cols[ind]->GetReturnValueType())) {
         throw BINDER_EXCEPTION("Mismatched schemas in union",
                                shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
       }
@@ -284,17 +291,23 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
     } else {
       // Table name is present
 
+      // A qualified column (t.a) with no FROM clause at all, e.g. SELECT t.a;
+      if (context_ == nullptr) {
+        throw BINDER_EXCEPTION(
+            fmt::format("missing FROM-clause entry for table \"{}\"", table_alias_name),
+            shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+      }
+
       // We need to update the table alias serial number to match that of the corresponding tableref
       // if there is one
       expr->SetTableAlias(context_->FindTableAlias(expr->GetTableAlias().GetName()));
-      if (context_ != nullptr && context_->GetRegularTableObj(table_alias_name, expr, tuple)) {
-        if (!BinderContext::ColumnInSchema(tuple, std::move(Identifier(col_name)))) {
+      if (context_->GetRegularTableObj(table_alias_name, expr, tuple)) {
+        if (!BinderContext::ColumnInSchema(tuple, Identifier(col_name))) {
           throw BINDER_EXCEPTION(fmt::format("column \"{}\" does not exist", col_name),
                                  shared::ErrorCode::ERRCODE_UNDEFINED_COLUMN);
         }
         BinderContext::SetColumnPosTuple(catalog_, col_name, tuple, expr);
-      } else if (context_ == nullptr ||
-                 !context_->CheckNestedTableColumn(table_alias, col_name, expr)) {
+      } else if (!context_->CheckNestedTableColumn(table_alias, col_name, expr)) {
         throw BINDER_EXCEPTION(
             fmt::format("Invalid table reference {}", expr->GetTableAlias().GetName()),
             shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
@@ -364,23 +377,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::FunctionExpression> expr) {
   BINDER_LOG_TRACE("Visiting FunctionExpression ...");
   SqlNodeVisitor::Visit(expr);
 
-  std::vector<catalog::type_oid_t> arg_types;
-  auto children = expr->GetChildren();
-  arg_types.reserve(children.size());
-  for (const auto &child : children) {
-    arg_types.push_back(catalog_->GetTypeOidFromTypeId(child->GetReturnValueType()));
-  }
-  // TODO binder implement functions in cvatalog
-  // auto proc_oid = catalog_->GetProcOid(expr->GetFuncName(), arg_types);
-  // if (proc_oid == catalog::INVALID_PROC_OID) {
-  //   throw BINDER_EXCEPTION("Procedure not registered",
-  //                          shared::ErrorCode::ERRCODE_UNDEFINED_FUNCTION);
-  // }
-
-  // auto func_context = catalog_->GetFunctionContext(proc_oid);
-
-  // expr->SetProcOid(proc_oid);
-  // expr->SetReturnValueType(func_context->GetFunctionReturnType());
+  // TODO: resolve against a table of built-in functions (name + argument SqlTypes -> function id
+  // and return type). Until then, fail here: letting the call through would leave the expression
+  // with an Invalid return type and break later stages in confusing ways.
+  throw BINDER_EXCEPTION(fmt::format("function {}() does not exist", expr->GetFuncName()),
+                         shared::ErrorCode::ERRCODE_UNDEFINED_FUNCTION);
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::OperatorExpression> expr) {
@@ -528,7 +529,7 @@ void BindNodeVisitor::UnifyOrderByExpression(
       case SqlTypeId::SmallInt:
       case SqlTypeId::Integer:
       case SqlTypeId::BigInt: column_id = constant_value_expression->GetInteger().val_; break;
-      case SqlTypeId::Double: column_id = constant_value_expression->GetReal().val_; break;
+      // ORDER BY 1.5 used to truncate to column 1; Postgres rejects it, as the default case does.
       default:
         throw BINDER_EXCEPTION("non-integer constant in ORDER BY",
                                shared::ErrorCode::ERRCODE_SYNTAX_ERROR);
@@ -573,138 +574,9 @@ void BindNodeVisitor::InitTableRef(const ManagedPointer<parser::TableRef> node) 
 //                              shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
 //   }
 // }
-// void BindNodeVisitor::ValidateAndCorrectInsertValues(
-//     ManagedPointer<parser::InsertStatement> node,
-//     std::vector<ManagedPointer<parser::AbstractExpression>> *values,
-//     const catalog::Schema &table_schema) {
-//   auto insert_columns = node->GetInsertColumns();
-//   auto num_schema_columns = table_schema.GetColumns().size();
-//   auto num_insert_columns =
-//       insert_columns->size(); // If unspecified by query, insert_columns is length 0.
-//   // Validate input values.
+// ValidateAndCorrectInsertValues: removed until the parser has an InsertStatement. The
+// rewritten version (validate_insert_values.cpp) is ready to drop in at that point.
 
-//   // Value is a row (tuple) to insert.
-//   size_t num_values = values->size();
-//   // Test that they have the same number of columns.
-//   {
-//     bool is_insert_cols_specified = num_insert_columns != 0;
-//     bool insert_cols_ok = is_insert_cols_specified && num_values == num_insert_columns;
-//     bool insert_schema_ok = !is_insert_cols_specified && num_values == num_schema_columns;
-//     if (!(insert_cols_ok || insert_schema_ok)) {
-//       throw BINDER_EXCEPTION("Mismatch in number of insert columns and number of insert values.",
-//                              shared::ErrorCode::ERRCODE_SYNTAX_ERROR);
-//     }
-//   }
-
-//   std::vector<std::pair<catalog::Schema::Column, ManagedPointer<parser::AbstractExpression>>>
-//   cols;
-
-//   if (num_insert_columns == 0) {
-//     // If the number of insert columns is zero, it is assumed that the tuple values are already
-//     // schema ordered.
-//     for (size_t i = 0; i < num_values; i++) {
-//       auto pair = std::make_pair(table_schema.GetColumns()[i], (*values)[i]);
-//       cols.emplace_back(pair);
-//     }
-//   } else {
-//     // Otherwise, some insert columns were specified. Potentially not all and potentially out of
-//     // order.
-//     for (auto &schema_col : table_schema.GetColumns()) {
-//       auto it = std::find(insert_columns->begin(), insert_columns->end(), schema_col.Name());
-//       // Find the index of the current schema column.
-//       if (it != insert_columns->end()) {
-//         // TODO(harsh): This might need refactoring if it becomes a performance bottleneck.
-//         auto index = std::distance(insert_columns->begin(), it);
-//         auto pair = std::make_pair(schema_col, (*values)[index]);
-//         cols.emplace_back(pair);
-//       } else {
-//         // Make a null value of the right type that we can either compare with the stored
-//         expression
-//         // or insert.
-//         auto null_ex = std::make_unique<parser::ConstantValueExpression>(schema_col.Type(),
-//                                                                          execution::sql::Val(true));
-
-//         // TODO(WAN): We thought that you might be able to collapse these two cases into one,
-//         since
-//         // currently the catalog column's stored expression is always a NULL of the right type if
-//         // not otherwise specified. However, this seems to make assumptions about the current
-//         // implementation in plan_generator and also we want to throw an error if it is a
-//         // non-NULLable column. We can leave it as it is right now.
-
-//         // If the current schema column's index was not found, that means it was not specified by
-//         // the user.
-//         if (*schema_col.StoredExpression() != *null_ex) {
-//           // First, check if there is a default value for that column.
-//           std::unique_ptr<parser::AbstractExpression> cur_value =
-//               schema_col.StoredExpression()->Copy();
-//           auto pair = std::make_pair(schema_col, ManagedPointer(cur_value));
-//           cols.emplace_back(pair);
-//           sherpa_->GetParseResult()->AddExpression(std::move(cur_value));
-//         } else if (schema_col.Nullable()) {
-//           // If there is no default value, check if the column is NULLable, meaning we can insert
-//           a
-//           // NULL.
-//           auto null_ex_mp =
-//               ManagedPointer(null_ex).CastManagedPointerTo<parser::AbstractExpression>();
-//           auto pair = std::make_pair(schema_col, null_ex_mp);
-//           cols.emplace_back(pair);
-//           // Note that in this case, we must move null_ex as we have taken a managed pointer to
-//           it. sherpa_->GetParseResult()->AddExpression(std::move(null_ex));
-//         } else {
-//           // If none of the above cases could provide a value to be inserted, then we fail.
-//           throw BINDER_EXCEPTION("Column not present, does not have a default and is
-//           non-nullable.",
-//                                  shared::ErrorCode::ERRCODE_SYNTAX_ERROR);
-//         }
-//       }
-//     }
-
-//     // We overwrite the original insert columns and values with the schema-ordered versions
-//     // generated above.
-//     values->clear();
-//     for (auto &pair : cols) { values->emplace_back(pair.second); }
-//   }
-
-//   // TODO(WAN): with the sherpa, probably some of the above code can be cleaned up.
-
-//   // Perform input type transformation validation on the schema-ordered values.
-//   for (size_t i = 0; i < cols.size(); i++) {
-//     auto ins_col = cols[i].first;
-//     auto ins_val = cols[i].second;
-
-//     auto ret_type = ins_val->GetReturnValueType();
-//     auto expected_ret_type = ins_col.Type();
-
-//     // Set the desired type to be whatever the schema says the type should be.
-//     sherpa_->SetDesiredType(ins_val, expected_ret_type);
-
-//     auto is_default_expression =
-//         ins_val->GetExpressionType() == parser::ExpressionType::VALUE_DEFAULT;
-//     if (is_default_expression) {
-//       auto stored_expr = ins_col.StoredExpression()->Copy();
-//       ins_val = ManagedPointer(stored_expr);
-//       sherpa_->SetDesiredType(ManagedPointer(ins_val), ins_col.Type());
-//       sherpa_->GetParseResult()->AddExpression(std::move(stored_expr));
-//     }
-
-//     auto is_cast_expression = ins_val->GetExpressionType() ==
-//     parser::ExpressionType::OPERATOR_CAST; if (is_cast_expression) {
-//       if (ret_type != expected_ret_type) {
-//         throw BINDER_EXCEPTION(
-//             "BindNodeVisitor tried to cast, but cast result type does not match the schema.",
-//             shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
-//       }
-//       auto child = ins_val->GetChild(0)->Copy();
-//       ins_val = ManagedPointer(child);
-//       // The child should have the expected return type from the CAST parent.
-//       sherpa_->SetDesiredType(ins_val, expected_ret_type);
-//       sherpa_->GetParseResult()->AddExpression(std::move(child));
-//     }
-
-//     ins_val->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-//     (*values)[i] = ins_val;
-//   }
-// }
 void BindNodeVisitor::SetUniqueTableAlias(ManagedPointer<parser::TableRef> node) {
   // We give all TableRefs a unique serial number so that we can differentiate between aliases with
   // the same name

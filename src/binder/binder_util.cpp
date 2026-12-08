@@ -36,11 +36,14 @@ void StoreInteger(ManagedPointer<parser::ConstantValueExpression> value, const S
   value->SetValue(NonNull(type), Integer(static_cast<int64_t>(v)));
 }
 
-// CHECK: the one line here I couldn't confirm against your value.hpp. Adjust it to however
-// DecimalVal is constructed from a scaled integer.
+// DecimalVal holds a Decimal64 (a scaled int64_t), so constants only fit up to precision 18.
 void StoreDecimal(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type,
                   i128 scaled) {
-  value->SetValue(NonNull(type), DecimalVal(parser::Decimal128(scaled)));
+  if (type.precision > 18) {
+    throw BINDER_EXCEPTION("DECIMAL constants with precision above 18 are not supported yet",
+                           shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+  }
+  value->SetValue(NonNull(type), DecimalVal(static_cast<int64_t>(scaled)));
 }
 
 template <typename To, typename From>

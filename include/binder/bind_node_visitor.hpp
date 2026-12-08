@@ -2,6 +2,7 @@
 
 #include "binder/sql_node_visitor.hpp"
 #include "shared/types/sql_type_defs.hpp"
+#include <memory>
 #include <vector>
 
 namespace db7 {
@@ -99,8 +100,12 @@ private:
   void SetUniqueTableAlias(ManagedPointer<parser::TableRef> node);
 
 public:
-  BindNodeVisitor(ManagedPointer<catalog::CatalogAccessor> catalog);
-  ~BindNodeVisitor() = default;
+  explicit BindNodeVisitor(ManagedPointer<catalog::CatalogAccessor> catalog);
+
+  // Defined in the .cpp, where BinderSherpa is a complete type: unique_ptr<BinderSherpa> can only
+  // be destroyed there. Being the first out-of-line virtual function, it also anchors the vtable
+  // in bind_node_visitor.cpp.
+  ~BindNodeVisitor() override;
 
   /**
    * Perform binding on the passed in tree. Bind the relation names to oids
@@ -115,19 +120,10 @@ public:
                       ManagedPointer<std::vector<parser::ConstantValueExpression>> parameters,
                       ManagedPointer<std::vector<SqlType>> desired_parameter_types);
 
-  void Visit(ManagedPointer<parser::AnalyzeStatement> node) override;
-  void Visit(ManagedPointer<parser::CopyStatement> node) override;
-  void Visit(ManagedPointer<parser::CreateFunctionStatement> node) override;
-  void Visit(ManagedPointer<parser::CreateStatement> node) override;
-  void Visit(ManagedPointer<parser::DeleteStatement> node) override;
-  void Visit(ManagedPointer<parser::DropStatement> node) override;
-  void Visit(ManagedPointer<parser::ExecuteStatement> node) override;
-  void Visit(ManagedPointer<parser::ExplainStatement> node) override;
-  void Visit(ManagedPointer<parser::InsertStatement> node) override;
-  void Visit(ManagedPointer<parser::PrepareStatement> node) override;
+  // Only statements the binder actually handles are overridden. The others (CREATE, COPY,
+  // ANALYZE, ...) use SqlNodeVisitor's empty Visit, i.e. they pass through unbound. Declaring an
+  // override without defining it is what caused "undefined reference to vtable".
   void Visit(ManagedPointer<parser::SelectStatement> node) override;
-  void Visit(ManagedPointer<parser::TransactionStatement> node) override;
-  void Visit(ManagedPointer<parser::UpdateStatement> node) override;
   void Visit(ManagedPointer<parser::VariableSetStatement> node) override;
 
   void Visit(ManagedPointer<parser::AggregateExpression> expr) override;
