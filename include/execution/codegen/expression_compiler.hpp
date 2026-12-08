@@ -180,10 +180,15 @@ public:
 
   SqlValue CompileArithmetic(const parser::AbstractExpression &expr) {
     DB7_ASSERT(expr.GetChildren().size() == 2, "Should have 2 children");
-    auto left = Compile(*expr.GetChild(0));
-    auto right = Compile(*expr.GetChild(1));
+    const auto left = Compile(*expr.GetChild(0));
+    const auto right = Compile(*expr.GetChild(1));
+
+    // Cast types beforehand
+    const auto cleft = Operators::Cast(cg_, left, expr.GetReturnValueType());
+    const auto cright = Operators::Cast(cg_, right, expr.GetReturnValueType());
+
     ArithOp op = MapAbstractTypeArith(expr.GetExpressionType());
-    return Operators::Arith(cg_, op, left, right, expr.GetReturnValueType());
+    return Operators::Arith(cg_, op, cleft, cright, expr.GetReturnValueType());
   }
 
   SqlValue CompileNegate(const parser::AbstractExpression &expr) {
@@ -224,8 +229,13 @@ public:
     DB7_ASSERT(expr.GetChildren().size() == 2, "Should have 2 children");
     auto left = Compile(*expr.GetChild(0));
     auto right = Compile(*expr.GetChild(1));
+
+    // Cast types beforehand //TODO this is wrong
+    const auto cleft = Operators::Cast(cg_, left, expr.GetReturnValueType());
+    const auto cright = Operators::Cast(cg_, right, expr.GetReturnValueType());
+
     CmpOp op = MapAbstractTypeCmp(expr.GetExpressionType());
-    return Operators::Compare(cg_, op, left, right);
+    return Operators::Compare(cg_, op, cleft, cright);
   }
 
   SqlValue CompileNullCheck(const parser::AbstractExpression &expr) {

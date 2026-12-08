@@ -3,8 +3,8 @@
 namespace db7::binder {
 void BinderSherpa::SetDesiredTypePair(const ManagedPointer<parser::AbstractExpression> left,
                                       const ManagedPointer<parser::AbstractExpression> right) {
-  SqlType left_type = SqlType();
-  SqlType right_type = SqlType();
+  SqlType left_type;
+  SqlType right_type;
   bool has_constraints = false;
 
   // Check if the left type has been constrained.

@@ -467,4 +467,21 @@ TEST_F(BinderTableTest, Subqueries) {
   EXPECT_EQ(cmp->GetChild(1)->GetDepth(), 0);
 }
 
+TEST_F(BinderTableTest, ComparisonOfMixedWidthArithmetic) {
+  CreateTable("nums", {{"a", SqlType{SqlTypeId::SmallInt, true}},
+                       {"b", SqlType{SqlTypeId::BigInt, true}},
+                       {"c", SqlType{SqlTypeId::BigInt, true}},
+                       {"d", SqlType{SqlTypeId::BigInt, true}}});
+
+  auto r = Bind("SELECT a FROM nums WHERE a > b");
+  auto cmp = SelectOf(*r)->GetSelectCondition();
+  ASSERT_EQ(cmp->GetExpressionType(), ExpressionType::COMPARE_GREATER_THAN);
+  EXPECT_EQ(TypeOf(cmp), SqlTypeId::Boolean);
+
+  auto lhs = cmp->GetChild(0);
+  auto rhs = cmp->GetChild(1);
+  EXPECT_EQ(TypeOf(lhs), SqlTypeId::SmallInt);
+  EXPECT_EQ(TypeOf(rhs), SqlTypeId::BigInt);
+}
+
 } // namespace

@@ -104,8 +104,8 @@ online index creation:
 
 # Binder
 
-- // TODO binder should be added once i have catalog layer that manages multiple databases
-- figure out should i add accessor for catalog
+- need to add to binder/catalog a layer that manages multiple databases (not important for now)
+- figure out how type casting works and what i need to add
 
 # Papers
 

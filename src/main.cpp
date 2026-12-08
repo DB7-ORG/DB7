@@ -559,7 +559,7 @@ static void PrintResult(int64_t bits, const SqlType &t) {
 }
 
 int main() {
-  std::string sql = "SELECT a+b";
+  std::string sql = "SELECT a+CAST(b AS SMALLINT)";
   SqlType col_type{SqlTypeId::Integer, false}; // type of every column
   col_type.precision = 6;
   col_type.scale = 3;
