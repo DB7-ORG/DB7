@@ -14,5 +14,15 @@ public:
    * @param value expression that serves as the condition in a WHERE clause (SELECT, UPDATE, INSERT)
    */
   static void ValidateWhereClause(ManagedPointer<parser::AbstractExpression> value);
+
+  /**
+   * Attempt to convert the transient value to the desired type.
+   * Note that type promotion could be an upcast or downcast size-wise.
+   *
+   * @param value The transient value to be checked and potentially promoted.
+   * @param desired_type The type to promote the transient value to.
+   */
+  static void CheckAndTryPromoteType(const ManagedPointer<parser::ConstantValueExpression> value,
+                                     const SqlType &desired);
 };
 } // namespace db7::binder

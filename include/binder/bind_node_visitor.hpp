@@ -74,11 +74,11 @@ private:
       ManagedPointer<parser::OrderByDescription> order_by_description,
       const std::vector<ManagedPointer<parser::AbstractExpression>> &select_items);
 
-  /**
-   * Validate the database name.
-   * @param db_name The database name
-   */
-  void ValidateDatabaseName(const std::string &db_name);
+  // /**
+  //  * Validate the database name.
+  //  * @param db_name The database name
+  //  */
+  // void ValidateDatabaseName(const std::string &db_name);
 
   /**
    * Validate values that are being inserted into table and add any default/null values for missing

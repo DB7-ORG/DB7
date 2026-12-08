@@ -1,16 +1,193 @@
 #include "binder/binder_util.hpp"
+#include "parser/expressions/constant_value_expression.hpp"
+#include "parser/expressions/value.hpp"
+#include "parser/parse_util.hpp"
 #include "shared/error/error_code.hpp"
 #include "shared/error/exception.hpp"
 
+#include <cstdint>
+#include <string_view>
+#include <utility>
+
 namespace db7::binder {
+namespace {
+
+using parser::BoolVal;
+using parser::DecimalVal;
+using parser::Integer;
+using parser::Real;
+
+SqlType NonNull(SqlType t) {
+  t.nullable = false;
+  return t;
+}
+
+i128 Pow10(int n) {
+  i128 r = 1;
+  while (n-- > 0) r *= 10;
+  return r;
+}
+
+// Every integer type, unsigned included, is stored as Integer, which holds an int64_t.
+// UBigInt values above INT64_MAX are stored as their bit pattern (the cast wraps, which is
+// well-defined since C++20); ReadInteger casts back to uint64_t and gets the original value.
+template <typename T>
+void StoreInteger(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type, T v) {
+  value->SetValue(NonNull(type), Integer(static_cast<int64_t>(v)));
+}
+
+// CHECK: the one line here I couldn't confirm against your value.hpp. Adjust it to however
+// DecimalVal is constructed from a scaled integer.
+void StoreDecimal(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type,
+                  i128 scaled) {
+  value->SetValue(NonNull(type), DecimalVal(parser::Decimal128(scaled)));
+}
+
+template <typename To, typename From>
+void StoreIfRepresentable(ManagedPointer<parser::ConstantValueExpression> value, From v,
+                          const SqlType &desired) {
+  // std::in_range compares signed and unsigned correctly (-1 does not fit in uint32_t).
+  if (!std::in_range<To>(v)) {
+    throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
+                           shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+  }
+  StoreInteger(value, desired, static_cast<To>(v));
+}
+
+template <typename From>
+void CastIntegralConstant(ManagedPointer<parser::ConstantValueExpression> value, From v,
+                          const SqlType &desired) {
+  switch (desired.id) {
+  case SqlTypeId::TinyInt: return StoreIfRepresentable<int8_t>(value, v, desired);
+  case SqlTypeId::SmallInt: return StoreIfRepresentable<int16_t>(value, v, desired);
+  case SqlTypeId::Integer: return StoreIfRepresentable<int32_t>(value, v, desired);
+  case SqlTypeId::BigInt: return StoreIfRepresentable<int64_t>(value, v, desired);
+  case SqlTypeId::UTinyInt: return StoreIfRepresentable<uint8_t>(value, v, desired);
+  case SqlTypeId::USmallInt: return StoreIfRepresentable<uint16_t>(value, v, desired);
+  case SqlTypeId::UInteger: return StoreIfRepresentable<uint32_t>(value, v, desired);
+  case SqlTypeId::UBigInt: return StoreIfRepresentable<uint64_t>(value, v, desired);
+  case SqlTypeId::Double: value->SetValue(NonNull(desired), Real(static_cast<double>(v))); return;
+  case SqlTypeId::Decimal: {
+    // 5 as DECIMAL(4,2) -> 500; needs precision - scale >= number of digits.
+    const i128 scaled = static_cast<i128>(v) * Pow10(desired.scale);
+    const i128 limit = Pow10(desired.precision);
+    if (scaled >= limit || scaled <= -limit) {
+      throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
+                             shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+    }
+    StoreDecimal(value, desired, scaled);
+    return;
+  }
+  default:
+    throw BINDER_EXCEPTION(
+        fmt::format("cannot convert integer constant {} to {}", v, SqlTypeName(desired)),
+        shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  }
+}
+
+// Reads the stored int64_t and calls f with it at the constant's real C++ type. This avoids
+// Peek<T>, which has no unsigned instantiations.
+template <typename F>
+void VisitIntegral(ManagedPointer<parser::ConstantValueExpression> value, SqlTypeId id, F &&f) {
+  const int64_t raw = value->GetInteger().val_;
+  switch (id) {
+  case SqlTypeId::TinyInt: return f(static_cast<int8_t>(raw));
+  case SqlTypeId::SmallInt: return f(static_cast<int16_t>(raw));
+  case SqlTypeId::Integer: return f(static_cast<int32_t>(raw));
+  case SqlTypeId::BigInt: return f(raw);
+  case SqlTypeId::UTinyInt: return f(static_cast<uint8_t>(raw));
+  case SqlTypeId::USmallInt: return f(static_cast<uint16_t>(raw));
+  case SqlTypeId::UInteger: return f(static_cast<uint32_t>(raw));
+  case SqlTypeId::UBigInt: return f(static_cast<uint64_t>(raw)); // undoes StoreInteger's wrap
+  default: DB7_UNREACHABLE();
+  }
+}
+
+void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, std::string_view str,
+                        const SqlType &desired) {
+  using parser::ParseUtil;
+  switch (desired.id) {
+  case SqlTypeId::Boolean:
+    value->SetValue(NonNull(desired), BoolVal(ParseUtil::ParseBool(str, desired)));
+    return;
+
+  case SqlTypeId::TinyInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<int8_t>(str, desired));
+  case SqlTypeId::SmallInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<int16_t>(str, desired));
+  case SqlTypeId::Integer:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<int32_t>(str, desired));
+  case SqlTypeId::BigInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<int64_t>(str, desired));
+  case SqlTypeId::UTinyInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<uint8_t>(str, desired));
+  case SqlTypeId::USmallInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<uint16_t>(str, desired));
+  case SqlTypeId::UInteger:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<uint32_t>(str, desired));
+  case SqlTypeId::UBigInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<uint64_t>(str, desired));
+
+  case SqlTypeId::Double:
+    value->SetValue(NonNull(desired), Real(ParseUtil::ParseDouble(str, desired)));
+    return;
+  case SqlTypeId::Decimal:
+    StoreDecimal(value, desired, ParseUtil::ParseDecimal(str, desired));
+    return;
+
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp:
+    // The value variant has no DateVal / TimestampVal yet.
+    DB7_UNIMPLEMENTED();
+    return;
+
+  default:
+    throw BINDER_EXCEPTION(
+        fmt::format("cannot convert string \"{}\" to {}", str, SqlTypeName(desired)),
+        shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  }
+}
+
+} // namespace
+
 void BinderUtil::ValidateWhereClause(const ManagedPointer<parser::AbstractExpression> value) {
   auto type = value->GetReturnValueType();
   if (type.GetTypeId() != SqlTypeId::Boolean) {
-    // TODO(Matt): NULL literal (execution::sql::SqlTypeId::Invalid and cve->IsNull()) should be
-    // allowed but breaks stuff downstream
+    // TODO(Matt): NULL literal (SqlTypeId::Invalid and cve->IsNull()) should be allowed but
+    // breaks stuff downstream
     throw BINDER_EXCEPTION("argument of WHERE must be type boolean",
                            shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
   }
+}
+
+void BinderUtil::CheckAndTryPromoteType(const ManagedPointer<parser::ConstantValueExpression> value,
+                                        const SqlType &desired) {
+  const SqlType curr = value->GetReturnValueType();
+
+  if (SqlType::SameType(curr, desired)) return;
+
+  if (curr.id == SqlTypeId::Invalid) {
+    SqlType t = desired;
+    t.nullable = true;
+    value->SetValue(t, parser::Val(/*is_null=*/true));
+    return;
+  }
+
+  if (IsIntegral(curr.id)) {
+    VisitIntegral(value, curr.id, [&](auto v) { CastIntegralConstant(value, v, desired); });
+    return;
+  }
+
+  if (curr.id == SqlTypeId::Varchar) {
+    CastStringConstant(value, value->Peek<std::string_view>(), desired);
+    return;
+  }
+
+  // TODO: Decimal -> Decimal rescale, Decimal/Double -> integer, Date -> Timestamp.
+  throw BINDER_EXCEPTION(fmt::format("Binder conversion of expression failed. Desired type is {}, "
+                                     "expression type is {}",
+                                     SqlTypeName(desired), SqlTypeName(curr)),
+                         shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
 }
 
 } // namespace db7::binder

@@ -116,6 +116,25 @@ inline std::string_view SqlTypeIdToString(SqlTypeId id) {
   DB7_UNREACHABLE();
 }
 
+inline std::string SqlTypeName(const SqlType &t) {
+  if (t.id == SqlTypeId::Decimal) return fmt::format("numeric({},{})", t.precision, t.scale);
+  return std::string(SqlTypeIdToString(t.id));
+}
+
+inline constexpr bool IsIntegral(SqlTypeId id) {
+  switch (id) {
+  case SqlTypeId::TinyInt:
+  case SqlTypeId::SmallInt:
+  case SqlTypeId::Integer:
+  case SqlTypeId::BigInt:
+  case SqlTypeId::UTinyInt:
+  case SqlTypeId::USmallInt:
+  case SqlTypeId::UInteger:
+  case SqlTypeId::UBigInt: return true;
+  default: return false;
+  }
+}
+
 inline std::string SqlTypeToString(SqlType t) {
   if (t.id == SqlTypeId::Decimal) return fmt::format("DECIMAL({},{})", t.precision, t.scale);
   return std::string(SqlTypeIdToString(t.id));
