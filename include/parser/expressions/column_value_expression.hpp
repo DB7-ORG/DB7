@@ -19,13 +19,13 @@ private:
   std::string column_name_;
 
   /** OID of the database */
-  catalog::db_oid_t database_oid_ = catalog::INVALID_OID;
+  catalog::db_oid_t database_oid_ = catalog::INVALID_DATABASE_OID;
 
   /** OID of the table */
-  catalog::rel_oid_t table_oid_ = catalog::INVALID_OID;
+  catalog::rel_oid_t table_oid_ = catalog::INVALID_TABLE_OID;
 
   /** OID of the column */
-  catalog::col_oid_t column_oid_ = catalog::INVALID_OID;
+  catalog::col_oid_t column_oid_ = catalog::INVALID_COLUMN_OID;
 
 public:
   /**

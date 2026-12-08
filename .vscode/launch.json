@@ -33,6 +33,7 @@
         // "--gtest_filter=ColumnsChunk*"
         // "--gtest_filter=DataTable*"
         // "--gtest_filter=ParserExpression*"
+        "--gtest_filter=BinderTableTest*"
       ],
       "cwd": "${workspaceFolder}",
       "MIMode": "gdb",

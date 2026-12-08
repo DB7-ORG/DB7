@@ -1266,7 +1266,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
 
   return std::make_unique<CreateStatement>(std::move(table_info),
                                            CreateStatement::CreateType::kTable, std::move(columns),
-                                           std::move(foreign_keys));
+                                           std::move(foreign_keys), root->if_not_exists);
 }
 
 // Postgres.CreatedbStmt -> noisepage.CreateStatement

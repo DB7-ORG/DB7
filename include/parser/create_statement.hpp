@@ -396,9 +396,11 @@ public:
    */
   CreateStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type,
                   std::vector<std::unique_ptr<ColumnDefinition>> columns,
-                  std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys)
+                  std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys,
+                  bool if_not_exists = false)
       : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(create_type),
-        columns_(std::move(columns)), foreign_keys_(std::move(foreign_keys)) {}
+        columns_(std::move(columns)), foreign_keys_(std::move(foreign_keys)),
+        if_not_exists_(if_not_exists) {}
 
   /**
    * CREATE INDEX

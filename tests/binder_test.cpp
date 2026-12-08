@@ -83,6 +83,7 @@ protected:
     timestamps_.reset();
     storage_.reset();
     std::filesystem::remove_all(kDataDir);
+    db7::shared::detail::ResetQueueId();
   }
 
   void CreateTable(const std::string &name,

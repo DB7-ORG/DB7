@@ -11,6 +11,13 @@
 namespace db7::binder {
 
 void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
+                                    ManagedPointer<parser::TableRef> table_ref,
+                                    catalog::db_oid_t db_id) {
+  AddRegularTable(catalog, db_id, Identifier(table_ref->GetNamespaceName()),
+                  Identifier(table_ref->GetTableName()), table_ref->GetAlias().GetName());
+}
+
+void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
                                     catalog::db_oid_t db_id, const Identifier &namespace_name,
                                     const Identifier &table_name, const std::string &table_alias) {
   ManagedPointer<catalog::TableCatalogEntry> tbl_entry;
@@ -243,7 +250,7 @@ parser::AliasType BinderContext::GetOrCreateTableAlias(const std::string &alias_
 
 bool BinderContext::GetRegularTableObj(const std::string &alias,
                                        ManagedPointer<parser::ColumnValueExpression> expr,
-                                       ManagedPointer<catalog::TableCatalogEntry> table) {
+                                       ManagedPointer<catalog::TableCatalogEntry> &table) {
   auto current_context = ManagedPointer(this);
   while (current_context != nullptr) {
     auto iter = current_context->regular_table_alias_map_.find(alias);

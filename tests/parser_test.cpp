@@ -428,14 +428,28 @@ TEST(ParserTest, OrderBy) {
 }
 
 TEST(ParserTest, LimitOffset) {
-  auto r = Parse("SELECT a FROM t LIMIT 10 OFFSET 5");
-  auto limit = SelectOf(*r)->GetSelectLimit();
-  ASSERT_NE(limit, nullptr);
-  EXPECT_EQ(limit->GetLimit(), 10);
-  EXPECT_EQ(limit->GetOffset(), 5);
-
-  auto r2 = Parse("SELECT a FROM t");
-  EXPECT_EQ(SelectOf(*r2)->GetSelectLimit(), nullptr);
+  {
+    auto r = Parse("SELECT a FROM t LIMIT 10 OFFSET 5");
+    auto limit = SelectOf(*r)->GetSelectLimit();
+    ASSERT_NE(limit, nullptr);
+    EXPECT_EQ(limit->GetLimit(), 10);
+    EXPECT_EQ(limit->GetOffset(), 5);
+  }
+  {
+    auto r = Parse("SELECT a FROM t LIMIT 10");
+    auto limit = SelectOf(*r)->GetSelectLimit();
+    ASSERT_NE(limit, nullptr);
+    EXPECT_EQ(limit->GetLimit(), 10);
+    EXPECT_EQ(limit->GetOffset(), parser::LimitDescription::NO_OFFSET);
+  }
+  {
+    // No LIMIT clause: the parser still creates a LimitDescription, with both values unset.
+    auto r = Parse("SELECT a FROM t");
+    auto limit = SelectOf(*r)->GetSelectLimit();
+    ASSERT_NE(limit, nullptr);
+    EXPECT_EQ(limit->GetLimit(), parser::LimitDescription::NO_LIMIT);
+    EXPECT_EQ(limit->GetOffset(), parser::LimitDescription::NO_OFFSET);
+  }
 }
 
 TEST(ParserTest, Union) {

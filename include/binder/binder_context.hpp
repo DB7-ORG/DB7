@@ -68,7 +68,7 @@ public:
    */
   // TODO binder should be added once i have catalog layer that manages multiple databases
   void AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
-                       ManagedPointer<parser::TableRef> table_ref, catalog::db_oid_t db_id) {}
+                       ManagedPointer<parser::TableRef> table_ref, catalog::db_oid_t db_id);
 
   /**
    * Update the table alias map given a table reference (in the from clause)

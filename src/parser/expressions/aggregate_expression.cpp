@@ -21,7 +21,7 @@ void AggregateExpression::DeriveReturnValueType() {
   switch (expr_type) {
   // COUNT is never NULL: an empty group counts 0
   case ExpressionType::AGGREGATE_COUNT:
-    this->SetReturnValueType(SqlType(SqlTypeId::Integer, false));
+    this->SetReturnValueType(SqlType(SqlTypeId::BigInt, false));
     break;
   // keep the type of the base
   case ExpressionType::AGGREGATE_MAX:

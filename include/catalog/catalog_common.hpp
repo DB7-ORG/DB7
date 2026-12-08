@@ -14,8 +14,6 @@ class DataTable;
 }
 namespace catalog {
 
-constexpr u32 INVALID_OID = 0;
-
 // TODO catalog do i need all of these seems stupid
 using db_oid_t = idx_t;
 using rel_oid_t = idx_t;
@@ -315,6 +313,7 @@ bool IsTempOid(type value) {
   return (value & (1 << sizeof(type))) > 0;
 }
 
+constexpr idx_t INVALID_DATABASE_OID = std::numeric_limits<idx_t>::max();
 constexpr idx_t INVALID_TABLE_OID = std::numeric_limits<idx_t>::max();
 constexpr column_t INVALID_COLUMN_OID = std::numeric_limits<column_t>::max();
 
