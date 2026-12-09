@@ -480,7 +480,7 @@ TEST_F(BinderTableTest, ComparisonOfMixedWidthArithmetic) {
 
   auto lhs = cmp->GetChild(0);
   auto rhs = cmp->GetChild(1);
-  EXPECT_EQ(TypeOf(lhs), SqlTypeId::SmallInt);
+  EXPECT_EQ(TypeOf(lhs), SqlTypeId::BigInt);
   EXPECT_EQ(TypeOf(rhs), SqlTypeId::BigInt);
 }
 

@@ -24,5 +24,7 @@ public:
    */
   static void CheckAndTryPromoteType(const ManagedPointer<parser::ConstantValueExpression> value,
                                      const SqlType &desired);
+
+  static std::optional<SqlType> CommonComparisonType(const SqlType &l, const SqlType &r);
 };
 } // namespace db7::binder

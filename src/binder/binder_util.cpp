@@ -176,4 +176,74 @@ void BinderUtil::CheckAndTryPromoteType(const ManagedPointer<parser::ConstantVal
                          shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
 }
 
+constexpr int kMaxDecimalPrecision = 18;
+
+int IntegerRank(SqlTypeId id) {
+  switch (id) {
+  case SqlTypeId::TinyInt: return 1;
+  case SqlTypeId::SmallInt: return 2;
+  case SqlTypeId::Integer: return 3;
+  case SqlTypeId::BigInt: return 4;
+  default: return 0;
+  }
+}
+
+// Decimal digits needed to the left of the point.
+int IntegerDigits(const SqlType &t) {
+  switch (t.id) {
+  case SqlTypeId::TinyInt: return 3;
+  case SqlTypeId::SmallInt: return 5;
+  case SqlTypeId::Integer: return 10;
+  case SqlTypeId::BigInt: return 19;
+  case SqlTypeId::Decimal: return t.precision - t.scale;
+  default: return 0;
+  }
+}
+
+bool IsNumeric(SqlTypeId id) {
+  return IntegerRank(id) > 0 || id == SqlTypeId::Decimal || id == SqlTypeId::Double;
+}
+
+// Smallest DECIMAL(p, s) that holds every value of both l and r.
+SqlType CommonDecimal(const SqlType &l, const SqlType &r) {
+  const int scale =
+      std::max(l.id == SqlTypeId::Decimal ? l.scale : 0, r.id == SqlTypeId::Decimal ? r.scale : 0);
+  const int precision = std::max(IntegerDigits(l), IntegerDigits(r)) + scale;
+  if (precision > kMaxDecimalPrecision) {
+    throw BINDER_EXCEPTION(
+        fmt::format(
+            "comparing {} with {} needs DECIMAL({}, {}); precision above {} is not supported yet",
+            SqlTypeName(l), SqlTypeName(r), precision, scale, kMaxDecimalPrecision),
+        shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+  }
+  SqlType t(SqlTypeId::Decimal);
+  t.precision = precision;
+  t.scale = scale;
+  return t;
+}
+
+std::optional<SqlType> BinderUtil::CommonComparisonType(const SqlType &l, const SqlType &r) {
+  if (l.id == SqlTypeId::Invalid || r.id == SqlTypeId::Invalid) return std::nullopt;
+
+  if (l.id == r.id) {
+    // Two decimals compare as scaled integers, so precision and scale must match too.
+    if (l.id == SqlTypeId::Decimal && (l.precision != r.precision || l.scale != r.scale)) {
+      return CommonDecimal(l, r);
+    }
+    return l;
+  }
+
+  if (IsNumeric(l.id) && IsNumeric(r.id)) {
+    if (l.id == SqlTypeId::Double || r.id == SqlTypeId::Double) return SqlType(SqlTypeId::Double);
+    if (l.id == SqlTypeId::Decimal || r.id == SqlTypeId::Decimal) return CommonDecimal(l, r);
+    return SqlType(IntegerRank(l.id) > IntegerRank(r.id) ? l.id : r.id); // both integers
+  }
+
+  const auto is_datetime = [](SqlTypeId id) {
+    return id == SqlTypeId::Date || id == SqlTypeId::Timestamp;
+  };
+  if (is_datetime(l.id) && is_datetime(r.id)) return SqlType(SqlTypeId::Timestamp);
+
+  return std::nullopt; // e.g. Integer vs Varchar, Boolean vs Integer
+}
 } // namespace db7::binder

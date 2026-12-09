@@ -1,6 +1,8 @@
 
 #include "access/data_table.hpp"
+#include "binder/bind_node_visitor.hpp"
 #include "catalog/builder.hpp"
+#include "catalog/catalog_accessor.hpp"
 #include "catalog/constraints/constraint.hpp"
 #include "catalog/constraints/foreign_key_constraint.hpp"
 #include "catalog/constraints/unique_constraint.hpp"
@@ -450,62 +452,6 @@ int main7() {
 #include <bit>
 #include <variant>
 
-// Test-only stand-in for the binder: every distinct column name becomes
-// (table 0, column i) with type col_type; operator types are derived bottom-up.
-static void FakeBind(parser::AbstractExpression &e, std::vector<std::string> &names,
-                     SqlType col_type) {
-  using ET = parser::ExpressionType;
-
-  // CAST: the parser already gave the node its target type. Don't widen a constant
-  // under it (that's what we want to cast), but give an untyped NULL the target type.
-  if (e.GetExpressionType() == ET::OPERATOR_CAST) {
-    auto &child = *e.GetChild(0);
-    if (child.GetExpressionType() == ET::VALUE_CONSTANT) {
-      auto &c = static_cast<parser::ConstantValueExpression &>(child);
-      if (c.IsNull()) c.SetValue(e.GetReturnValueType(), parser::Val(true));
-    } else {
-      FakeBind(child, names, col_type);
-    }
-    return;
-  }
-
-  for (size_t i = 0; i < e.GetChildrenSize(); i++) FakeBind(*e.GetChild(i), names, col_type);
-
-  if (e.GetExpressionType() == ET::COLUMN_VALUE) {
-    auto &col = static_cast<parser::ColumnValueExpression &>(e);
-    auto it = std::find(names.begin(), names.end(), col.GetColumnName());
-    size_t idx = it - names.begin();
-    if (it == names.end()) names.push_back(col.GetColumnName());
-    col.SetTableOID(table_id{0});
-    col.SetTableAlias(parser::AliasType("t", parser::alias_oid_t(0)));
-    col.SetColumnOID(column_t(idx));
-    col.SetReturnValueType(col_type);
-    return;
-  }
-  if (e.GetExpressionType() == ET::VALUE_CONSTANT) {
-    auto &c = static_cast<parser::ConstantValueExpression &>(e);
-    const SqlTypeId id = c.GetReturnValueType().id;
-    if (!c.IsNull() &&
-        (id == SqlTypeId::TinyInt || id == SqlTypeId::SmallInt || id == SqlTypeId::Integer))
-      c.SetValue(SqlType{SqlTypeId::BigInt, false}, c.GetInteger()); // same value, 64-bit
-    return;
-  }
-
-  e.DeriveReturnValueType();
-  if (e.GetReturnValueType().id == SqlTypeId::Invalid) { // no Derive override yet
-    switch (e.GetExpressionType()) {
-    case ET::OPERATOR_PLUS:
-    case ET::OPERATOR_MINUS:
-    case ET::OPERATOR_MULTIPLY:
-    case ET::OPERATOR_DIVIDE:
-    case ET::OPERATOR_MOD:
-    case ET::OPERATOR_UNARY_MINUS: e.SetReturnValueType(SqlType{SqlTypeId::BigInt, false}); break;
-    default: // comparisons, AND/OR/NOT, IS NULL
-      e.SetReturnValueType(SqlType{SqlTypeId::Boolean, false});
-    }
-  }
-}
-
 // 8-byte input slot -> value of the column's type
 static execution::IRValue FromSlot(execution::CodeBuilder &cb, execution::Value<int64_t> raw,
                                    const SqlType &t) {
@@ -536,6 +482,7 @@ static execution::IRValue ToSlot(execution::CodeBuilder &cb, const execution::Sq
 }
 
 static void PrintResult(int64_t bits, const SqlType &t) {
+
   if (t.id == SqlTypeId::Decimal) {
     int64_t p10 = 1;
     for (int i = 0; i < t.scale; i++) p10 *= 10;
@@ -557,21 +504,48 @@ static void PrintResult(int64_t bits, const SqlType &t) {
   }
   std::cout << '\n';
 }
-
 int main() {
-  std::string sql = "SELECT a+CAST(b AS SMALLINT)";
-  SqlType col_type{SqlTypeId::Integer, false}; // type of every column
-  col_type.precision = 6;
-  col_type.scale = 3;
-  std::unordered_set<std::string> nullable = {"a", "b"}; // columns that can be NULL; {} = none
+  // Column types and nullability come from the catalog (columns_cust below).
+  // Note: if the binder still ignores the schema qualifier, use schema "main" and "FROM t".
+  std::string sql = "SELECT a + CAST(b AS DOUBLE PRECISION) FROM schema_default.t";
 
-  // test input: integer or double per column, and which ones are NULL in this row
+  // test input per column name, and which columns are NULL in this row
   std::unordered_map<std::string, std::variant<int64_t, double>> input = {{"a", int64_t{12345}},
                                                                           {"b", int64_t{12}}};
-  std::unordered_set<std::string> null_input = {}; // e.g. {"a"} to make a NULL
+  std::unordered_set<std::string> null_input = {}; // e.g. {"a"}; only affects nullable columns
+
+  storage::StorageManager storage(".data");
+
+  db7::transaction::TimestampManager timestamp_manager;
+
+  db7::shared::ObjectPool<shared::FixedBumpArena> pool(10'000, 2000);
+
+  db7::transaction::TransactionManager txn_manager(&timestamp_manager, &storage.GetBufferPool(),
+                                                   &storage.GetVersionManager(), &pool);
+
+  auto context = txn_manager.BeginTransaction();
+
+  auto catalogName = Identifier("katalog");
+  auto catalog = catalog::DatabaseCatalog(storage, catalogName);
+
+  auto schema_name = Identifier("schema_default");
+  auto schema = catalog.CreateSchema(*context, schema_name);
+  auto &schema_entry = schema->Cast<db7::catalog::SchemaCatalogEntry>();
+
+  auto tbl_name = Identifier("t");
+  db7::catalog::ColumnList columns_cust;
+  columns_cust.AddColumn({"a", SqlType(SqlTypeId::BigInt)});
+  columns_cust.AddColumn({"b", SqlType(SqlTypeId::SmallInt)});
+
+  db7::catalog::CreateTableInfo customer_info(schema_entry, tbl_name);
+  customer_info.columns = std::move(columns_cust);
+  auto table_ = catalog.CreateTable(*context, customer_info, schema_entry);
+  (void)table_;
+
+  auto accessor = catalog::CatalogAccessor(ManagedPointer(&catalog), *context);
 
   try {
-    // ---- parse + fake-bind ------------------------------------------------
+    // ---- parse + bind -----------------------------------------------------
     auto result = parser::PostgresParser::BuildParseTree(sql);
     ManagedPointer<parser::SelectStatement> select;
     for (auto statement : result->GetStatements()) {
@@ -582,10 +556,22 @@ int main() {
     }
     if (!select) throw std::runtime_error("no SELECT statement");
 
+    auto visitor = binder::BindNodeVisitor(ManagedPointer(&accessor));
+    visitor.BindNameToNode(ManagedPointer(result), nullptr, nullptr);
+
     ManagedPointer<parser::AbstractExpression> expr = select->GetSelectColumns()[0];
-    std::vector<std::string> cols; // "a" -> 0, "b" -> 1, ...
-    FakeBind(*expr, cols, col_type);
-    const size_t n = cols.size();
+
+    // column oid -> column name, read from the bound tree (single table, so oids are unique)
+    std::unordered_map<int64_t, std::string> oid_to_name;
+    std::function<void(ManagedPointer<parser::AbstractExpression>)> collect =
+        [&](ManagedPointer<parser::AbstractExpression> e) {
+          if (e->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
+            auto c = e.CastManagedPointerTo<parser::ColumnValueExpression>();
+            oid_to_name[static_cast<int64_t>(c->GetColumnOid())] = c->GetColumnName();
+          }
+          for (auto child : e->GetChildren()) collect(child);
+        };
+    collect(expr);
 
     // ---- module + context -------------------------------------------------
     llvm::LLVMContext ctx;
@@ -605,31 +591,29 @@ int main() {
     execution::Value<int64_t *> vals(cb, fn->getArg(0));
     execution::Value<uint8_t *> nulls(cb, fn->getArg(1));
 
-    // ---- consume: replace every placeholder with the loaded value ---------
+    // ---- consume: slot i = i-th column the expression reads ----------------
+    std::vector<std::string> cols; // slot -> column name
     for (auto &[binding, v] : context.ColsMap()) {
-      const int64_t i = static_cast<int64_t>(binding.column_index); // FakeBind: oid == index
-      SqlType t = v.Type();
-      t.nullable = nullable.count(cols[i]) > 0;
+      const int64_t i = static_cast<int64_t>(cols.size());
+      cols.push_back(oid_to_name.at(static_cast<int64_t>(binding.column_index)));
 
+      const SqlType t = v.Type(); // type and nullability from the binder/catalog
       std::optional<execution::Value<bool>> null;
       if (t.nullable) null = execution::Cast<bool>(nulls[i]);
 
       v = execution::SqlValue(t, FromSlot(cb, vals[i], t), null);
     }
+    const size_t n = cols.size();
 
     // ---- compile the expression ---------------------------------------------
     execution::SqlValue r({});
-    // {
-    //   MeasureScope m("ExprCompile");
-    //   r = context.ExprCompiler().Compile(*expr);
-    // }
-
     {
       // new function/module each time, or the same one, whichever matches real use
       MeasureScope m("ExprCompile");
       r = context.ExprCompiler().Compile(*expr);
     }
     const SqlType result_type = r.Type();
+    std::cout << SqlTypeName(result_type) << ": ";
 
     execution::Value<bool> is_null = r.Null() ? *r.Null() : execution::Value<bool>(cb, false);
     cb.Store(execution::Cast<uint8_t>(is_null).ir(), fn->getArg(2));

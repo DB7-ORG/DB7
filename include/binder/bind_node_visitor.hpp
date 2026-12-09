@@ -3,6 +3,7 @@
 #include "binder/sql_node_visitor.hpp"
 #include "shared/types/sql_type_defs.hpp"
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace db7 {
@@ -62,43 +63,6 @@ private:
   ManagedPointer<BinderContext> context_ = nullptr;
   std::unique_ptr<BinderSherpa> sherpa_;
 
-private:
-  static void InitTableRef(ManagedPointer<parser::TableRef> node);
-
-  /**
-   * Change the type of exprs_ of order_by_description from ConstantValueExpression to
-   * ColumnValueExpression.
-   * @param order_by_description OrderByDescription
-   * @param select_items select columns
-   */
-  void UnifyOrderByExpression(
-      ManagedPointer<parser::OrderByDescription> order_by_description,
-      const std::vector<ManagedPointer<parser::AbstractExpression>> &select_items);
-
-  // /**
-  //  * Validate the database name.
-  //  * @param db_name The database name
-  //  */
-  // void ValidateDatabaseName(const std::string &db_name);
-
-  /**
-   * Validate values that are being inserted into table and add any default/null values for missing
-   * columns
-   * @param node InsertStatement to validate
-   * @param values values that are being inserted
-   * @param table_schema schema of table being inserted into
-   */
-  // void
-  // ValidateAndCorrectInsertValues(ManagedPointer<parser::InsertStatement> node,
-  //                                std::vector<ManagedPointer<parser::AbstractExpression>> *values,
-  //                                const catalog::Schema &table_schema);
-
-  /**
-   * Set the serial number of the table alias to a unique number if it isn't already set
-   * @param node Table Ref to set serial number of
-   */
-  void SetUniqueTableAlias(ManagedPointer<parser::TableRef> node);
-
 public:
   explicit BindNodeVisitor(ManagedPointer<catalog::CatalogAccessor> catalog);
 
@@ -147,6 +111,48 @@ public:
   void Visit(ManagedPointer<parser::LimitDescription> node) override;
   void Visit(ManagedPointer<parser::OrderByDescription> node) override;
   void Visit(ManagedPointer<parser::TableRef> node) override;
+
+private:
+  static void InitTableRef(ManagedPointer<parser::TableRef> node);
+
+  std::optional<SqlType> UnifyOperands(ManagedPointer<parser::AbstractExpression> expr,
+                                       size_t first, size_t last);
+
+  bool NeedsConversion(const SqlType &from, const SqlType &to);
+
+  /**
+   * Change the type of exprs_ of order_by_description from ConstantValueExpression to
+   * ColumnValueExpression.
+   * @param order_by_description OrderByDescription
+   * @param select_items select columns
+   */
+  void UnifyOrderByExpression(
+      ManagedPointer<parser::OrderByDescription> order_by_description,
+      const std::vector<ManagedPointer<parser::AbstractExpression>> &select_items);
+
+  // /**
+  //  * Validate the database name.
+  //  * @param db_name The database name
+  //  */
+  // void ValidateDatabaseName(const std::string &db_name);
+
+  /**
+   * Validate values that are being inserted into table and add any default/null values for missing
+   * columns
+   * @param node InsertStatement to validate
+   * @param values values that are being inserted
+   * @param table_schema schema of table being inserted into
+   */
+  // void
+  // ValidateAndCorrectInsertValues(ManagedPointer<parser::InsertStatement> node,
+  //                                std::vector<ManagedPointer<parser::AbstractExpression>> *values,
+  //                                const catalog::Schema &table_schema);
+
+  /**
+   * Set the serial number of the table alias to a unique number if it isn't already set
+   * @param node Table Ref to set serial number of
+   */
+  void SetUniqueTableAlias(ManagedPointer<parser::TableRef> node);
 };
 } // namespace binder
 } // namespace db7

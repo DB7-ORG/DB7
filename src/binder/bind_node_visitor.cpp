@@ -323,6 +323,63 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
   sherpa_->CheckDesiredType(expr.CastManagedPointerTo<parser::AbstractExpression>());
 }
 
+bool BindNodeVisitor::NeedsConversion(const SqlType &from, const SqlType &to) {
+  if (from.id != to.id) return true;
+  return to.id == SqlTypeId::Decimal && (from.precision != to.precision || from.scale != to.scale);
+}
+std::optional<SqlType>
+BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, size_t first,
+                               size_t last) {
+  const auto skip = [](ManagedPointer<parser::AbstractExpression> c) {
+    return c->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY;
+  };
+
+  // 1. Fold the operand types into one target type, ignoring NULLs and subqueries.
+  std::optional<SqlType> target;
+  for (size_t i = first; i < last; ++i) {
+    const auto child = expr->GetChild(i);
+    const SqlType t = child->GetReturnValueType();
+    if (skip(child) || t.id == SqlTypeId::Invalid) continue;
+    if (!target.has_value()) {
+      target = t;
+      continue;
+    }
+    const auto next = BinderUtil::CommonComparisonType(*target, t);
+    if (!next.has_value()) {
+      throw BINDER_EXCEPTION(
+          fmt::format("cannot combine {} with {}", SqlTypeName(*target), SqlTypeName(t)),
+          shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+    }
+    target = next;
+  }
+  if (!target.has_value()) return std::nullopt; // all NULL
+
+  // 2. Convert every operand that isn't already the target type.
+  for (size_t i = first; i < last; ++i) {
+    const auto child = expr->GetChild(i);
+    if (skip(child)) continue;
+    const SqlType ct = child->GetReturnValueType();
+    const bool is_null = ct.id == SqlTypeId::Invalid;
+    if (!is_null && !NeedsConversion(ct, *target)) continue;
+
+    SqlType to = *target;
+    to.nullable = is_null || ct.nullable;
+
+    if (child->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT) {
+      BinderUtil::CheckAndTryPromoteType(
+          child.CastManagedPointerTo<parser::ConstantValueExpression>(), to);
+      continue;
+    }
+    if (is_null) continue; // untyped non-constant (e.g. unbound parameter): leave it
+
+    std::vector<std::unique_ptr<parser::AbstractExpression>> cast_children;
+    cast_children.emplace_back(child->Copy());
+    auto cast = std::make_unique<parser::TypeCastExpression>(to, std::move(cast_children));
+    expr->SetChild(i, ManagedPointer<parser::AbstractExpression>(cast.get()));
+  }
+  return target;
+}
+
 void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
   BINDER_LOG_TRACE("Visiting ComparisonExpression ...");
   SqlNodeVisitor::Visit(expr);
@@ -334,12 +391,14 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
   // Pull the children up.
   for (size_t i = 0; i < expr->GetChildrenSize(); ++i) {
     auto child = expr->GetChild(i);
-    if (parser::ExpressionType::OPERATOR_CAST == child->GetExpressionType()) {
-      DB7_ASSERT(parser::ExpressionType::VALUE_CONSTANT == child->GetChild(0)->GetExpressionType(),
-                 "We can only pull up ConstantValueExpression.");
+    if (child->GetExpressionType() == parser::ExpressionType::OPERATOR_CAST &&
+        child->GetChild(0)->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT) {
       expr->SetChild(i, child->GetChild(0));
     }
   }
+
+  UnifyOperands(expr.CastManagedPointerTo<parser::AbstractExpression>(), 0,
+                expr->GetChildrenSize());
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::ConjunctionExpression> expr) {
@@ -387,6 +446,18 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::FunctionExpression> expr) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::OperatorExpression> expr) {
   BINDER_LOG_TRACE("Visiting OperatorExpression ...");
   SqlNodeVisitor::Visit(expr);
+
+  switch (expr->GetExpressionType()) {
+  case parser::ExpressionType::OPERATOR_NOT:
+  case parser::ExpressionType::OPERATOR_IS_NULL:
+  case parser::ExpressionType::OPERATOR_IS_NOT_NULL:
+  case parser::ExpressionType::OPERATOR_EXISTS: break;
+  default: // arithmetic, NULLIF, COALESCE
+    UnifyOperands(expr.CastManagedPointerTo<parser::AbstractExpression>(), 0,
+                  expr->GetChildrenSize());
+    break;
+  }
+
   expr->DeriveReturnValueType();
 }
 
@@ -432,7 +503,12 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SubqueryExpression> expr) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::TypeCastExpression> expr) {
   BINDER_LOG_TRACE("Visiting TypeCastExpression...");
   DB7_ASSERT(1 == expr->GetChildrenSize(), "TypeCastExpression should have exactly 1 child.");
-  sherpa_->SetDesiredType(expr->GetChild(0), expr->GetReturnValueType());
+  const auto child = expr->GetChild(0);
+  const auto t = child->GetExpressionType();
+  // Values known at bind time are converted in place; anything else stays a runtime cast.
+  if (t == parser::ExpressionType::VALUE_CONSTANT || t == parser::ExpressionType::VALUE_PARAMETER) {
+    sherpa_->SetDesiredType(child, expr->GetReturnValueType());
+  }
   SqlNodeVisitor::Visit(expr);
 }
 
@@ -507,7 +583,14 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TableRef> node) {
       context_->AddCTETableAlias(node->GetTableName(), node->GetAlias().GetName());
     } else {
       // Not a CTE, check whether it is a regular table
-      catalog_->GetTable(std::move(Identifier(node->GetTableName())));
+      const auto &ns = node->GetNamespaceName();
+      if (ns.empty()) {
+        catalog_->GetTable(Identifier(node->GetTableName()));
+      } else {
+        auto &namesp = catalog_->GetNamespace(Identifier(ns));
+        catalog_->GetTable(namesp,
+                           Identifier(node->GetTableName())); // adjust to your accessor's API
+      }
       context_->AddRegularTable(catalog_, node, catalog_->GetDatabaseOid());
     }
   }
