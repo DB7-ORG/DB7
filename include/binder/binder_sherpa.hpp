@@ -118,7 +118,7 @@ public:
     auto unique_serial_number = unique_table_alias_serial_num_++;
     if (unique_serial_number == 0) {
       throw BINDER_EXCEPTION("Too many table references for the binder to handle",
-                             shared::ErrorCode::ERRCODE_STATEMENT_TOO_COMPLEX);
+                             ErrorCode::ERRCODE_STATEMENT_TOO_COMPLEX);
     }
     return unique_serial_number;
   }

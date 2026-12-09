@@ -65,7 +65,7 @@ void BinderSherpa::CheckDesiredType(const ManagedPointer<parser::AbstractExpress
         fmt::format("BinderSherpa expected expr to have a different type. Expected: {}, Expression "
                     "type: {}",
                     SqlTypeToString(it->second), SqlTypeToString(expr->GetReturnValueType())),
-        shared::ErrorCode::ERRCODE_SYNTAX_ERROR);
+        ErrorCode::ERRCODE_SYNTAX_ERROR);
   }
 }
 } // namespace db7::binder

@@ -143,13 +143,13 @@ protected:
     e_name() = delete;                                                                             \
                                                                                                    \
   public:                                                                                          \
-    e_name(const char *msg, const char *file, int line, shared::ErrorCode code)                    \
+    e_name(const char *msg, const char *file, int line, ErrorCode code)                            \
         : Exception(e_type, msg, file, line), code_(code) {}                                       \
-    e_name(const std::string &msg, const char *file, int line, shared::ErrorCode code)             \
+    e_name(const std::string &msg, const char *file, int line, ErrorCode code)                     \
         : Exception(e_type, msg.c_str(), file, line), code_(code) {}                               \
                                                                                                    \
     /** The SQL error code. */                                                                     \
-    shared::ErrorCode code_;                                                                       \
+    ErrorCode code_;                                                                               \
   }
 
 DEFINE_EXCEPTION(NotImplementedException, ExceptionType::NOT_IMPLEMENTED);

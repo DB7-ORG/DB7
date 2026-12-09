@@ -36,7 +36,7 @@ void StoreDecimal(ManagedPointer<parser::ConstantValueExpression> value, const S
                   i128 scaled) {
   if (type.precision > 18) {
     throw BINDER_EXCEPTION("DECIMAL constants with precision above 18 are not supported yet",
-                           shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+                           ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
   }
   value->SetValue(type, DecimalVal(static_cast<int64_t>(scaled)));
 }
@@ -47,7 +47,7 @@ void StoreIfRepresentable(ManagedPointer<parser::ConstantValueExpression> value,
   // std::in_range compares signed and unsigned correctly (-1 does not fit in uint32_t).
   if (!std::in_range<To>(v)) {
     throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
-                           shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+                           ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
   }
   StoreInteger(value, desired, static_cast<To>(v));
 }
@@ -67,7 +67,7 @@ void CastIntegralConstant(ManagedPointer<parser::ConstantValueExpression> value,
     const i128 limit = Pow10(desired.precision);
     if (scaled >= limit || scaled <= -limit) {
       throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
-                             shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+                             ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
     }
     StoreDecimal(value, desired, scaled);
     return;
@@ -75,7 +75,7 @@ void CastIntegralConstant(ManagedPointer<parser::ConstantValueExpression> value,
   default:
     throw BINDER_EXCEPTION(
         fmt::format("cannot convert integer constant {} to {}", v, SqlTypeName(desired)),
-        shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+        ErrorCode::ERRCODE_DATATYPE_MISMATCH);
   }
 }
 
@@ -125,7 +125,7 @@ void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, s
   default:
     throw BINDER_EXCEPTION(
         fmt::format("cannot convert string \"{}\" to {}", str, SqlTypeName(desired)),
-        shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+        ErrorCode::ERRCODE_DATATYPE_MISMATCH);
   }
 }
 
@@ -137,7 +137,7 @@ void BinderUtil::ValidateWhereClause(const ManagedPointer<parser::AbstractExpres
     // TODO(Matt): NULL literal (SqlTypeId::Invalid and cve->IsNull()) should be allowed but
     // breaks stuff downstream
     throw BINDER_EXCEPTION("argument of WHERE must be type boolean",
-                           shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+                           ErrorCode::ERRCODE_DATATYPE_MISMATCH);
   }
 }
 
@@ -166,7 +166,7 @@ void BinderUtil::CheckAndTryPromoteType(const ManagedPointer<parser::ConstantVal
   throw BINDER_EXCEPTION(fmt::format("Binder conversion of expression failed. Desired type is {}, "
                                      "expression type is {}",
                                      SqlTypeName(desired), SqlTypeName(curr)),
-                         shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+                         ErrorCode::ERRCODE_DATATYPE_MISMATCH);
 }
 
 constexpr int kMaxDecimalPrecision = 18;
@@ -207,7 +207,7 @@ SqlType CommonDecimal(const SqlType &l, const SqlType &r) {
         fmt::format(
             "comparing {} with {} needs DECIMAL({}, {}); precision above {} is not supported yet",
             SqlTypeName(l), SqlTypeName(r), precision, scale, kMaxDecimalPrecision),
-        shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+        ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
   }
   SqlType t(SqlTypeId::Decimal);
   t.precision = precision;

@@ -30,7 +30,7 @@
 #include "common.hpp"
 #include <string_view>
 
-namespace db7::shared {
+namespace db7 {
 
 // This was generated from
 // https://github.com/postgres/postgres/blob/master/src/backend/utils/errcodes.txt
@@ -734,4 +734,4 @@ constexpr std::string_view ErrorCodeToString(const ErrorCode code) {
   }
 }
 
-} // namespace db7::shared
+} // namespace db7

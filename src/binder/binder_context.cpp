@@ -30,12 +30,12 @@ void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccesso
   const auto &alias = table_alias;
   if (nested_table_alias_map_.find(alias) != nested_table_alias_map_.end()) {
     throw BINDER_EXCEPTION(fmt::format("Duplicate alias \"{}\"", alias),
-                           shared::ErrorCode::ERRCODE_DUPLICATE_ALIAS);
+                           ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
 
   if (regular_table_alias_map_.find(alias) != regular_table_alias_map_.end()) {
     throw BINDER_EXCEPTION(fmt::format("Duplicate alias \"{}\"", alias),
-                           shared::ErrorCode::ERRCODE_DUPLICATE_ALIAS);
+                           ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
   regular_table_alias_map_[alias] = tbl_entry;
   regular_table_alias_list_.push_back(alias);
@@ -48,7 +48,7 @@ void BinderContext::AddNestedTable(
   if (regular_table_alias_map_.find(table_alias) != regular_table_alias_map_.end() ||
       nested_table_alias_map_.find(table_alias) != nested_table_alias_map_.end()) {
     throw BINDER_EXCEPTION(fmt::format("Duplicate alias \"{}\"", table_alias),
-                           shared::ErrorCode::ERRCODE_DUPLICATE_ALIAS);
+                           ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
 
   std::unordered_map<parser::AliasType, SqlType> column_alias_map{};
@@ -77,8 +77,7 @@ void BinderContext::AddCTETable(
     const std::vector<ManagedPointer<parser::AbstractExpression>> &select_list,
     const std::vector<parser::AliasType> &col_aliases) {
   if (nested_table_alias_map_.find(table_name) != nested_table_alias_map_.end()) {
-    throw BINDER_EXCEPTION("Duplicate CTE table definition",
-                           shared::ErrorCode::ERRCODE_DUPLICATE_TABLE);
+    throw BINDER_EXCEPTION("Duplicate CTE table definition", ErrorCode::ERRCODE_DUPLICATE_TABLE);
   }
   std::unordered_map<parser::AliasType, SqlType> nested_column_mappings{};
   for (std::size_t i = 0; i < col_aliases.size(); i++) {
@@ -96,7 +95,7 @@ void BinderContext::AddCTETableAlias(const std::string &cte_table_name,
   if (regular_table_alias_map_.find(table_alias) != regular_table_alias_map_.end() ||
       nested_table_alias_map_.find(table_alias) != nested_table_alias_map_.end()) {
     throw BINDER_EXCEPTION(("Duplicate alias " + table_alias).c_str(),
-                           shared::ErrorCode::ERRCODE_DUPLICATE_ALIAS);
+                           ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
 
   // Find schema for CTE table in nested_table_map in this context or previous contexts
@@ -113,7 +112,7 @@ void BinderContext::AddCTETableAlias(const std::string &cte_table_name,
 
   if (nested_table_alias_map_.find(table_alias) == nested_table_alias_map_.end()) {
     throw BINDER_EXCEPTION(("CTE table not in nested alias map " + cte_table_name).c_str(),
-                           shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+                           ErrorCode::ERRCODE_UNDEFINED_TABLE);
   }
 }
 
@@ -123,7 +122,7 @@ void BinderContext::AddNewTable(
   if (regular_table_alias_map_.find(new_table_name) != regular_table_alias_map_.end() ||
       nested_table_alias_map_.find(new_table_name) != nested_table_alias_map_.end()) {
     throw BINDER_EXCEPTION(fmt::format("Duplicate alias \"{}\"", new_table_name),
-                           shared::ErrorCode::ERRCODE_DUPLICATE_ALIAS);
+                           ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
 
   std::unordered_map<parser::AliasType, SqlType> column_alias_map;
@@ -165,7 +164,7 @@ void BinderContext::SetTableName(ManagedPointer<parser::ColumnValueExpression> e
       } else if (expr_table_alias != table_alias) {
         throw BINDER_EXCEPTION(
             fmt::format("missing FROM-clause entry for table \"{}\"", expr_table_alias.GetName()),
-            shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+            ErrorCode::ERRCODE_UNDEFINED_TABLE);
       }
     }
   }
@@ -193,7 +192,7 @@ bool BinderContext::SetColumnPosTuple(const ManagedPointer<catalog::CatalogAcces
           expr->SetTableAlias(table_alias);
         } else {
           throw BINDER_EXCEPTION(fmt::format("Ambiguous column name \"{}\"", col_name),
-                                 shared::ErrorCode::ERRCODE_AMBIGUOUS_COLUMN);
+                                 ErrorCode::ERRCODE_AMBIGUOUS_COLUMN);
         }
       }
     }
@@ -217,7 +216,7 @@ bool BinderContext::SetColumnPosTuple(const ManagedPointer<catalog::CatalogAcces
           expr->SetColumnOID(catalog::MakeTempOid<catalog::col_oid_t>(iter->first.GetSerialNo()));
         } else {
           throw BINDER_EXCEPTION(fmt::format("Ambiguous column name \"{}\"", col_name),
-                                 shared::ErrorCode::ERRCODE_AMBIGUOUS_COLUMN);
+                                 ErrorCode::ERRCODE_AMBIGUOUS_COLUMN);
         }
       }
     }
@@ -274,7 +273,7 @@ bool BinderContext::CheckNestedTableColumn(const parser::AliasType &alias,
       auto col_iter = iter->second.find(parser::AliasType(col_name));
       if (col_iter == iter->second.end()) {
         throw BINDER_EXCEPTION(fmt::format("Cannot find column \"{}\"", col_name),
-                               shared::ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+                               ErrorCode::ERRCODE_UNDEFINED_COLUMN);
       }
       expr->SetReturnValueType(col_iter->second);
       expr->SetDepth(current_context->depth_);
@@ -357,7 +356,7 @@ void BinderContext::GenerateAllColumnExpressions(
   } else if (target_specified && !target_found) {
     // Case where a target is specified but not found
     throw BINDER_EXCEPTION(fmt::format("Invalid table reference {}", table_star->GetTargetTable()),
-                           shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+                           ErrorCode::ERRCODE_UNDEFINED_TABLE);
   }
 }
 

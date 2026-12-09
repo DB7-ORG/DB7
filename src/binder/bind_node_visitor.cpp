@@ -102,7 +102,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
                                 std::to_string(num_columns) + " columns available but " +
                                 std::to_string(num_aliases) + " specified")
                                    .c_str(),
-                               shared::ErrorCode::ERRCODE_INVALID_SCHEMA_DEFINITION);
+                               ErrorCode::ERRCODE_INVALID_SCHEMA_DEFINITION);
       }
 
       // Go through the SELECT statements inside the CTEs and set the alias for each column to the
@@ -184,7 +184,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
       // throws a syntax error.
       if (node->GetSelectTable() == nullptr) {
         throw BINDER_EXCEPTION("SELECT * with no tables specified is not valid",
-                               shared::ErrorCode::ERRCODE_SYNTAX_ERROR);
+                               ErrorCode::ERRCODE_SYNTAX_ERROR);
       }
       context_->GenerateAllColumnExpressions(
           catalog_, select_element.CastManagedPointerTo<parser::TableStarExpression>(),
@@ -213,15 +213,13 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
 
     auto &union_cols = node->GetUnionSelect()->GetSelectColumns();
     if (new_select_list.size() != union_cols.size()) {
-      throw BINDER_EXCEPTION("Mismatched schemas in union",
-                             shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+      throw BINDER_EXCEPTION("Mismatched schemas in union", ErrorCode::ERRCODE_DATATYPE_MISMATCH);
     }
     for (uint32_t ind = 0; ind < new_select_list.size(); ind++) {
       // SameType ignores nullability: a nullable and a NOT NULL INTEGER column can be unioned.
       if (!SqlType::SameType(new_select_list[ind]->GetReturnValueType(),
                              union_cols[ind]->GetReturnValueType())) {
-        throw BINDER_EXCEPTION("Mismatched schemas in union",
-                               shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+        throw BINDER_EXCEPTION("Mismatched schemas in union", ErrorCode::ERRCODE_DATATYPE_MISMATCH);
       }
     }
   }
@@ -276,7 +274,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
         expr->GetColumnOid() != catalog::INVALID_COLUMN_OID) {
       throw BINDER_EXCEPTION(fmt::format("ORDER BY position \"{}\" is not in select list",
                                          std::to_string(expr->GetColumnOid())),
-                             shared::ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+                             ErrorCode::ERRCODE_UNDEFINED_COLUMN);
     }
     // Convert all the names to lower cases
     std::transform(table_alias_name.begin(), table_alias_name.end(), table_alias_name.begin(),
@@ -287,7 +285,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
     if (table_alias.Empty()) {
       if (context_ == nullptr || !context_->SetColumnPosTuple(catalog_, expr)) {
         throw BINDER_EXCEPTION(fmt::format("column \"{}\" does not exist", col_name),
-                               shared::ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+                               ErrorCode::ERRCODE_UNDEFINED_COLUMN);
       }
     } else {
       // Table name is present
@@ -296,7 +294,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
       if (context_ == nullptr) {
         throw BINDER_EXCEPTION(
             fmt::format("missing FROM-clause entry for table \"{}\"", table_alias_name),
-            shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+            ErrorCode::ERRCODE_UNDEFINED_TABLE);
       }
 
       // We need to update the table alias serial number to match that of the corresponding tableref
@@ -305,13 +303,13 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
       if (context_->GetRegularTableObj(table_alias_name, expr, tuple)) {
         if (!BinderContext::ColumnInSchema(tuple, Identifier(col_name))) {
           throw BINDER_EXCEPTION(fmt::format("column \"{}\" does not exist", col_name),
-                                 shared::ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+                                 ErrorCode::ERRCODE_UNDEFINED_COLUMN);
         }
         BinderContext::SetColumnPosTuple(catalog_, col_name, tuple, expr);
       } else if (!context_->CheckNestedTableColumn(table_alias, col_name, expr)) {
         throw BINDER_EXCEPTION(
             fmt::format("Invalid table reference {}", expr->GetTableAlias().GetName()),
-            shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+            ErrorCode::ERRCODE_UNDEFINED_TABLE);
       }
     }
   }
@@ -349,7 +347,7 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
     if (!next.has_value()) {
       throw BINDER_EXCEPTION(
           fmt::format("cannot combine {} with {}", SqlTypeName(*target), SqlTypeName(t)),
-          shared::ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+          ErrorCode::ERRCODE_DATATYPE_MISMATCH);
     }
     target = next;
   }
@@ -440,7 +438,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::FunctionExpression> expr) {
   // and return type). Until then, fail here: letting the call through would leave the expression
   // with an Invalid return type and break later stages in confusing ways.
   throw BINDER_EXCEPTION(fmt::format("function {}() does not exist", expr->GetFuncName()),
-                         shared::ErrorCode::ERRCODE_UNDEFINED_FUNCTION);
+                         ErrorCode::ERRCODE_UNDEFINED_FUNCTION);
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::OperatorExpression> expr) {
@@ -480,8 +478,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::StarExpression> expr) {
   BINDER_LOG_TRACE("Visiting StarExpression ...");
   SqlNodeVisitor::Visit(expr);
   if (context_ == nullptr || !context_->HasTables()) {
-    throw BINDER_EXCEPTION("Invalid [Expression :: STAR].",
-                           shared::ErrorCode::ERRCODE_SYNTAX_ERROR);
+    throw BINDER_EXCEPTION("Invalid [Expression :: STAR].", ErrorCode::ERRCODE_SYNTAX_ERROR);
   }
 }
 
@@ -489,8 +486,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TableStarExpression> expr) {
   BINDER_LOG_TRACE("Visiting TableStarExpression ...");
   SqlNodeVisitor::Visit(expr);
   if (context_ == nullptr || !context_->HasTables()) {
-    throw BINDER_EXCEPTION("Invalid [Expression :: TABLE_STAR].",
-                           shared::ErrorCode::ERRCODE_SYNTAX_ERROR);
+    throw BINDER_EXCEPTION("Invalid [Expression :: TABLE_STAR].", ErrorCode::ERRCODE_SYNTAX_ERROR);
   }
 }
 
@@ -551,7 +547,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TableRef> node) {
   if (node->GetSelect() != nullptr) {
     if (node->GetAlias().Empty()) {
       throw BINDER_EXCEPTION("Alias not found for query derived table",
-                             shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+                             ErrorCode::ERRCODE_UNDEFINED_TABLE);
     }
 
     SetUniqueTableAlias(node);
@@ -614,13 +610,12 @@ void BindNodeVisitor::UnifyOrderByExpression(
       case SqlTypeId::BigInt: column_id = constant_value_expression->GetInteger().val_; break;
       // ORDER BY 1.5 used to truncate to column 1; Postgres rejects it, as the default case does.
       default:
-        throw BINDER_EXCEPTION("non-integer constant in ORDER BY",
-                               shared::ErrorCode::ERRCODE_SYNTAX_ERROR);
+        throw BINDER_EXCEPTION("non-integer constant in ORDER BY", ErrorCode::ERRCODE_SYNTAX_ERROR);
       }
       if (column_id < 1 || column_id > static_cast<int64_t>(select_items.size())) {
         throw BINDER_EXCEPTION(fmt::format("ORDER BY position \"{}\" is not in select list",
                                            std::to_string(column_id)),
-                               shared::ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+                               ErrorCode::ERRCODE_UNDEFINED_COLUMN);
       }
       exprs[idx] = select_items[column_id - 1];
     } else if (exprs[idx].Get()->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
@@ -651,10 +646,10 @@ void BindNodeVisitor::InitTableRef(const ManagedPointer<parser::TableRef> node) 
 //     const auto db_oid = catalog_->GetDatabaseOid(db_name);
 //     if (db_oid == catalog::INVALID_DATABASE_OID)
 //       throw BINDER_EXCEPTION(fmt::format("Database \"{}\" does not exist", db_name),
-//                              shared::ErrorCode::ERRCODE_UNDEFINED_DATABASE);
+//                              ErrorCode::ERRCODE_UNDEFINED_DATABASE);
 //     if (db_oid != catalog_->GetDatabaseOid())
 //       throw BINDER_EXCEPTION("cross-database references are not implemented: ",
-//                              shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+//                              ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
 //   }
 // }
 // ValidateAndCorrectInsertValues: removed until the parser has an InsertStatement. The
@@ -670,135 +665,136 @@ void BindNodeVisitor::SetUniqueTableAlias(ManagedPointer<parser::TableRef> node)
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::CreateStatement> node) {
-  BINDER_LOG_TRACE("Visiting CreateStatement ...");
-  SqlNodeVisitor::Visit(node);
+  // BINDER_LOG_TRACE("Visiting CreateStatement ...");
+  // SqlNodeVisitor::Visit(node);
 
-  DB7_ASSERT(context_ == nullptr, "CREATE should be a root (INSERT into CREATE?).");
-  BinderContext context(nullptr);
-  context_ = ManagedPointer(&context);
+  // DB7_ASSERT(context_ == nullptr, "CREATE should be a root (INSERT into CREATE?).");
+  // BinderContext context(nullptr);
+  // context_ = ManagedPointer(&context);
 
-  auto create_type = node->GetCreateType();
-  switch (create_type) {
-  case parser::CreateStatement::CreateType::kDatabase:
-    if (catalog_->GetDatabaseOid(node->GetDatabaseName()) != catalog::INVALID_DATABASE_OID) {
-      throw BINDER_EXCEPTION(fmt::format("database \"{}\" already exists", node->GetDatabaseName()),
-                             shared::ErrorCode::ERRCODE_DUPLICATE_DATABASE);
-    }
-    break;
-  case parser::CreateStatement::CreateType::kTable:
-    ValidateDatabaseName(node->GetDatabaseName());
+  // auto create_type = node->GetCreateType();
+  // switch (create_type) {
+  // case parser::CreateStatement::CreateType::kDatabase:
+  //   if (catalog_->GetDatabaseOid(node->GetDatabaseName()) != catalog::INVALID_DATABASE_OID) {
+  //     throw BINDER_EXCEPTION(fmt::format("database \"{}\" already exists",
+  //     node->GetDatabaseName()),
+  //                            ErrorCode::ERRCODE_DUPLICATE_DATABASE);
+  //   }
+  //   break;
+  // case parser::CreateStatement::CreateType::kTable:
+  //   ValidateDatabaseName(node->GetDatabaseName());
 
-    if (catalog_->GetTableOid(node->GetTableName()) != catalog::INVALID_TABLE_OID) {
-      throw BINDER_EXCEPTION(fmt::format("relation \"{}\" already exists", node->GetTableName()),
-                             shared::ErrorCode::ERRCODE_DUPLICATE_TABLE);
-    }
-    context_->AddNewTable(node->GetTableName(), node->GetColumns());
-    for (const auto &col : node->GetColumns()) {
-      if (col->GetDefaultExpression() != nullptr)
-        col->GetDefaultExpression()->Accept(
-            ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-      if (col->GetCheckExpression() != nullptr)
-        col->GetCheckExpression()->Accept(
-            ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    }
-    for (const auto &fk : node->GetForeignKeys()) {
-      // foreign key does not have check exprssion nor default expression
-      auto table_oid = catalog_->GetTableOid(fk->GetForeignKeySinkTableName());
-      if (table_oid == catalog::INVALID_TABLE_OID) {
-        throw BINDER_EXCEPTION("Foreign key referencing non-existing table",
-                               shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
-      }
+  //   if (catalog_->GetTableOid(node->GetTableName()) != catalog::INVALID_TABLE_OID) {
+  //     throw BINDER_EXCEPTION(fmt::format("relation \"{}\" already exists", node->GetTableName()),
+  //                            ErrorCode::ERRCODE_DUPLICATE_TABLE);
+  //   }
+  //   context_->AddNewTable(node->GetTableName(), node->GetColumns());
+  //   for (const auto &col : node->GetColumns()) {
+  //     if (col->GetDefaultExpression() != nullptr)
+  //       col->GetDefaultExpression()->Accept(
+  //           ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  //     if (col->GetCheckExpression() != nullptr)
+  //       col->GetCheckExpression()->Accept(
+  //           ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  //   }
+  //   for (const auto &fk : node->GetForeignKeys()) {
+  //     // foreign key does not have check exprssion nor default expression
+  //     auto table_oid = catalog_->GetTableOid(fk->GetForeignKeySinkTableName());
+  //     if (table_oid == catalog::INVALID_TABLE_OID) {
+  //       throw BINDER_EXCEPTION("Foreign key referencing non-existing table",
+  //                              ErrorCode::ERRCODE_UNDEFINED_TABLE);
+  //     }
 
-      auto src = fk->GetForeignKeySources();
-      auto ref = fk->GetForeignKeySinks();
+  //     auto src = fk->GetForeignKeySources();
+  //     auto ref = fk->GetForeignKeySinks();
 
-      // TODO(Ling): assuming no composite key? Do we support create type?
-      //  Where should we check uniqueness constraint
-      if (src.size() != ref.size())
-        throw BINDER_EXCEPTION(
-            "Number of columns in foreign key does not match number of reference columns",
-            shared::ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+  //     // TODO(Ling): assuming no composite key? Do we support create type?
+  //     //  Where should we check uniqueness constraint
+  //     if (src.size() != ref.size())
+  //       throw BINDER_EXCEPTION(
+  //           "Number of columns in foreign key does not match number of reference columns",
+  //           ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
 
-      for (size_t i = 0; i < src.size(); i++) {
-        auto ref_col = catalog_->GetSchema(table_oid).GetColumn(ref[i]);
-        if (ref_col.Oid() == catalog::INVALID_COLUMN_OID) {
-          throw BINDER_EXCEPTION("Foreign key referencing non-existing column",
-                                 shared::ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
-        }
+  //     for (size_t i = 0; i < src.size(); i++) {
+  //       auto ref_col = catalog_->GetSchema(table_oid).GetColumn(ref[i]);
+  //       if (ref_col.Oid() == catalog::INVALID_COLUMN_OID) {
+  //         throw BINDER_EXCEPTION("Foreign key referencing non-existing column",
+  //                                ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+  //       }
 
-        bool find = false;
-        for (const auto &col : node->GetColumns()) {
-          if (col->GetColumnName() == src[i]) {
-            find = true;
+  //       bool find = false;
+  //       for (const auto &col : node->GetColumns()) {
+  //         if (col->GetColumnName() == src[i]) {
+  //           find = true;
 
-            // check if their type matches
-            if (ref_col.Type() != col->GetValueType())
-              throw BINDER_EXCEPTION(
-                  fmt::format(
-                      "Foreign key source column {} type does not match reference column type",
-                      src[i]),
-                  shared::ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+  //           // check if their type matches
+  //           if (ref_col.Type() != col->GetValueType())
+  //             throw BINDER_EXCEPTION(
+  //                 fmt::format(
+  //                     "Foreign key source column {} type does not match reference column type",
+  //                     src[i]),
+  //                 ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
 
-            break;
-          }
-        }
-        if (!find)
-          throw BINDER_EXCEPTION(fmt::format("Cannot find column {} in foreign key source", src[i]),
-                                 shared::ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
-      }
-    }
-    break;
-  case parser::CreateStatement::CreateType::kIndex:
-    ValidateDatabaseName(node->GetDatabaseName());
-    if (catalog_->GetTableOid(node->GetTableName()) == catalog::INVALID_TABLE_OID) {
-      throw BINDER_EXCEPTION("Build index on non-existing table.",
-                             shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
-    }
-    if (catalog_->GetIndexOid(node->GetIndexName()) != catalog::INVALID_INDEX_OID) {
-      throw BINDER_EXCEPTION("This index already exists.",
-                             shared::ErrorCode::ERRCODE_DUPLICATE_OBJECT);
-    }
-    context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
-                              node->GetTableName());
+  //           break;
+  //         }
+  //       }
+  //       if (!find)
+  //         throw BINDER_EXCEPTION(fmt::format("Cannot find column {} in foreign key source",
+  //         src[i]),
+  //                                ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+  //     }
+  //   }
+  //   break;
+  // case parser::CreateStatement::CreateType::kIndex:
+  //   ValidateDatabaseName(node->GetDatabaseName());
+  //   if (catalog_->GetTableOid(node->GetTableName()) == catalog::INVALID_TABLE_OID) {
+  //     throw BINDER_EXCEPTION("Build index on non-existing table.",
+  //                            ErrorCode::ERRCODE_UNDEFINED_TABLE);
+  //   }
+  //   if (catalog_->GetIndexOid(node->GetIndexName()) != catalog::INVALID_INDEX_OID) {
+  //     throw BINDER_EXCEPTION("This index already exists.", ErrorCode::ERRCODE_DUPLICATE_OBJECT);
+  //   }
+  //   context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
+  //                             node->GetTableName());
 
-    for (auto &attr : node->GetIndexAttributes()) {
-      if (attr.HasExpr()) {
-        attr.GetExpression()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-      } else {
-        // TODO(Matt): can an index attribute definition ever reference multiple tables? I don't
-        // think so. We should probably move this out of the loop.
-        auto tb_oid = catalog_->GetTableOid(node->GetTableName());
-        if (!BinderContext::ColumnInSchema(catalog_->GetSchema(tb_oid), attr.GetName()))
-          throw BINDER_EXCEPTION(
-              fmt::format("No such column specified by the index attribute {}", attr.GetName()),
-              shared::ErrorCode::ERRCODE_INVALID_OBJECT_DEFINITION);
-      }
-    }
-    break;
-  case parser::CreateStatement::CreateType::kTrigger:
-    ValidateDatabaseName(node->GetDatabaseName());
-    context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
-                              node->GetTableName());
-    // TODO(Ling): I think there are rules on when the trigger can have OLD reference
-    //  and when it can have NEW reference, but I'm not sure how it actually works... need to add
-    //  those check later
-    context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
-                              "old");
-    context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
-                              "new");
-    if (node->GetTriggerWhen() != nullptr)
-      node->GetTriggerWhen()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    break;
-  case parser::CreateStatement::CreateType::kSchema:
-    // nothing for binder to handler
-    break;
-  case parser::CreateStatement::CreateType::kView:
-    ValidateDatabaseName(node->GetDatabaseName());
-    DB7_ASSERT(node->GetViewQuery() != nullptr, "View requires a query");
-    node->GetViewQuery()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    break;
-  }
+  //   for (auto &attr : node->GetIndexAttributes()) {
+  //     if (attr.HasExpr()) {
+  //       attr.GetExpression()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  //     } else {
+  //       // TODO(Matt): can an index attribute definition ever reference multiple tables? I don't
+  //       // think so. We should probably move this out of the loop.
+  //       auto tb_oid = catalog_->GetTableOid(node->GetTableName());
+  //       if (!BinderContext::ColumnInSchema(catalog_->GetSchema(tb_oid), attr.GetName()))
+  //         throw BINDER_EXCEPTION(
+  //             fmt::format("No such column specified by the index attribute {}", attr.GetName()),
+  //             ErrorCode::ERRCODE_INVALID_OBJECT_DEFINITION);
+  //     }
+  //   }
+  //   break;
+  // case parser::CreateStatement::CreateType::kTrigger:
+  //   ValidateDatabaseName(node->GetDatabaseName());
+  //   context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
+  //                             node->GetTableName());
+  //   // TODO(Ling): I think there are rules on when the trigger can have OLD reference
+  //   //  and when it can have NEW reference, but I'm not sure how it actually works... need to add
+  //   //  those check later
+  //   context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
+  //                             "old");
+  //   context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
+  //                             "new");
+  //   if (node->GetTriggerWhen() != nullptr)
+  //     node->GetTriggerWhen()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  //   break;
+  // case parser::CreateStatement::CreateType::kSchema:
+  //   // nothing for binder to handler
+  //   break;
+  // case parser::CreateStatement::CreateType::kView:
+  //   ValidateDatabaseName(node->GetDatabaseName());
+  //   DB7_ASSERT(node->GetViewQuery() != nullptr, "View requires a query");
+  //   node->GetViewQuery()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  //   break;
+  // }
 
-  context_ = context_->GetUpperContext();
+  // context_ = context_->GetUpperContext();
 }
 } // namespace db7::binder

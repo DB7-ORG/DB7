@@ -225,7 +225,7 @@ VictimPage BufferPool::GetVictim(PageIdentifier id, AccessStrategy &strategy, bo
       continue;
     }
     if (!victim.IsValid()) {
-      throw EXECUTION_EXCEPTION("Thread timed out", shared::ErrorCode::ERRCODE_NO_DATA);
+      throw EXECUTION_EXCEPTION("Thread timed out", ErrorCode::ERRCODE_NO_DATA);
     }
     strategy.Track(victim.page);
     return victim;

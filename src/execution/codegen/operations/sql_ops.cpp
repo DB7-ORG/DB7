@@ -28,14 +28,14 @@ Value<bool> AndNot(Value<bool> x, Value<bool> y) {
 }
 
 void RaiseIfNotNull(Codegen &cg, Value<bool> cond, const std::optional<Value<bool>> &null,
-                    std::string_view message, shared::ErrorCode code) {
+                    std::string_view message, ErrorCode code) {
   cg.RaiseIfNotNull(cond, null, message, code);
 }
 
 template <Integer T>
 static IRValue RaiseOnOverflow(Codegen &cg, Checked<T> c, const std::optional<Value<bool>> &null) {
   RaiseIfNotNull(cg, c.overflow, null, "integer out of range",
-                 shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+                 ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
   return c.value.ir();
 }
 
@@ -47,14 +47,14 @@ static IRValue DivMod(Codegen &cg, ArithOp op, Value<T> l, Value<T> r,
   CodeBuilder &cb = l.cb();
 
   Value<bool> zero = r == T(0);
-  RaiseIfNotNull(cg, zero, null, "division by zero", shared::ErrorCode::ERRCODE_DIVISION_BY_ZERO);
+  RaiseIfNotNull(cg, zero, null, "division by zero", ErrorCode::ERRCODE_DIVISION_BY_ZERO);
 
   std::optional<Value<bool>> unsafe = null;
   if constexpr (kSigned<T>) {
     Value<bool> minByMinusOne = (l == NumberUtil::MinOf<T>()) & (r == T(-1));
     if (op == ArithOp::Div) {
       RaiseIfNotNull(cg, minByMinusOne, null, "integer out of range",
-                     shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE); // MIN / -1 doesn't fit
+                     ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE); // MIN / -1 doesn't fit
     } else if (op == ArithOp::Mod) {
       unsafe = unsafe ? (*unsafe | minByMinusOne) : minByMinusOne; // MIN % -1 = 0 = MIN % 1
     }
@@ -109,7 +109,7 @@ SqlValue Operators::Negate(Codegen &cg, const SqlValue &a) {
       Value<T> v = a.As<T>(cb);
       if constexpr (Integer<T>) // -MIN doesn't fit, e.g. -(-2147483648) for INTEGER
         RaiseIfNotNull(cg, v == NumberUtil::MinOf<T>(), a.Null(), "integer out of range",
-                       shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+                       ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
       return (-v).ir();
     } else {
       DB7_UNREACHABLE(); // bool, unsigned, strings: binder rejects unary minus
@@ -351,7 +351,7 @@ IRValue Operators::CastInt(Codegen &cg, Value<From> v, const std::optional<Value
     Value<bool> ok = execution::Cast<From>(r) == v;
     if constexpr (kSigned<From> != kSigned<To>) ok = ok & ((r < To(0)) == (v < From(0)));
     cg.RaiseIfNotNull(!ok, null, "integer out of range",
-                      shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+                      ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
   }
   return r.ir();
 }
@@ -381,7 +381,7 @@ IRValue Operators::CastFloatToInt(Codegen &cg, Value<From> v,
   const From lo = kSigned<To> ? -hi : From(0);
   Value<bool> ok = (rounded >= lo) & (rounded < hi);
   cg.RaiseIfNotNull(!ok, null, "integer out of range",
-                    shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+                    ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
 
   // fptosi on an out-of-range value is poison in LLVM. Only NULL rows can still
   // get here with one, so give them 0 instead.
@@ -405,7 +405,7 @@ Value<W> Operators::Rescale(Codegen &cg, Value<W> v, int from_scale, int to_scal
     Value<W> f(cb, Pow10<W>(to_scale - from_scale));
     auto c = WithOverflow(&CodeBuilder::MulWithOverflow, v, f);
     cg.RaiseIfNotNull(c.overflow, null, "numeric field overflow",
-                      shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+                      ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
     return c.value;
   }
   if (to_scale < from_scale) { // fewer: divide, rounding half away from zero
@@ -420,7 +420,7 @@ static void CheckPrecision(Codegen &cg, Value<W> x, int precision,
                            const std::optional<Value<bool>> &null) {
   const W limit = Pow10<W>(precision);
   cg.RaiseIfNotNull(!((x < limit) & (x > -limit)), null, "numeric field overflow",
-                    shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+                    ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
 }
 
 template <Integer To>

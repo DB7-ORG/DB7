@@ -36,13 +36,13 @@ private:
   [[noreturn]] static void ThrowSyntax(std::string_view str, const SqlType &type) {
     throw BINDER_EXCEPTION(
         fmt::format("invalid input syntax for type {}: \"{}\"", SqlTypeName(type), str),
-        shared::ErrorCode::ERRCODE_INVALID_TEXT_REPRESENTATION);
+        ErrorCode::ERRCODE_INVALID_TEXT_REPRESENTATION);
   }
 
   [[noreturn]] static void ThrowRange(std::string_view str, const SqlType &type) {
     throw BINDER_EXCEPTION(
         fmt::format("value \"{}\" is out of range for type {}", str, SqlTypeName(type)),
-        shared::ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+        ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
   }
 
 public:
@@ -131,7 +131,7 @@ public:
       return parse(str);
     } catch (ConversionException &exception) {
       // For now, treat all conversion errors as 22007 (see PR #1462 for 22007 vs 22008).
-      throw BINDER_EXCEPTION(exception.what(), shared::ErrorCode::ERRCODE_INVALID_DATETIME_FORMAT);
+      throw BINDER_EXCEPTION(exception.what(), ErrorCode::ERRCODE_INVALID_DATETIME_FORMAT);
     }
   }
 };

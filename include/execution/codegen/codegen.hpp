@@ -35,7 +35,7 @@ private:
     return block->getParent();
   }
 
-  IRBlock RaiseBlock(std::string_view message, shared::ErrorCode code) {
+  IRBlock RaiseBlock(std::string_view message, ErrorCode code) {
     auto key = std::make_tuple(CurrentFunction(), std::string(message), static_cast<int32_t>(code));
     auto [it, inserted] = raise_blocks_.try_emplace(std::move(key), nullptr);
     if (!inserted) return it->second;
@@ -112,7 +112,7 @@ public:
    */
 
   // Emits:  if (cond) db7_raise(message, code);
-  void RaiseIf(Value<bool> cond, std::string_view message, shared::ErrorCode code) {
+  void RaiseIf(Value<bool> cond, std::string_view message, ErrorCode code) {
     IRBlock raise = RaiseBlock(message, code);
     IRBlock cont = CreateBlock("cont");
     builder_.CondBr(cond.ir(), raise, cont, /*unlikely=*/true);
@@ -122,7 +122,7 @@ public:
   // if (cond && !unless) raise. The hot path tests only `cond`;
   // `unless` is checked on the cold path after `cond` fired.
   void RaiseIfUnless(Value<bool> cond, Value<bool> unless, std::string_view message,
-                     shared::ErrorCode code) {
+                     ErrorCode code) {
     if (auto *c = llvm::dyn_cast<llvm::ConstantInt>(cond.ir()); c && c->isZero()) return;
     IRBlock check = CreateBlock("raise.check");
     cold_blocks_.push_back(check);
@@ -137,7 +137,7 @@ public:
   }
 
   void RaiseIfNotNull(Value<bool> cond, const std::optional<Value<bool>> &null,
-                      std::string_view message, shared::ErrorCode code) {
+                      std::string_view message, ErrorCode code) {
     if (null)
       RaiseIfUnless(cond, *null, message, code);
     else

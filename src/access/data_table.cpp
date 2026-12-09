@@ -201,7 +201,7 @@ void DataTable::InsertInternalIndexConstraints(transaction::TransactionContext &
     case catalog::IndexConstraintType::UNIQUE: {
       auto res = btree.InsertUnique(&context, chunk, tuple);
       if (!res.success) {
-        throw EXECUTION_EXCEPTION(res.message, shared::ErrorCode::ERRCODE_UNIQUE_VIOLATION);
+        throw EXECUTION_EXCEPTION(res.message, ErrorCode::ERRCODE_UNIQUE_VIOLATION);
       }
       break;
     }
@@ -266,7 +266,7 @@ bool DataTable::Insert(transaction::TransactionContext &context, catalog::TableC
     case catalog::ConstraintType::UNIQUE: break;   // already checked above
     case catalog::ConstraintType::INVALID:
       throw EXECUTION_EXCEPTION("Invalid constraint type",
-                                shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+                                ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
     }
   }
 
@@ -346,7 +346,7 @@ bool DataTable::Delete(transaction::TransactionContext &context, catalog::TableC
     case catalog::ConstraintType::UNIQUE: break;
     case catalog::ConstraintType::INVALID:
       throw EXECUTION_EXCEPTION("Invalid constraint type",
-                                shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+                                ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
     }
   }
 
@@ -488,7 +488,7 @@ bool DataTable::Update(transaction::TransactionContext &context, catalog::TableC
       case catalog::ConstraintType::UNIQUE: break;   // already checked above
       case catalog::ConstraintType::INVALID:
         throw EXECUTION_EXCEPTION("Invalid constraint type",
-                                  shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+                                  ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
       }
     }
   }
