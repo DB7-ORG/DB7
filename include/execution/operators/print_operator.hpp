@@ -26,10 +26,6 @@ extern "C" inline void db7_debug(int64_t bits, uint8_t is_null, int32_t type_id,
   switch (static_cast<SqlTypeId>(type_id)) {
   case SqlTypeId::Boolean: std::cout << (bits ? "true" : "false"); break;
   case SqlTypeId::Double: std::cout << std::bit_cast<double>(bits); break;
-  case SqlTypeId::UTinyInt:
-  case SqlTypeId::USmallInt:
-  case SqlTypeId::UInteger:
-  case SqlTypeId::UBigInt: std::cout << static_cast<uint64_t>(bits); break;
   case SqlTypeId::Decimal: {
     const uint64_t mag = bits < 0 ? 0 - static_cast<uint64_t>(bits) : static_cast<uint64_t>(bits);
     uint64_t p10 = 1;

@@ -100,12 +100,11 @@ online index creation:
 
 - should fix types there are multiple duplicates being used specially in parser
 - // TODO execution date, timestamp and string
-- Unsigned types are not supported in libpg parser. One option is to add them the oder to remove them :D
 
 # Binder
 
 - need to add to binder/catalog a layer that manages multiple databases (not important for now)
-- figure out how type casting works and what i need to add
+- figure out how type casting works and what i need to add //TODO this is wrong
 
 # Papers
 

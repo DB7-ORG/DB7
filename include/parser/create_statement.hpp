@@ -141,11 +141,6 @@ struct ColumnDefinition {
     if (str == "int2" || str == "smallint") return SqlTypeId::SmallInt;
     if (str == "tinyint") return SqlTypeId::TinyInt;
 
-    if (str == "utinyint") return SqlTypeId::UTinyInt;
-    if (str == "usmallint") return SqlTypeId::USmallInt;
-    if (str == "uinteger") return SqlTypeId::UInteger;
-    if (str == "ubigint") return SqlTypeId::UBigInt;
-
     if (str == "bool" || str == "boolean") return SqlTypeId::Boolean;
 
     // no 4-byte float type: REAL / FLOAT4 widen to DOUBLE (exact)

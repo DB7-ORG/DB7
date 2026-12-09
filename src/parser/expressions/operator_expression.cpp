@@ -31,10 +31,6 @@ static int NumericRank(SqlTypeId id) {
   case SqlTypeId::SmallInt: return 2;
   case SqlTypeId::Integer: return 3;
   case SqlTypeId::BigInt: return 4;
-  case SqlTypeId::UTinyInt: return 5;
-  case SqlTypeId::USmallInt: return 6;
-  case SqlTypeId::UInteger: return 7;
-  case SqlTypeId::UBigInt: return 8;
   case SqlTypeId::Decimal: return 9;
   case SqlTypeId::Double: return 10;
   case SqlTypeId::Date:

@@ -3,8 +3,8 @@
 #include "shared/types/sql_type_defs.hpp"
 
 #include <cmath>
-#include <limits>
 #include <fmt/format.h>
+#include <limits>
 #include <stdexcept>
 
 namespace db7::parser {
@@ -33,8 +33,7 @@ void ConstantValueExpression::Validate() const {
     assert(id == SqlTypeId::Boolean && "Invalid SqlTypeId for BoolVal.");
   } else if (std::holds_alternative<Integer>(value_)) {
     assert((id == SqlTypeId::TinyInt || id == SqlTypeId::SmallInt || id == SqlTypeId::Integer ||
-            id == SqlTypeId::BigInt || id == SqlTypeId::UTinyInt || id == SqlTypeId::USmallInt ||
-            id == SqlTypeId::UInteger || id == SqlTypeId::UBigInt) &&
+            id == SqlTypeId::BigInt) &&
            "Invalid SqlTypeId for Integer.");
   } else if (std::holds_alternative<Real>(value_)) {
     assert(id == SqlTypeId::Double && "Invalid SqlTypeId for Real.");
@@ -172,18 +171,16 @@ hash_t ConstantValueExpression::Hash() const {
   case SqlTypeId::TinyInt:
   case SqlTypeId::SmallInt:
   case SqlTypeId::Integer:
-  case SqlTypeId::BigInt:
-  case SqlTypeId::UTinyInt:
-  case SqlTypeId::USmallInt:
-  case SqlTypeId::UInteger:
-  case SqlTypeId::UBigInt: return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<i64>()));
+  case SqlTypeId::BigInt: return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<i64>()));
 
   case SqlTypeId::Double: {
     double d = Peek<double>();
     // equal values must hash equally: -0.0 == 0.0, and operator== treats all
     // NaNs as equal, whatever their bit pattern
-    if (d == 0.0) d = 0.0;
-    else if (std::isnan(d)) d = std::numeric_limits<double>::quiet_NaN();
+    if (d == 0.0)
+      d = 0.0;
+    else if (std::isnan(d))
+      d = std::numeric_limits<double>::quiet_NaN();
     return HashUtil::CombineHashes(hash, HashUtil::Hash(d));
   }
 
@@ -222,11 +219,7 @@ bool ConstantValueExpression::operator==(const AbstractExpression &other) const 
   case SqlTypeId::TinyInt:
   case SqlTypeId::SmallInt:
   case SqlTypeId::Integer:
-  case SqlTypeId::BigInt:
-  case SqlTypeId::UTinyInt:
-  case SqlTypeId::USmallInt:
-  case SqlTypeId::UInteger:
-  case SqlTypeId::UBigInt: return Peek<i64>() == other_cve.Peek<i64>();
+  case SqlTypeId::BigInt: return Peek<i64>() == other_cve.Peek<i64>();
 
   case SqlTypeId::Double: {
     double a = Peek<double>();
@@ -265,10 +258,6 @@ std::string ConstantValueExpression::ToString() const {
   case SqlTypeId::SmallInt:
   case SqlTypeId::Integer:
   case SqlTypeId::BigInt: return std::to_string(static_cast<i64>(GetInteger().val_));
-  case SqlTypeId::UTinyInt:
-  case SqlTypeId::USmallInt:
-  case SqlTypeId::UInteger:
-  case SqlTypeId::UBigInt: return std::to_string(GetInteger().val_);
 
   case SqlTypeId::Double: return std::to_string(GetReal().val_);
 
@@ -297,11 +286,7 @@ ConstantValueExpression ConstantValueExpression::FromString(const std::string &v
   case SqlTypeId::TinyInt:
   case SqlTypeId::SmallInt:
   case SqlTypeId::Integer:
-  case SqlTypeId::BigInt:
-  case SqlTypeId::UTinyInt:
-  case SqlTypeId::USmallInt:
-  case SqlTypeId::UInteger:
-  case SqlTypeId::UBigInt: return ConstantValueExpression(type, Integer(std::stoll(val)));
+  case SqlTypeId::BigInt: return ConstantValueExpression(type, Integer(std::stoll(val)));
 
   case SqlTypeId::Double: return ConstantValueExpression(type, Real(std::stod(val)));
 
@@ -336,11 +321,7 @@ nlohmann::json ConstantValueExpression::ToJson() const {
   case SqlTypeId::TinyInt:
   case SqlTypeId::SmallInt:
   case SqlTypeId::Integer:
-  case SqlTypeId::BigInt:
-  case SqlTypeId::UTinyInt:
-  case SqlTypeId::USmallInt:
-  case SqlTypeId::UInteger:
-  case SqlTypeId::UBigInt: j["value"] = Peek<i64>(); break;
+  case SqlTypeId::BigInt: j["value"] = Peek<i64>(); break;
 
   case SqlTypeId::Double: j["value"] = Peek<double>(); break;
 
@@ -375,11 +356,7 @@ ConstantValueExpression::FromJson(const nlohmann::json &j) {
   case SqlTypeId::TinyInt:
   case SqlTypeId::SmallInt:
   case SqlTypeId::Integer:
-  case SqlTypeId::BigInt:
-  case SqlTypeId::UTinyInt:
-  case SqlTypeId::USmallInt:
-  case SqlTypeId::UInteger:
-  case SqlTypeId::UBigInt: value_ = Integer(j.at("value").get<i64>()); break;
+  case SqlTypeId::BigInt: value_ = Integer(j.at("value").get<i64>()); break;
 
   case SqlTypeId::Double: value_ = Real(j.at("value").get<double>()); break;
 

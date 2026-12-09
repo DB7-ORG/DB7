@@ -65,10 +65,6 @@ void CastIntegralConstant(ManagedPointer<parser::ConstantValueExpression> value,
   case SqlTypeId::SmallInt: return StoreIfRepresentable<int16_t>(value, v, desired);
   case SqlTypeId::Integer: return StoreIfRepresentable<int32_t>(value, v, desired);
   case SqlTypeId::BigInt: return StoreIfRepresentable<int64_t>(value, v, desired);
-  case SqlTypeId::UTinyInt: return StoreIfRepresentable<uint8_t>(value, v, desired);
-  case SqlTypeId::USmallInt: return StoreIfRepresentable<uint16_t>(value, v, desired);
-  case SqlTypeId::UInteger: return StoreIfRepresentable<uint32_t>(value, v, desired);
-  case SqlTypeId::UBigInt: return StoreIfRepresentable<uint64_t>(value, v, desired);
   case SqlTypeId::Double: value->SetValue(NonNull(desired), Real(static_cast<double>(v))); return;
   case SqlTypeId::Decimal: {
     // 5 as DECIMAL(4,2) -> 500; needs precision - scale >= number of digits.
@@ -98,10 +94,6 @@ void VisitIntegral(ManagedPointer<parser::ConstantValueExpression> value, SqlTyp
   case SqlTypeId::SmallInt: return f(static_cast<int16_t>(raw));
   case SqlTypeId::Integer: return f(static_cast<int32_t>(raw));
   case SqlTypeId::BigInt: return f(raw);
-  case SqlTypeId::UTinyInt: return f(static_cast<uint8_t>(raw));
-  case SqlTypeId::USmallInt: return f(static_cast<uint16_t>(raw));
-  case SqlTypeId::UInteger: return f(static_cast<uint32_t>(raw));
-  case SqlTypeId::UBigInt: return f(static_cast<uint64_t>(raw)); // undoes StoreInteger's wrap
   default: DB7_UNREACHABLE();
   }
 }
@@ -122,15 +114,6 @@ void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, s
     return StoreInteger(value, desired, ParseUtil::ParseInteger<int32_t>(str, desired));
   case SqlTypeId::BigInt:
     return StoreInteger(value, desired, ParseUtil::ParseInteger<int64_t>(str, desired));
-  case SqlTypeId::UTinyInt:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<uint8_t>(str, desired));
-  case SqlTypeId::USmallInt:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<uint16_t>(str, desired));
-  case SqlTypeId::UInteger:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<uint32_t>(str, desired));
-  case SqlTypeId::UBigInt:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<uint64_t>(str, desired));
-
   case SqlTypeId::Double:
     value->SetValue(NonNull(desired), Real(ParseUtil::ParseDouble(str, desired)));
     return;

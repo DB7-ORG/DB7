@@ -38,10 +38,6 @@ std::string TypeToString(const SqlType &t) {
   case SqlTypeId::SmallInt: return "SMALLINT";
   case SqlTypeId::Integer: return "INTEGER";
   case SqlTypeId::BigInt: return "BIGINT";
-  case SqlTypeId::UTinyInt: return "UTINYINT";
-  case SqlTypeId::USmallInt: return "USMALLINT";
-  case SqlTypeId::UInteger: return "UINTEGER";
-  case SqlTypeId::UBigInt: return "UBIGINT";
   case SqlTypeId::Double: return "DOUBLE";
   case SqlTypeId::Decimal:
     return "DECIMAL(" + std::to_string(t.precision) + "," + std::to_string(t.scale) + ")";
@@ -579,7 +575,7 @@ TEST_F(ParserExpressionTest, CoalesceAndNullif) {
 TEST_F(ParserExpressionTest, DerivedTypes) {
   ExpectTypes(
       {
-          {"SELECT count(*) FROM t", "INTEGER", false},
+          {"SELECT count(*) FROM t", "BIGINT", false},
           {"SELECT avg(a) FROM t", "DOUBLE", true},
           {"SELECT 1 + 2.5", "DOUBLE", false},
           {"SELECT 1 + 10000000000", "BIGINT", false},

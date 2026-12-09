@@ -102,7 +102,6 @@ SqlValue Operators::Arith(Codegen &cg, ArithOp op, const SqlValue &a, const SqlV
 }
 
 SqlValue Operators::Negate(Codegen &cg, const SqlValue &a) {
-  DB7_ASSERT(!a.Type().IsUnsigned(), "unary minus on unsigned type; binder must reject it");
   CodeBuilder &cb = cg.Builder();
 
   IRValue r = VisitPhysical(a.Type(), [&]<class T>() -> IRValue {

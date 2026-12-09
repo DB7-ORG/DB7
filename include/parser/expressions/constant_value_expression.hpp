@@ -200,11 +200,7 @@ public:
     case SqlTypeId::TinyInt:
     case SqlTypeId::SmallInt:
     case SqlTypeId::Integer:
-    case SqlTypeId::BigInt:
-    case SqlTypeId::UTinyInt:
-    case SqlTypeId::USmallInt:
-    case SqlTypeId::UInteger:
-    case SqlTypeId::UBigInt: return GetInteger().is_null_;
+    case SqlTypeId::BigInt: return GetInteger().is_null_;
 
     case SqlTypeId::Double: return GetReal().is_null_;
     case SqlTypeId::Decimal: return GetDecimalVal().is_null_;

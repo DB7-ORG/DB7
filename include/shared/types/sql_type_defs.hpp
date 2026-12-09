@@ -13,11 +13,6 @@ enum class SqlTypeId {
   SmallInt,
   Integer,
   BigInt,
-  // unsigned integers
-  UTinyInt,
-  USmallInt,
-  UInteger,
-  UBigInt,
   // decimals
   Double,
   Decimal,
@@ -54,10 +49,6 @@ struct SqlType {
     case SqlTypeId::SmallInt: return PhysicalType::I16;
     case SqlTypeId::Integer: return PhysicalType::I32;
     case SqlTypeId::BigInt: return PhysicalType::I64;
-    case SqlTypeId::UTinyInt: return PhysicalType::U8;
-    case SqlTypeId::USmallInt: return PhysicalType::U16;
-    case SqlTypeId::UInteger: return PhysicalType::U32;
-    case SqlTypeId::UBigInt: return PhysicalType::U64;
     case SqlTypeId::Double: return PhysicalType::F64;
     case SqlTypeId::Decimal: return precision <= 18 ? PhysicalType::I64 : PhysicalType::I128;
     case SqlTypeId::Date: return PhysicalType::I32;      // days since epoch
@@ -79,16 +70,6 @@ struct SqlType {
   friend bool operator!=(SqlType a, SqlType b) { return !(a == b); }
 
   static bool SameType(SqlType t1, SqlType t2) { return t1 == t2; }
-
-  inline bool IsUnsigned() const {
-    switch (id) {
-    case SqlTypeId::UTinyInt:
-    case SqlTypeId::USmallInt:
-    case SqlTypeId::UInteger:
-    case SqlTypeId::UBigInt: return true;
-    default: return false;
-    }
-  }
 };
 
 enum class ArithOp { Add, Sub, Mul, Div, Mod };
@@ -104,10 +85,6 @@ inline std::string_view SqlTypeIdToString(SqlTypeId id) {
   case SqlTypeId::SmallInt: return "SMALLINT";
   case SqlTypeId::Integer: return "INTEGER";
   case SqlTypeId::BigInt: return "BIGINT";
-  case SqlTypeId::UTinyInt: return "UTINYINT";
-  case SqlTypeId::USmallInt: return "USMALLINT";
-  case SqlTypeId::UInteger: return "UINTEGER";
-  case SqlTypeId::UBigInt: return "UBIGINT";
   case SqlTypeId::Double: return "DOUBLE";
   case SqlTypeId::Decimal: return "DECIMAL";
   case SqlTypeId::Date: return "DATE";
@@ -129,11 +106,7 @@ inline constexpr bool IsIntegral(SqlTypeId id) {
   case SqlTypeId::TinyInt:
   case SqlTypeId::SmallInt:
   case SqlTypeId::Integer:
-  case SqlTypeId::BigInt:
-  case SqlTypeId::UTinyInt:
-  case SqlTypeId::USmallInt:
-  case SqlTypeId::UInteger:
-  case SqlTypeId::UBigInt: return true;
+  case SqlTypeId::BigInt: return true;
   default: return false;
   }
 }

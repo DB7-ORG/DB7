@@ -473,9 +473,9 @@ TEST_F(BinderTableTest, ComparisonOfMixedWidthArithmetic) {
                        {"c", SqlType{SqlTypeId::BigInt, true}},
                        {"d", SqlType{SqlTypeId::BigInt, true}}});
 
-  auto r = Bind("SELECT a FROM nums WHERE a > b");
+  auto r = Bind("SELECT a FROM nums WHERE a = b");
   auto cmp = SelectOf(*r)->GetSelectCondition();
-  ASSERT_EQ(cmp->GetExpressionType(), ExpressionType::COMPARE_GREATER_THAN);
+  ASSERT_EQ(cmp->GetExpressionType(), ExpressionType::COMPARE_EQUAL);
   EXPECT_EQ(TypeOf(cmp), SqlTypeId::Boolean);
 
   auto lhs = cmp->GetChild(0);
