@@ -64,23 +64,21 @@ public:
    * Update the table alias map given a table reference (in the from clause)
    * @param accessor Pointer to the catalog accessor object
    * @param table_ref Pointer to the table ref object
-   * @param db_id oid of the database
    */
   // TODO binder should be added once i have catalog layer that manages multiple databases
   void AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
-                       ManagedPointer<parser::TableRef> table_ref, catalog::db_oid_t db_id);
+                       ManagedPointer<parser::TableRef> table_ref);
 
   /**
    * Update the table alias map given a table reference (in the from clause)
    * @param accessor Pointer to the catalog accessor object
-   * @param db_id oid of the database
    * @param namespace_name Name of the namespace
    * @param table_name Name of the table
    * @param table_alias Alias of the table
    */
   void AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
-                       catalog::db_oid_t db_id, const Identifier &namespace_name,
-                       const Identifier &table_name, const std::string &table_alias);
+                       const Identifier &namespace_name, const Identifier &table_name,
+                       const std::string &table_alias);
 
   /**
    * Update the nested table alias map

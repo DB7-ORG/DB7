@@ -2,7 +2,6 @@
 
 #include "shared/hash_util.hpp"
 #include "shared/locks/adaptive_version_lock.hpp"
-#include "storage/page.hpp"
 #include "third_party/unordered_dense.h"
 
 namespace db7::shared {
@@ -100,18 +99,16 @@ public:
   //   return inserted;
   // }
 
-  void Delete(Key id, Val old_val) {
+  void Delete(Key id) {
     auto part = GetPartitionIdx(id);
-    return Delete(id, old_val, part);
+    return Delete(id, part);
   }
 
-  void Delete(Key id, Val old_val, u32 partIdx) {
+  void Delete(Key id, u32 partIdx) {
     auto &partition = partition_maps_[partIdx];
     shared::AdaptiveVersionLock::WriteGuard guard(partition_locks_[partIdx].lock);
     auto it = partition.find(id);
-    if (it != partition.end()) { //&& it->second == old_val this was used for buffer pool
-      partition.erase(it);
-    }
+    if (it != partition.end()) { partition.erase(it); }
   }
 };
 } // namespace db7::shared

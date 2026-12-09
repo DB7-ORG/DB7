@@ -533,7 +533,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::CaseExprTransform(ParseResul
 // Postgres.ColumnRef -> noisepage.ColumnValueExpression |
 // noisepage.TableStarExpression
 std::unique_ptr<AbstractExpression>
-PostgresParser::ColumnRefTransform(ParseResult *parse_result, ColumnRef *root, char *alias) {
+PostgresParser::ColumnRefTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, ColumnRef *root,
+                                   char *alias) {
   std::unique_ptr<AbstractExpression> result;
   List *fields = root->fields;
   auto *node = static_cast<Node *>(linitial(fields));
@@ -656,8 +657,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::NullTestTransform(ParseResul
 }
 
 // Postgres.ParamRef -> noisepage.ParameterValueExpression
-std::unique_ptr<AbstractExpression> PostgresParser::ParamRefTransform(ParseResult *parse_result,
-                                                                      ParamRef *root) {
+std::unique_ptr<AbstractExpression>
+PostgresParser::ParamRefTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, ParamRef *root) {
   return std::make_unique<ParameterValueExpression>(root->number - 1);
 }
 
@@ -761,8 +762,8 @@ SqlType PostgresParser::TypeNameToSqlType(TypeName *type_name, bool nullable) {
 }
 
 // Postgres.A_Const -> noisepage.ConstantValueExpression
-std::unique_ptr<AbstractExpression> PostgresParser::ValueTransform(ParseResult *parse_result,
-                                                                   A_Const *root) {
+std::unique_ptr<AbstractExpression>
+PostgresParser::ValueTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, A_Const *root) {
   // NULL literals no longer have their own node type
   if (root->isnull) {
     // type unknown until the binder sees where the NULL is used
@@ -1010,8 +1011,8 @@ AliasType PostgresParser::AliasTransform(Alias *root) {
 }
 
 // Postgres.RangeVar -> noisepage.TableRef
-std::unique_ptr<TableRef> PostgresParser::RangeVarTransform(ParseResult *parse_result,
-                                                            RangeVar *root) {
+std::unique_ptr<TableRef>
+PostgresParser::RangeVarTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, RangeVar *root) {
   auto table_name = root->relname == nullptr ? "" : root->relname;
   auto schema_name = root->schemaname == nullptr ? "" : root->schemaname;
   auto database_name = root->catalogname == nullptr ? "" : root->catalogname;
@@ -1270,8 +1271,9 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
 }
 
 // Postgres.CreatedbStmt -> noisepage.CreateStatement
-std::unique_ptr<SQLStatement> PostgresParser::CreateDatabaseTransform(ParseResult *parse_result,
-                                                                      CreatedbStmt *root) {
+std::unique_ptr<SQLStatement>
+PostgresParser::CreateDatabaseTransform(DB7_MAYBE_UNUSED ParseResult *parse_result,
+                                        CreatedbStmt *root) {
   auto table_info = std::make_unique<TableInfo>("", "", root->dbname);
   std::vector<std::unique_ptr<ColumnDefinition>> columns;
   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
@@ -1387,8 +1389,9 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateIndexTransform(ParseResult *
 }
 
 // Postgres.CreateSchemaStmt -> noisepage.CreateStatement
-std::unique_ptr<SQLStatement> PostgresParser::CreateSchemaTransform(ParseResult *parse_result,
-                                                                    CreateSchemaStmt *root) {
+std::unique_ptr<SQLStatement>
+PostgresParser::CreateSchemaTransform(DB7_MAYBE_UNUSED ParseResult *parse_result,
+                                      CreateSchemaStmt *root) {
   std::string schema_name;
   if (root->schemaname != nullptr) {
     schema_name = root->schemaname;
@@ -1529,16 +1532,17 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
 }
 
 // Postgres.FunctionParameter -> noisepage.FuncParameter
-std::unique_ptr<FuncParameter> PostgresParser::FunctionParameterTransform(ParseResult *parse_result,
-                                                                          FunctionParameter *root) {
+std::unique_ptr<FuncParameter>
+PostgresParser::FunctionParameterTransform(DB7_MAYBE_UNUSED ParseResult *parse_result,
+                                           FunctionParameter *root) {
   auto data_type = FuncDataTypeFromPgName(PgStrVal(llast(root->argType->names)));
   const char *param_name = OrEmpty(root->name);
   return std::make_unique<FuncParameter>(data_type, param_name);
 }
 
 // Postgres.TypeName -> noisepage.ReturnType
-std::unique_ptr<ReturnType> PostgresParser::ReturnTypeTransform(ParseResult *parse_result,
-                                                                TypeName *root) {
+std::unique_ptr<ReturnType>
+PostgresParser::ReturnTypeTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, TypeName *root) {
   auto data_type = FuncDataTypeFromPgName(PgStrVal(llast(root->names)));
   return std::make_unique<ReturnType>(data_type);
 }

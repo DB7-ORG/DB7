@@ -11,15 +11,14 @@
 namespace db7::binder {
 
 void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
-                                    ManagedPointer<parser::TableRef> table_ref,
-                                    catalog::db_oid_t db_id) {
-  AddRegularTable(catalog, db_id, Identifier(table_ref->GetNamespaceName()),
+                                    ManagedPointer<parser::TableRef> table_ref) {
+  AddRegularTable(catalog, Identifier(table_ref->GetNamespaceName()),
                   Identifier(table_ref->GetTableName()), table_ref->GetAlias().GetName());
 }
 
 void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
-                                    catalog::db_oid_t db_id, const Identifier &namespace_name,
-                                    const Identifier &table_name, const std::string &table_alias) {
+                                    const Identifier &namespace_name, const Identifier &table_name,
+                                    const std::string &table_alias) {
   ManagedPointer<catalog::TableCatalogEntry> tbl_entry;
   if (!namespace_name.empty()) {
     auto &ns_entry = catalog->GetNamespace(namespace_name);

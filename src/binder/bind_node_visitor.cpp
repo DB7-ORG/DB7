@@ -591,7 +591,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TableRef> node) {
         catalog_->GetTable(namesp,
                            Identifier(node->GetTableName())); // adjust to your accessor's API
       }
-      context_->AddRegularTable(catalog_, node, catalog_->GetDatabaseOid());
+      context_->AddRegularTable(catalog_, node);
     }
   }
 }

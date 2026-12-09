@@ -14,7 +14,7 @@ private:
   const ManagedPointer<std::vector<parser::ConstantValueExpression>> parameters_ = nullptr;
   const ManagedPointer<std::vector<SqlType>> desired_parameter_types_ = nullptr;
   std::unordered_map<uintptr_t, SqlType> desired_expr_types_;
-  std::unordered_set<std::string> cte_table_names_;
+  std::unordered_set<std::string> cte_table_names_; // reserved names for cte tables
   parser::alias_oid_t unique_table_alias_serial_num_;
 
 public:

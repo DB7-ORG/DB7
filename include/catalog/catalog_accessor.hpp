@@ -19,7 +19,7 @@ private:
   const ManagedPointer<DatabaseCatalog> catalog_;
   transaction::TransactionContext &txn_;
   db_oid_t database_oid_ = 1;
-  u32 temp_oid_counter_ = 0;
+  idx_t temp_oid_counter_ = 0;
 
 public:
   CatalogAccessor(ManagedPointer<DatabaseCatalog> catalog, transaction::TransactionContext &txn);
@@ -32,7 +32,7 @@ public:
 
   db_oid_t GetDatabaseOid() const { return database_oid_; }
 
-  u32 GetNewTempOid() { return (1 << sizeof(temp_oid_counter_)) | (++temp_oid_counter_); }
+  idx_t GetNewTempOid() { return (1 << sizeof(temp_oid_counter_)) | (++temp_oid_counter_); }
 
   type_oid_t GetTypeOidFromTypeId(const SqlType &type) {
     return type_oid_t(static_cast<uint8_t>(type.GetTypeId()));

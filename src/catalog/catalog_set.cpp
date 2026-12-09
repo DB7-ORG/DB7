@@ -29,8 +29,9 @@ const SchemaCatalogEntryBase &CatalogEntry::ParentSchema() const {
   throw CATALOG_EXCEPTION("CatalogEntry::ParentSchema called on catalog entry without schema");
 }
 
-std::unique_ptr<CatalogEntry> CatalogEntry::AlterEntry(transaction::TransactionContext &context,
-                                                       AlterInfo &info) {
+std::unique_ptr<CatalogEntry>
+CatalogEntry::AlterEntry(DB7_MAYBE_UNUSED transaction::TransactionContext &context,
+                         DB7_MAYBE_UNUSED AlterInfo &info) {
   throw CATALOG_EXCEPTION("AlterEntry is a virtual method");
 }
 
@@ -197,6 +198,8 @@ CatalogSet::EntryLookup CatalogSet::GetEntryDetailed(transaction::TransactionCon
 // TODO catalog here i should make it valid for my design where i dont have catalog per
 // database instance
 void CatalogSet::CheckCatalogEntryInvariants(CatalogEntry &value, const Identifier &name) {
+  (void)value;
+  (void)name;
   // if (value.internal && !catalog.IsSystemCatalog() && name != DEFAULT_SCHEMA) {
   //   throw CATALOG_EXCEPTION(
   //       fmt::format("Attempting to create internal entry {} in non-system catalog - internal "

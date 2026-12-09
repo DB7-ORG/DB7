@@ -12,7 +12,8 @@ namespace db7::catalog {
 DependencyManager::DependencyManager(DatabaseCatalog &catalog)
     : catalog(catalog), subjects(catalog), dependents(catalog) {}
 
-static void AssertMangledName(const std::string &mangled_name, idx_t expected_null_bytes) {
+static void AssertMangledName(DB7_MAYBE_UNUSED const std::string &mangled_name,
+                              DB7_MAYBE_UNUSED idx_t expected_null_bytes) {
 #ifdef DB7DEBUG
   idx_t nullbyte_count = 0;
   for (auto &ch : mangled_name) { nullbyte_count += ch == '\0'; }

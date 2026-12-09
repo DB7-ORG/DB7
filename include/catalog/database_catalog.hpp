@@ -1,6 +1,5 @@
 #pragma once
 
-#include "catalog/builder.hpp"
 #include "catalog/entries/catalog_entry.hpp"
 #include "catalog/entries/schema_catalog_entry.hpp"
 #include "catalog/entry_lookup_info.hpp"

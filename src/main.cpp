@@ -1,7 +1,6 @@
 
 #include "access/data_table.hpp"
 #include "binder/bind_node_visitor.hpp"
-#include "catalog/builder.hpp"
 #include "catalog/catalog_accessor.hpp"
 #include "catalog/constraints/constraint.hpp"
 #include "catalog/constraints/foreign_key_constraint.hpp"
@@ -119,6 +118,7 @@ int main3() {
     std::cerr << e << "\n";
     return 1;
   }
+  return 0;
 }
 
 int main2() {
@@ -302,6 +302,7 @@ int main2() {
     bool r = orders.storage->Update(*context, orders, {1, 1}, chunk);
     if (!r) { throw CATALOG_EXCEPTION(""); }
   }
+  return 0;
 }
 
 void FillTable(const char *path, u32 first, u32 npages) {
@@ -448,6 +449,8 @@ int main7() {
          kVectored ? "readv" : "single", kThreads, kN, secs * 1e3, mb / secs, cpu * 1e6 / kPages);
 
   storage.GetDiskScheduler().Stop();
+
+  return 0;
 }
 #include <bit>
 #include <variant>
@@ -504,7 +507,7 @@ static void PrintResult(int64_t bits, const SqlType &t) {
   }
   std::cout << '\n';
 }
-int main() {
+int main8() {
   // Column types and nullability come from the catalog (columns_cust below).
   // Note: if the binder still ignores the schema qualifier, use schema "main" and "FROM t".
   std::string sql = "SELECT a + CAST(b AS DOUBLE PRECISION) FROM schema_default.t";
@@ -662,4 +665,65 @@ int main() {
     return EXIT_FAILURE;
   }
   return EXIT_SUCCESS;
+}
+
+int main() {
+  // Column types and nullability come from the catalog (columns_cust below).
+  // Note: if the binder still ignores the schema qualifier, use schema "main" and "FROM t".
+  std::string sql = R"sql(
+    WITH big_orders AS (
+      SELECT b FROM schema_default.t WHERE a > 1000
+    )
+    SELECT t.a + big_orders.b FROM schema_default.t, big_orders
+  )sql";
+
+  // test input per column name, and which columns are NULL in this row
+  std::unordered_map<std::string, std::variant<int64_t, double>> input = {{"a", int64_t{12345}},
+                                                                          {"b", int64_t{12}}};
+  std::unordered_set<std::string> null_input = {}; // e.g. {"a"}; only affects nullable columns
+
+  storage::StorageManager storage(".data");
+
+  db7::transaction::TimestampManager timestamp_manager;
+
+  db7::shared::ObjectPool<shared::FixedBumpArena> pool(10'000, 2000);
+
+  db7::transaction::TransactionManager txn_manager(&timestamp_manager, &storage.GetBufferPool(),
+                                                   &storage.GetVersionManager(), &pool);
+
+  auto context = txn_manager.BeginTransaction();
+
+  auto catalogName = Identifier("katalog");
+  auto catalog = catalog::DatabaseCatalog(storage, catalogName);
+
+  auto schema_name = Identifier("schema_default");
+  auto schema = catalog.CreateSchema(*context, schema_name);
+  auto &schema_entry = schema->Cast<db7::catalog::SchemaCatalogEntry>();
+
+  auto tbl_name = Identifier("t");
+  db7::catalog::ColumnList columns_cust;
+  columns_cust.AddColumn({"a", SqlType(SqlTypeId::BigInt)});
+  columns_cust.AddColumn({"b", SqlType(SqlTypeId::SmallInt)});
+
+  db7::catalog::CreateTableInfo customer_info(schema_entry, tbl_name);
+  customer_info.columns = std::move(columns_cust);
+  auto table_ = catalog.CreateTable(*context, customer_info, schema_entry);
+  (void)table_;
+
+  auto accessor = catalog::CatalogAccessor(ManagedPointer(&catalog), *context);
+
+  // ---- parse + bind -----------------------------------------------------
+  auto result = parser::PostgresParser::BuildParseTree(sql);
+  ManagedPointer<parser::SelectStatement> select;
+  for (auto statement : result->GetStatements()) {
+    if (statement->GetType() == parser::StatementType::SELECT) {
+      select = statement.CastManagedPointerTo<parser::SelectStatement>();
+      break;
+    }
+  }
+  if (!select) throw std::runtime_error("no SELECT statement");
+
+  auto visitor = binder::BindNodeVisitor(ManagedPointer(&accessor));
+  visitor.BindNameToNode(ManagedPointer(result), nullptr, nullptr);
+  return 0;
 }

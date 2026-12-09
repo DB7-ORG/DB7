@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/macro_helper.hpp"
 #include <memory>
 
 namespace db7 {
@@ -40,7 +41,7 @@ public:
   /**
    * @param null_ptr null pointer
    */
-  ManagedPointer(std::nullptr_t null_ptr) noexcept : underlying_(nullptr) {}
+  ManagedPointer(DB7_MAYBE_UNUSED std::nullptr_t null_ptr) noexcept : underlying_(nullptr) {}
 
   /**
    * @return the underlying pointer

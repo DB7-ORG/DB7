@@ -5,6 +5,9 @@
 #include "catalog/objects/create_table_info.hpp"
 
 namespace db7 {
+namespace access {
+class DataTable;
+}
 namespace storage {
 class BufferPool;
 class DiskManagerAsync;

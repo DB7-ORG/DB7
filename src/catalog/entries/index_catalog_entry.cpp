@@ -5,5 +5,7 @@
 namespace db7::catalog {
 IndexCatalogEntry::IndexCatalogEntry(DatabaseCatalog &catalog, SchemaCatalogEntry &schema,
                                      CreateIndexInfo &create_info, TableCatalogEntry &table_p)
-    : IndexCatalogEntryBase(catalog, schema, create_info) {}
+    : IndexCatalogEntryBase(catalog, schema, create_info) {
+  (void)table_p;
+}
 } // namespace db7::catalog

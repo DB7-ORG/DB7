@@ -40,6 +40,8 @@
 
 #define DB7_UNIMPLEMENTED() throw std::logic_error("Not implemented")
 
+#define DB7_MAYBE_UNUSED [[maybe_unused]]
+
 template <class T>
 inline void DoNotOptimize(T const &value) {
   asm volatile("" : : "r,m"(value) : "memory");

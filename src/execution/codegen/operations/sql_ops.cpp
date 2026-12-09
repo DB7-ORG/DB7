@@ -428,7 +428,14 @@ static void CheckPrecision(Codegen &cg, Value<W> x, int precision,
 
 template <Integer To>
 static IRValue DoubleToDecimal(Codegen &cg, Value<double> v, const SqlType &to,
-                               const std::optional<Value<bool>> &null) {}
+                               const std::optional<Value<bool>> &null) {
+  // TODO implement double to decimal
+  (void)cg;
+  (void)v;
+  (void)to;
+  (void)null;
+  DB7_UNIMPLEMENTED();
+}
 
 // Any cast with a DECIMAL on at least one side. Returns the payload.
 IRValue Operators::CastDecimal(Codegen &cg, const SqlValue &v, const SqlType &to) {

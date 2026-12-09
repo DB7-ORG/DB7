@@ -323,7 +323,7 @@ public:
   }
 
 private:
-  void Db7AssertMergeColumnOrder(DataChunk *out, DataChunk *in) {
+  void Db7AssertMergeColumnOrder(DB7_MAYBE_UNUSED DataChunk *out, DB7_MAYBE_UNUSED DataChunk *in) {
 #ifdef DB7DEBUG
 
     const auto *out_column_ids = out->ColumnIds();

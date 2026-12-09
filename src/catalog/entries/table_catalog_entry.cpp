@@ -94,6 +94,7 @@ TableCatalogEntry::AlterEntry(transaction::TransactionContext &context, AlterInf
     if (foreign_key_constraint_info.type == AlterForeignKeyType::AFT_ADD) {
       return AddForeignKeyConstraint(foreign_key_constraint_info);
     } else {
+      (void)context;
       // return DropForeignKeyConstraint(context, foreign_key_constraint_info);
     }
   }

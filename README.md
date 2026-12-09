@@ -97,6 +97,8 @@ online index creation:
 # Execution
 
 - // TODO else if constexpr (String<T>) {}
+- // TODO implement double to decimal
+- REMOVE NULL FROM SQL TYPE
 
 - should fix types there are multiple duplicates being used specially in parser
 - // TODO execution date, timestamp and string
@@ -104,7 +106,6 @@ online index creation:
 # Binder
 
 - need to add to binder/catalog a layer that manages multiple databases (not important for now)
-- figure out how type casting works and what i need to add //TODO this is wrong
 
 # Papers
 
