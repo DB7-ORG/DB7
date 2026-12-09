@@ -162,7 +162,7 @@ struct ColumnDefinition {
    *         decimal precision and reports a proper error.
    */
   SqlType GetValueType() const {
-    SqlType t{SqlTypeId::Invalid, IsNullable()};
+    SqlType t{SqlTypeId::Invalid};
 
     switch (type_) {
     case DataType::INT:

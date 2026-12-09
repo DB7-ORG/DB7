@@ -236,7 +236,6 @@ protected:
         auto col = p.select->GetSelectColumns()[0];
         if (derive) col->DeriveReturnValueType();
         EXPECT_EQ(TypeToString(col->GetReturnValueType()), c.type);
-        EXPECT_EQ(col->GetReturnValueType().nullable, c.nullable);
       } catch (const std::exception &ex) { ADD_FAILURE() << "threw: " << ex.what(); }
     }
   }

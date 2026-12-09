@@ -17,11 +17,6 @@ using parser::DecimalVal;
 using parser::Integer;
 using parser::Real;
 
-SqlType NonNull(SqlType t) {
-  t.nullable = false;
-  return t;
-}
-
 i128 Pow10(int n) {
   i128 r = 1;
   while (n-- > 0) r *= 10;
@@ -33,7 +28,7 @@ i128 Pow10(int n) {
 // well-defined since C++20); ReadInteger casts back to uint64_t and gets the original value.
 template <typename T>
 void StoreInteger(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type, T v) {
-  value->SetValue(NonNull(type), Integer(static_cast<int64_t>(v)));
+  value->SetValue(type, Integer(static_cast<int64_t>(v)));
 }
 
 // DecimalVal holds a Decimal64 (a scaled int64_t), so constants only fit up to precision 18.
@@ -43,7 +38,7 @@ void StoreDecimal(ManagedPointer<parser::ConstantValueExpression> value, const S
     throw BINDER_EXCEPTION("DECIMAL constants with precision above 18 are not supported yet",
                            shared::ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
   }
-  value->SetValue(NonNull(type), DecimalVal(static_cast<int64_t>(scaled)));
+  value->SetValue(type, DecimalVal(static_cast<int64_t>(scaled)));
 }
 
 template <typename To, typename From>
@@ -65,7 +60,7 @@ void CastIntegralConstant(ManagedPointer<parser::ConstantValueExpression> value,
   case SqlTypeId::SmallInt: return StoreIfRepresentable<int16_t>(value, v, desired);
   case SqlTypeId::Integer: return StoreIfRepresentable<int32_t>(value, v, desired);
   case SqlTypeId::BigInt: return StoreIfRepresentable<int64_t>(value, v, desired);
-  case SqlTypeId::Double: value->SetValue(NonNull(desired), Real(static_cast<double>(v))); return;
+  case SqlTypeId::Double: value->SetValue(desired, Real(static_cast<double>(v))); return;
   case SqlTypeId::Decimal: {
     // 5 as DECIMAL(4,2) -> 500; needs precision - scale >= number of digits.
     const i128 scaled = static_cast<i128>(v) * Pow10(desired.scale);
@@ -103,7 +98,7 @@ void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, s
   using parser::ParseUtil;
   switch (desired.id) {
   case SqlTypeId::Boolean:
-    value->SetValue(NonNull(desired), BoolVal(ParseUtil::ParseBool(str, desired)));
+    value->SetValue(desired, BoolVal(ParseUtil::ParseBool(str, desired)));
     return;
 
   case SqlTypeId::TinyInt:
@@ -115,7 +110,7 @@ void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, s
   case SqlTypeId::BigInt:
     return StoreInteger(value, desired, ParseUtil::ParseInteger<int64_t>(str, desired));
   case SqlTypeId::Double:
-    value->SetValue(NonNull(desired), Real(ParseUtil::ParseDouble(str, desired)));
+    value->SetValue(desired, Real(ParseUtil::ParseDouble(str, desired)));
     return;
   case SqlTypeId::Decimal:
     StoreDecimal(value, desired, ParseUtil::ParseDecimal(str, desired));
@@ -153,9 +148,7 @@ void BinderUtil::CheckAndTryPromoteType(const ManagedPointer<parser::ConstantVal
   if (SqlType::SameType(curr, desired)) return;
 
   if (curr.id == SqlTypeId::Invalid) {
-    SqlType t = desired;
-    t.nullable = true;
-    value->SetValue(t, parser::Val(/*is_null=*/true));
+    value->SetValue(desired, parser::Val(/*is_null=*/true));
     return;
   }
 

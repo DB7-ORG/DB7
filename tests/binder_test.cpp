@@ -127,12 +127,12 @@ class BinderTableTest : public BinderTest {
 protected:
   void SetUp() override {
     BinderTest::SetUp();
-    CreateTable("customers", {{"id", SqlType{SqlTypeId::BigInt, false}},
-                              {"name", SqlType{SqlTypeId::Varchar, true}},
-                              {"balance", SqlType{SqlTypeId::Decimal, true, 10, 2}}});
-    CreateTable("orders", {{"id", SqlType{SqlTypeId::BigInt, false}},
-                           {"customer_id", SqlType{SqlTypeId::BigInt, true}},
-                           {"amount", SqlType{SqlTypeId::Integer, true}}});
+    CreateTable("customers", {{"id", SqlType{SqlTypeId::BigInt}},
+                              {"name", SqlType{SqlTypeId::Varchar}},
+                              {"balance", SqlType{SqlTypeId::Decimal, 10, 2}}});
+    CreateTable("orders", {{"id", SqlType{SqlTypeId::BigInt}},
+                           {"customer_id", SqlType{SqlTypeId::BigInt}},
+                           {"amount", SqlType{SqlTypeId::Integer}}});
   }
 };
 
@@ -333,7 +333,7 @@ TEST_F(BinderTest, DerivedTableColumnsResolve) {
 
 TEST_F(BinderTest, ParameterKeepsItsTypeWithoutAConstraint) {
   std::vector<parser::ConstantValueExpression> params;
-  params.emplace_back(SqlType{SqlTypeId::Integer, false}, parser::Integer(7));
+  params.emplace_back(SqlType{SqlTypeId::Integer}, parser::Integer(7));
   std::vector<SqlType> types(1);
 
   auto r = Bind("SELECT $1", &params, &types);
@@ -343,7 +343,7 @@ TEST_F(BinderTest, ParameterKeepsItsTypeWithoutAConstraint) {
 
 TEST_F(BinderTest, ParameterIsPromotedToTheDesiredType) {
   std::vector<parser::ConstantValueExpression> params;
-  params.emplace_back(SqlType{SqlTypeId::Integer, false}, parser::Integer(7));
+  params.emplace_back(SqlType{SqlTypeId::Integer}, parser::Integer(7));
   std::vector<SqlType> types(1);
 
   Bind("SELECT CAST($1 AS BIGINT)", &params, &types);
@@ -444,8 +444,8 @@ TEST_F(BinderTableTest, GroupByHavingOrderBy) {
   EXPECT_EQ(order[0].Get(), Col(*r, 0).Get());
 }
 
-TEST_F(BinderTableTest, UnionIgnoresNullability) {
-  // customers.id is NOT NULL, orders.customer_id is nullable: same type for UNION.
+TEST_F(BinderTableTest, UnionOfColumnsFromDifferentTables) {
+  // Both BIGINT. Add a NOT NULL variant here once the catalog supports it.
   EXPECT_NO_THROW(Bind("SELECT id FROM customers UNION SELECT customer_id FROM orders"));
   ExpectBindError("SELECT id FROM customers UNION SELECT name FROM customers",
                   "Mismatched schemas in union");
@@ -468,10 +468,10 @@ TEST_F(BinderTableTest, Subqueries) {
 }
 
 TEST_F(BinderTableTest, ComparisonOfMixedWidthArithmetic) {
-  CreateTable("nums", {{"a", SqlType{SqlTypeId::SmallInt, true}},
-                       {"b", SqlType{SqlTypeId::BigInt, true}},
-                       {"c", SqlType{SqlTypeId::BigInt, true}},
-                       {"d", SqlType{SqlTypeId::BigInt, true}}});
+  CreateTable("nums", {{"a", SqlType{SqlTypeId::SmallInt}},
+                       {"b", SqlType{SqlTypeId::BigInt}},
+                       {"c", SqlType{SqlTypeId::BigInt}},
+                       {"d", SqlType{SqlTypeId::BigInt}}});
 
   auto r = Bind("SELECT a FROM nums WHERE a = b");
   auto cmp = SelectOf(*r)->GetSelectCondition();

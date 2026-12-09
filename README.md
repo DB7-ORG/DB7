@@ -98,7 +98,8 @@ online index creation:
 
 - // TODO else if constexpr (String<T>) {}
 - // TODO implement double to decimal
-- REMOVE NULL FROM SQL TYPE
+
+- // TODO rewrite this again
 
 - should fix types there are multiple duplicates being used specially in parser
 - // TODO execution date, timestamp and string

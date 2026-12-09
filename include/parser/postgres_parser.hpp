@@ -158,7 +158,7 @@ private:
   /** Integer type parameters: DECIMAL(10, 2) -> {10, 2}, VARCHAR(20) -> {20} */
   static std::vector<int64_t> TypeModifiersTransform(TypeName *type_name);
   /** Full SQL type of a type name, including DECIMAL precision and scale */
-  static SqlType TypeNameToSqlType(TypeName *type_name, bool nullable);
+  static SqlType TypeNameToSqlType(TypeName *type_name);
   /** DECIMAL(p, s) parameters -> {precision, scale}; plain DECIMAL -> {18, 3} */
   static std::pair<u8, u8> DecimalParams(const std::vector<int64_t> &mods);
   static std::unique_ptr<AbstractExpression> ValueTransform(ParseResult *parse_result,

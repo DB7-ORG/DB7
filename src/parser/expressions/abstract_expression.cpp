@@ -22,14 +22,13 @@ namespace db7::parser {
 static nlohmann::json SqlTypeToJson(const SqlType &t) {
   nlohmann::json j;
   j["id"] = static_cast<int>(t.id);
-  j["nullable"] = t.nullable;
   j["precision"] = t.precision;
   j["scale"] = t.scale;
   return j;
 }
 
 static SqlType SqlTypeFromJson(const nlohmann::json &j) {
-  SqlType t(static_cast<SqlTypeId>(j.at("id").get<int>()), j.at("nullable").get<bool>());
+  SqlType t(static_cast<SqlTypeId>(j.at("id").get<int>()));
   t.precision = j.at("precision").get<u8>();
   t.scale = j.at("scale").get<u8>();
   return t;

@@ -1,12 +1,13 @@
 #pragma once
 
 #include "execution/operators/operator_base.hpp"
-
+// TODO rewrite this again
 namespace db7::execution {
 class SourceOperator final : public OperatorBase {
 private:
   parser::alias_oid_t alias_;
   std::vector<std::pair<ColumnBinding, SqlType>> scan_cols_;
+  std::vector<bool> nullable_;
 
   // value of a fixed-size column at `row`: *(T *)(base + row * sizeof(T))
   static IRValue LoadSlot(CodeBuilder &cb, Value<u8 *> base, Value<u64> row, const SqlType &type) {
@@ -25,7 +26,8 @@ private:
 
 public:
   static constexpr OperatorType kType = SOURCE;
-  SourceOperator(parser::alias_oid_t alias) : OperatorBase(kType), alias_(alias) {}
+  SourceOperator(parser::alias_oid_t alias, std::vector<bool> nullable_by_col)
+      : OperatorBase(kType), alias_(alias), nullable_(std::move(nullable_by_col)) {}
   ~SourceOperator() = default;
 
   const auto &ScanColumns() const { return scan_cols_; }
@@ -58,7 +60,8 @@ public:
       for (size_t k = 0; k < scan_cols_.size(); k++) {
         const auto &[binding, type] = scan_cols_[k];
         std::optional<Value<bool>> null;
-        if (type.nullable) null = NullBit(col_nulls[k], row); // only for nullable columns
+        if (nullable_[scan_cols_[k].first.column_index])
+          null = NullBit(col_nulls[k], row); // only for nullable columns
         context.ColsMap().insert_or_assign(
             binding, SqlValue(type, LoadSlot(builder, col_data[k], row, type), null));
       }

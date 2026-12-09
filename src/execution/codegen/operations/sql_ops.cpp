@@ -181,7 +181,7 @@ SqlValue Operators::Compare(Codegen &cg, CmpOp op, const SqlValue &a, const SqlV
       DB7_UNREACHABLE(); // strings: separate CompareStrings (runtime call), not done yet
   });
 
-  return SqlValue(SqlType{SqlTypeId::Boolean, null.has_value()}, r.ir(), null);
+  return SqlValue(SqlType{SqlTypeId::Boolean}, r.ir(), null);
 }
 
 SqlValue Operators::And(Codegen &cg, const SqlValue &a, const SqlValue &b) {
@@ -203,7 +203,7 @@ SqlValue Operators::And(Codegen &cg, const SqlValue &a, const SqlValue &b) {
     null = *bn & l;
   }
 
-  return SqlValue(SqlType{SqlTypeId::Boolean, null.has_value()}, res, null);
+  return SqlValue(SqlType{SqlTypeId::Boolean}, res, null);
 }
 
 SqlValue Operators::Or(Codegen &cg, const SqlValue &a, const SqlValue &b) {
@@ -225,7 +225,7 @@ SqlValue Operators::Or(Codegen &cg, const SqlValue &a, const SqlValue &b) {
     null = AndNot(*bn, l);
   }
 
-  return SqlValue(SqlType{SqlTypeId::Boolean, null.has_value()}, res, null);
+  return SqlValue(SqlType{SqlTypeId::Boolean}, res, null);
 }
 
 // TRUE iff both are TRUE: (a & b) and neither side is NULL.
@@ -235,7 +235,7 @@ SqlValue Operators::AndCond(Codegen &cg, const SqlValue &a, const SqlValue &b) {
   CodeBuilder &cb = cg.Builder();
   Value<bool> res = a.As<bool>(cb) & b.As<bool>(cb);
   if (auto null = OrNull(a.Null(), b.Null())) res = res & !*null;
-  return SqlValue(SqlType{SqlTypeId::Boolean, false}, res.ir(), std::nullopt);
+  return SqlValue(SqlType{SqlTypeId::Boolean}, res.ir(), std::nullopt);
 }
 
 // TRUE iff either is a definite TRUE.
@@ -244,7 +244,7 @@ SqlValue Operators::OrCond(Codegen &cg, const SqlValue &a, const SqlValue &b) {
   DB7_ASSERT(b.Type().ToPhysical() == PhysicalType::BOOL, "binder must insert casts");
   CodeBuilder &cb = cg.Builder();
   Value<bool> res = IsTrue(cb, a) | IsTrue(cb, b);
-  return SqlValue(SqlType{SqlTypeId::Boolean, false}, res.ir(), std::nullopt);
+  return SqlValue(SqlType{SqlTypeId::Boolean}, res.ir(), std::nullopt);
 }
 
 SqlValue Operators::Not(Codegen &cg, const SqlValue &a) {
@@ -258,7 +258,7 @@ SqlValue Operators::Not(Codegen &cg, const SqlValue &a) {
 SqlValue Operators::IsNull(Codegen &cg, const SqlValue &a) {
   CodeBuilder &cb = cg.Builder();
   Value<bool> res = a.Null() ? *a.Null() : Value<bool>(cb, false);
-  return SqlValue(SqlType{SqlTypeId::Boolean, false}, res.ir(), std::nullopt);
+  return SqlValue(SqlType{SqlTypeId::Boolean}, res.ir(), std::nullopt);
 }
 
 // COALESCE(x0, x1, ..., xn): first non-NULL argument. The binder has cast all
@@ -280,9 +280,7 @@ SqlValue Operators::Coalesce(Codegen &cg, std::span<const SqlValue> args, const 
       null = std::nullopt; // x_i is never NULL: result never is
   }
 
-  SqlType type = result;
-  type.nullable = null.has_value();
-  return SqlValue(type, value, null);
+  return SqlValue(result, value, null);
 }
 
 Value<bool> Operators::IsTrue(CodeBuilder &cb, const SqlValue &v) {
@@ -300,7 +298,6 @@ SqlValue Operators::Cast(Codegen &cg, const SqlValue &v, const SqlType &to) {
   SqlType out = to;
 
   /* Same type case just return same value w null type field adjusted */
-  out.nullable = v.Null().has_value();
   if (SqlType::SameType(v.Type(), to)) { return SqlValue(out, v.IR(), v.Null()); }
 
   // DECIMAL(10,2) -> DECIMAL(12,4) can have the same physical type but still

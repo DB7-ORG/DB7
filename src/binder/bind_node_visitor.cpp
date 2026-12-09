@@ -363,7 +363,6 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
     if (!is_null && !NeedsConversion(ct, *target)) continue;
 
     SqlType to = *target;
-    to.nullable = is_null || ct.nullable;
 
     if (child->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT) {
       BinderUtil::CheckAndTryPromoteType(

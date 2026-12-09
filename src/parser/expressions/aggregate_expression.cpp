@@ -20,9 +20,7 @@ void AggregateExpression::DeriveReturnValueType() {
   auto expr_type = this->GetExpressionType();
   switch (expr_type) {
   // COUNT is never NULL: an empty group counts 0
-  case ExpressionType::AGGREGATE_COUNT:
-    this->SetReturnValueType(SqlType(SqlTypeId::BigInt, false));
-    break;
+  case ExpressionType::AGGREGATE_COUNT: this->SetReturnValueType(SqlType(SqlTypeId::BigInt)); break;
   // keep the type of the base
   case ExpressionType::AGGREGATE_MAX:
   case ExpressionType::AGGREGATE_MIN:
@@ -32,12 +30,10 @@ void AggregateExpression::DeriveReturnValueType() {
     this->SetReturnValueType(this->GetChild(0)->GetReturnValueType());
     break;
   // AVG over an empty group is NULL
-  case ExpressionType::AGGREGATE_AVG:
-    this->SetReturnValueType(SqlType(SqlTypeId::Double, true));
-    break;
+  case ExpressionType::AGGREGATE_AVG: this->SetReturnValueType(SqlType(SqlTypeId::Double)); break;
   case ExpressionType::AGGREGATE_TOP_K:
   case ExpressionType::AGGREGATE_HISTOGRAM:
-    this->SetReturnValueType(SqlType(SqlTypeId::Varbinary, true));
+    this->SetReturnValueType(SqlType(SqlTypeId::Varbinary));
     break;
   default:
     throw std::runtime_error("Not a valid aggregation expression type: " +

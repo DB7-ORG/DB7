@@ -50,12 +50,11 @@ void OperatorExpression::DeriveReturnValueType() {
   case ExpressionType::OPERATOR_IS_NULL:
   case ExpressionType::OPERATOR_IS_NOT_NULL:
   case ExpressionType::OPERATOR_EXISTS:
-    this->SetReturnValueType(SqlType(SqlTypeId::Boolean, false));
+    this->SetReturnValueType(SqlType(SqlTypeId::Boolean));
     return;
   case ExpressionType::OPERATOR_NULL_IF: {
     // NULLIF(a, b) has a's type, and is NULL when a = b
     SqlType type = this->GetChild(0)->GetReturnValueType();
-    type.nullable = true;
     this->SetReturnValueType(type);
     return;
   }
@@ -64,8 +63,6 @@ void OperatorExpression::DeriveReturnValueType() {
     // every argument can be NULL
     const auto &children = this->GetChildren();
     SqlType type = children.front()->GetReturnValueType();
-    type.nullable = std::all_of(children.begin(), children.end(),
-                                [](const auto &c) { return c->GetReturnValueType().nullable; });
     this->SetReturnValueType(type);
     return;
   }
@@ -81,9 +78,6 @@ void OperatorExpression::DeriveReturnValueType() {
   SqlType type = (*max_type_child)->GetReturnValueType();
   assert(NumericRank(type.id) >= 0 && "Invalid operand type in Operator Expression.");
 
-  // NULL if any operand can be NULL
-  type.nullable = std::any_of(children.begin(), children.end(),
-                              [](const auto &c) { return c->GetReturnValueType().nullable; });
   this->SetReturnValueType(type);
 }
 

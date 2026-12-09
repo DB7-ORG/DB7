@@ -28,17 +28,13 @@ enum class SqlTypeId {
 
 struct SqlType {
   SqlTypeId id;
-  bool nullable;
   u8 precision = 0, scale = 0;
 
-  SqlType() : id(SqlTypeId::Invalid), nullable(false) {}
+  SqlType() : id(SqlTypeId::Invalid) {}
 
   SqlType(SqlTypeId id) : id(id) {}
 
-  SqlType(SqlTypeId id, bool null) : id(id), nullable(null) {}
-
-  SqlType(SqlTypeId id, bool null, u8 prec, u8 scale)
-      : id(id), nullable(null), precision(prec), scale(scale) {}
+  SqlType(SqlTypeId id, u8 prec, u8 scale) : id(id), precision(prec), scale(scale) {}
 
   SqlTypeId GetTypeId() const { return id; }
 

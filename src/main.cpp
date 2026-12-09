@@ -544,6 +544,11 @@ int main8() {
   customer_info.columns = std::move(columns_cust);
   auto table_ = catalog.CreateTable(*context, customer_info, schema_entry);
   (void)table_;
+  auto &tbl = table_->Cast<catalog::TableCatalogEntry>();
+  std::unordered_map<std::string, bool> nullable_by_name;
+  for (auto &col : tbl.GetColumns()) {
+    // check nullable
+  }
 
   auto accessor = catalog::CatalogAccessor(ManagedPointer(&catalog), *context);
 
@@ -598,11 +603,12 @@ int main8() {
     std::vector<std::string> cols; // slot -> column name
     for (auto &[binding, v] : context.ColsMap()) {
       const int64_t i = static_cast<int64_t>(cols.size());
-      cols.push_back(oid_to_name.at(static_cast<int64_t>(binding.column_index)));
+      const std::string &name =
+          cols.emplace_back(oid_to_name.at(static_cast<int64_t>(binding.column_index)));
 
       const SqlType t = v.Type(); // type and nullability from the binder/catalog
       std::optional<execution::Value<bool>> null;
-      if (t.nullable) null = execution::Cast<bool>(nulls[i]);
+      if (nullable_by_name.contains(name)) null = execution::Cast<bool>(nulls[i]);
 
       v = execution::SqlValue(t, FromSlot(cb, vals[i], t), null);
     }
