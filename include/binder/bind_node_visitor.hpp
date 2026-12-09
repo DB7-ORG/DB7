@@ -112,6 +112,8 @@ public:
   void Visit(ManagedPointer<parser::OrderByDescription> node) override;
   void Visit(ManagedPointer<parser::TableRef> node) override;
 
+  void Visit(ManagedPointer<parser::CreateStatement> node) override;
+
 private:
   static void InitTableRef(ManagedPointer<parser::TableRef> node);
 

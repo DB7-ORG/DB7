@@ -143,7 +143,8 @@ void BinderContext::SetColumnPosTuple(const ManagedPointer<catalog::CatalogAcces
                                       const std::string &col_name,
                                       ManagedPointer<catalog::TableCatalogEntry> table,
                                       ManagedPointer<parser::ColumnValueExpression> expr) {
-  const catalog::ColumnDefinition &column_obj = table->GetColumns().GetColumn(Identifier(col_name));
+  const catalog::CatalogColumnDefinition &column_obj =
+      table->GetColumns().GetColumn(Identifier(col_name));
   expr->SetDatabaseOID(catalog->GetDatabaseOid());
   expr->SetTableOID(table->oid);
   expr->SetColumnOID(column_obj.GetColumnId());

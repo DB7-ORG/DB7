@@ -90,7 +90,7 @@ protected:
                    const std::vector<std::pair<std::string, SqlType>> &columns) {
     catalog::ColumnList list;
     for (const auto &[col, type] : columns) {
-      list.AddColumn(catalog::ColumnDefinition(Identifier(col), type));
+      list.AddColumn(catalog::CatalogColumnDefinition(Identifier(col), type));
     }
     catalog::CreateTableInfo info(*schema_, Identifier(name));
     info.columns = std::move(list);

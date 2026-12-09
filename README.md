@@ -101,12 +101,13 @@ online index creation:
 
 - // TODO rewrite this again
 
-- should fix types there are multiple duplicates being used specially in parser
+- should fix types there are multiple duplicates being used specially in parser (type_id and oids are conflicting shouldget rid of 1)
 - // TODO execution date, timestamp and string
 
 # Binder
 
 - need to add to binder/catalog a layer that manages multiple databases (not important for now)
+- implement create table
 
 # Papers
 

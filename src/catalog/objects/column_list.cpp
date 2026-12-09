@@ -5,15 +5,15 @@
 #include "shared/types/sql_type_defs.hpp"
 
 namespace db7::catalog {
-ColumnDefinition::ColumnDefinition(Identifier name_p, SqlType type_p)
+CatalogColumnDefinition::CatalogColumnDefinition(Identifier name_p, SqlType type_p)
     : name(std::move(name_p)), type(std::move(type_p)) {}
 
-ColumnDefinition ColumnDefinition::Copy() const {
-  ColumnDefinition copy(name, type);
+CatalogColumnDefinition CatalogColumnDefinition::Copy() const {
+  CatalogColumnDefinition copy(name, type);
   return copy;
 }
 
-void ColumnList::AddToNameMap(ColumnDefinition &col, idx_t idx) {
+void ColumnList::AddToNameMap(CatalogColumnDefinition &col, idx_t idx) {
 
   if (name_map.find(col.GetName()) != name_map.end()) {
     throw CATALOG_EXCEPTION(
@@ -23,7 +23,7 @@ void ColumnList::AddToNameMap(ColumnDefinition &col, idx_t idx) {
   name_map[col.GetName()] = idx;
 }
 
-void ColumnList::AddColumn(ColumnDefinition column) {
+void ColumnList::AddColumn(CatalogColumnDefinition column) {
   DB7_ASSERT(gen_id_ <= (std::numeric_limits<uint16_t>::max() >> 1),
              "column id would collide with the temp oid bit");
   const idx_t size = columns.size();

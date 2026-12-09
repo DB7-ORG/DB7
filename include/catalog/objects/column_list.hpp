@@ -7,7 +7,7 @@
 
 namespace db7::catalog {
 
-class ColumnDefinition {
+class CatalogColumnDefinition {
 private:
   //! The name of the entry
   Identifier name;
@@ -19,9 +19,9 @@ private:
   column_t col_oid_;
 
 public:
-  ColumnDefinition(Identifier name_p, SqlType type_p);
+  CatalogColumnDefinition(Identifier name_p, SqlType type_p);
 
-  ColumnDefinition Copy() const;
+  CatalogColumnDefinition Copy() const;
 
   Identifier GetName() const { return name; };
 
@@ -34,19 +34,19 @@ public:
 
 class ColumnList {
 private:
-  std::vector<ColumnDefinition> columns;
+  std::vector<CatalogColumnDefinition> columns;
   //! A map of column name to column index
   std::unordered_map<Identifier, idx_t> name_map;
 
   column_t gen_id_ = 0;
 
 private:
-  void AddToNameMap(ColumnDefinition &col, idx_t idx);
+  void AddToNameMap(CatalogColumnDefinition &col, idx_t idx);
 
 public:
   ColumnList() {}
 
-  void AddColumn(ColumnDefinition column);
+  void AddColumn(CatalogColumnDefinition column);
   ColumnList Copy() const;
 
   column_t GetColumnId(const Identifier &name) const { return GetColumn(name).GetColumnId(); }
@@ -56,19 +56,19 @@ public:
     return it != name_map.end();
   }
 
-  const ColumnDefinition &GetColumn(Identifier name) const {
+  const CatalogColumnDefinition &GetColumn(Identifier name) const {
     auto it = name_map.find(name);
     if (it == name_map.end()) { throw CATALOG_EXCEPTION("Column not found"); }
     return columns[it->second];
   }
 
 public:
-  using const_iterator = std::vector<ColumnDefinition>::const_iterator;
+  using const_iterator = std::vector<CatalogColumnDefinition>::const_iterator;
 
   const_iterator begin() const { return columns.begin(); }
   const_iterator end() const { return columns.end(); }
 
   size_t size() const { return columns.size(); }
-  const ColumnDefinition &operator[](idx_t i) const { return columns[i]; }
+  const CatalogColumnDefinition &operator[](idx_t i) const { return columns[i]; }
 };
 } // namespace db7::catalog

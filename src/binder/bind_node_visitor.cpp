@@ -3,6 +3,7 @@
 #include "binder/binder_sherpa.hpp"
 #include "binder/binder_util.hpp"
 #include "catalog/catalog_accessor.hpp"
+#include "parser/create_statement.hpp"
 #include "parser/expressions/aggregate_expression.hpp"
 #include "parser/expressions/case_expression.hpp"
 #include "parser/expressions/column_value_expression.hpp"
@@ -666,5 +667,138 @@ void BindNodeVisitor::SetUniqueTableAlias(ManagedPointer<parser::TableRef> node)
     node->GetAlias().SetSerialNo(sherpa_->GetUniqueTableAliasSerialNumber());
   }
   context_->AddTableAliasMapping(node->GetAlias().GetName(), node->GetAlias());
+}
+
+void BindNodeVisitor::Visit(ManagedPointer<parser::CreateStatement> node) {
+  BINDER_LOG_TRACE("Visiting CreateStatement ...");
+  SqlNodeVisitor::Visit(node);
+
+  DB7_ASSERT(context_ == nullptr, "CREATE should be a root (INSERT into CREATE?).");
+  BinderContext context(nullptr);
+  context_ = ManagedPointer(&context);
+
+  auto create_type = node->GetCreateType();
+  switch (create_type) {
+  case parser::CreateStatement::CreateType::kDatabase:
+    if (catalog_->GetDatabaseOid(node->GetDatabaseName()) != catalog::INVALID_DATABASE_OID) {
+      throw BINDER_EXCEPTION(fmt::format("database \"{}\" already exists", node->GetDatabaseName()),
+                             shared::ErrorCode::ERRCODE_DUPLICATE_DATABASE);
+    }
+    break;
+  case parser::CreateStatement::CreateType::kTable:
+    ValidateDatabaseName(node->GetDatabaseName());
+
+    if (catalog_->GetTableOid(node->GetTableName()) != catalog::INVALID_TABLE_OID) {
+      throw BINDER_EXCEPTION(fmt::format("relation \"{}\" already exists", node->GetTableName()),
+                             shared::ErrorCode::ERRCODE_DUPLICATE_TABLE);
+    }
+    context_->AddNewTable(node->GetTableName(), node->GetColumns());
+    for (const auto &col : node->GetColumns()) {
+      if (col->GetDefaultExpression() != nullptr)
+        col->GetDefaultExpression()->Accept(
+            ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+      if (col->GetCheckExpression() != nullptr)
+        col->GetCheckExpression()->Accept(
+            ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    }
+    for (const auto &fk : node->GetForeignKeys()) {
+      // foreign key does not have check exprssion nor default expression
+      auto table_oid = catalog_->GetTableOid(fk->GetForeignKeySinkTableName());
+      if (table_oid == catalog::INVALID_TABLE_OID) {
+        throw BINDER_EXCEPTION("Foreign key referencing non-existing table",
+                               shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+      }
+
+      auto src = fk->GetForeignKeySources();
+      auto ref = fk->GetForeignKeySinks();
+
+      // TODO(Ling): assuming no composite key? Do we support create type?
+      //  Where should we check uniqueness constraint
+      if (src.size() != ref.size())
+        throw BINDER_EXCEPTION(
+            "Number of columns in foreign key does not match number of reference columns",
+            shared::ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+
+      for (size_t i = 0; i < src.size(); i++) {
+        auto ref_col = catalog_->GetSchema(table_oid).GetColumn(ref[i]);
+        if (ref_col.Oid() == catalog::INVALID_COLUMN_OID) {
+          throw BINDER_EXCEPTION("Foreign key referencing non-existing column",
+                                 shared::ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+        }
+
+        bool find = false;
+        for (const auto &col : node->GetColumns()) {
+          if (col->GetColumnName() == src[i]) {
+            find = true;
+
+            // check if their type matches
+            if (ref_col.Type() != col->GetValueType())
+              throw BINDER_EXCEPTION(
+                  fmt::format(
+                      "Foreign key source column {} type does not match reference column type",
+                      src[i]),
+                  shared::ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+
+            break;
+          }
+        }
+        if (!find)
+          throw BINDER_EXCEPTION(fmt::format("Cannot find column {} in foreign key source", src[i]),
+                                 shared::ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+      }
+    }
+    break;
+  case parser::CreateStatement::CreateType::kIndex:
+    ValidateDatabaseName(node->GetDatabaseName());
+    if (catalog_->GetTableOid(node->GetTableName()) == catalog::INVALID_TABLE_OID) {
+      throw BINDER_EXCEPTION("Build index on non-existing table.",
+                             shared::ErrorCode::ERRCODE_UNDEFINED_TABLE);
+    }
+    if (catalog_->GetIndexOid(node->GetIndexName()) != catalog::INVALID_INDEX_OID) {
+      throw BINDER_EXCEPTION("This index already exists.",
+                             shared::ErrorCode::ERRCODE_DUPLICATE_OBJECT);
+    }
+    context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
+                              node->GetTableName());
+
+    for (auto &attr : node->GetIndexAttributes()) {
+      if (attr.HasExpr()) {
+        attr.GetExpression()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+      } else {
+        // TODO(Matt): can an index attribute definition ever reference multiple tables? I don't
+        // think so. We should probably move this out of the loop.
+        auto tb_oid = catalog_->GetTableOid(node->GetTableName());
+        if (!BinderContext::ColumnInSchema(catalog_->GetSchema(tb_oid), attr.GetName()))
+          throw BINDER_EXCEPTION(
+              fmt::format("No such column specified by the index attribute {}", attr.GetName()),
+              shared::ErrorCode::ERRCODE_INVALID_OBJECT_DEFINITION);
+      }
+    }
+    break;
+  case parser::CreateStatement::CreateType::kTrigger:
+    ValidateDatabaseName(node->GetDatabaseName());
+    context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
+                              node->GetTableName());
+    // TODO(Ling): I think there are rules on when the trigger can have OLD reference
+    //  and when it can have NEW reference, but I'm not sure how it actually works... need to add
+    //  those check later
+    context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
+                              "old");
+    context_->AddRegularTable(catalog_, db_oid_, node->GetNamespaceName(), node->GetTableName(),
+                              "new");
+    if (node->GetTriggerWhen() != nullptr)
+      node->GetTriggerWhen()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    break;
+  case parser::CreateStatement::CreateType::kSchema:
+    // nothing for binder to handler
+    break;
+  case parser::CreateStatement::CreateType::kView:
+    ValidateDatabaseName(node->GetDatabaseName());
+    DB7_ASSERT(node->GetViewQuery() != nullptr, "View requires a query");
+    node->GetViewQuery()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    break;
+  }
+
+  context_ = context_->GetUpperContext();
 }
 } // namespace db7::binder
