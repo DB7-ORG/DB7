@@ -601,16 +601,35 @@ std::unique_ptr<AbstractExpression> PostgresParser::ConstTransform(ParseResult *
   return ValueTransform(parse_result, root);
 }
 
+namespace {
+/** A function name as libpg_query splits it: [schema.]name. */
+struct FunctionName {
+  Identifier namespace_name; // empty if unqualified
+  Identifier name;
+};
+
+/** @param names the String list of a FuncCall, CREATE FUNCTION, ... */
+FunctionName MakeFunctionName(const List *names, const char *where) {
+  switch (list_length(names)) {
+  case 1: return {Identifier(), PgStrVal(list_nth(names, 0))};
+  case 2: return {PgStrVal(list_nth(names, 0)), PgStrVal(list_nth(names, 1))};
+  default: // database.schema.function
+    throw PARSER_EXCEPTION(
+        fmt::format("{}: cross-database function references are not supported", where));
+  }
+}
+} // namespace
+
 // Postgres.FuncCall -> noisepage.AbstractExpression
 std::unique_ptr<AbstractExpression> PostgresParser::FuncCallTransform(ParseResult *parse_result,
                                                                       FuncCall *root) {
-  // TODO(WAN): Check if we need to change the case of this.
-  std::string func_name = strVal(linitial(root->funcname));
+  // Postgres already lowercased unquoted names; Identifier compares case-insensitively anyway.
+  auto [namespace_name, func_name] = MakeFunctionName(root->funcname, "FuncCallTransform");
 
   std::unique_ptr<AbstractExpression> result;
-  if (!IsAggregateFunction(func_name)) {
+  const auto agg_fun_type = AggregateType(namespace_name, func_name);
+  if (!agg_fun_type.has_value()) {
     // normal functions (built-in functions or UDFs)
-    func_name = strVal(llast(root->funcname));
     std::vector<std::unique_ptr<AbstractExpression>> children;
 
     for (int i = 0; i < list_length(root->args); i++) {
@@ -618,19 +637,18 @@ std::unique_ptr<AbstractExpression> PostgresParser::FuncCallTransform(ParseResul
       children.emplace_back(ExprTransform(parse_result, expr_node, nullptr));
     }
     result = std::make_unique<FunctionExpression>(std::move(func_name), SqlType(SqlTypeId::Invalid),
-                                                  std::move(children));
+                                                  std::move(children), std::move(namespace_name));
   } else {
     // aggregate function
-    auto agg_fun_type = StringToExpressionType("AGGREGATE_" + func_name);
     std::vector<std::unique_ptr<AbstractExpression>> children;
     if (root->agg_star) {
       children.emplace_back(std::make_unique<StarExpression>());
-      result = std::make_unique<AggregateExpression>(agg_fun_type, std::move(children),
+      result = std::make_unique<AggregateExpression>(*agg_fun_type, std::move(children),
                                                      root->agg_distinct);
     } else if (list_length(root->args) == 1) {
       auto *expr_node = static_cast<Node *>(linitial(root->args));
       children.emplace_back(ExprTransform(parse_result, expr_node, nullptr));
-      result = std::make_unique<AggregateExpression>(agg_fun_type, std::move(children),
+      result = std::make_unique<AggregateExpression>(*agg_fun_type, std::move(children),
                                                      root->agg_distinct);
     } else {
       fmt::print("FuncCallTransform: aggregate must have exactly one argument\n");
@@ -1316,8 +1334,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateFunctionTransform(ParseResul
 
   auto return_type = ReturnTypeTransform(parse_result, root->returnType);
 
-  // TODO(WAN): assumption from old code, can only pass one function name
-  std::string func_name = PgStrVal(llast(root->funcname));
+  auto [namespace_name, func_name] = MakeFunctionName(root->funcname, "CreateFunctionTransform");
 
   std::vector<std::string> func_body;
   AsType as_type = AsType::INVALID;
@@ -1343,7 +1360,8 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateFunctionTransform(ParseResul
   }
 
   return std::make_unique<CreateFunctionStatement>(replace, std::move(func_name),
-                                                   std::move(func_body), std::move(return_type),
+                                                   std::move(namespace_name), std::move(func_body),
+                                                   std::move(return_type),
                                                    std::move(func_parameters), pl_type, as_type);
 }
 
@@ -1429,7 +1447,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTriggerTransform(ParseResult
   auto table_info = MakeTableInfo(root->relation);
   auto trigger_name = root->trigname;
 
-  std::vector<std::string> trigger_funcnames = StringList(root->funcname);
+  std::vector<Identifier> trigger_funcnames = IdentifierList(root->funcname);
   std::vector<std::string> trigger_args = StringList(root->args);
   std::vector<Identifier> trigger_columns = IdentifierList(root->columns);
 
@@ -1806,8 +1824,8 @@ std::unique_ptr<AbstractExpression> PostgresParser::WhenTransform(ParseResult *p
 // }
 
 // INSERT column list (ResTarget nodes) -> column names
-std::unique_ptr<std::vector<std::string>> PostgresParser::ColumnNameTransform(List *root) {
-  auto result = std::make_unique<std::vector<std::string>>();
+std::unique_ptr<std::vector<Identifier>> PostgresParser::ColumnNameTransform(List *root) {
+  auto result = std::make_unique<std::vector<Identifier>>();
   for (int i = 0; i < list_length(root); i++) {
     auto *target = static_cast<ResTarget *>(list_nth(root, i));
     result->emplace_back(target->name);

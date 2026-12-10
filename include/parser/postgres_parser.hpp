@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 
 #include "parse_result.hpp"
 #include "parser/create_statement.hpp"
@@ -108,9 +109,19 @@ private:
     }
   }
 
-  static bool IsAggregateFunction(const std::string &fun_name) {
-    return (fun_name == "min" || fun_name == "max" || fun_name == "count" || fun_name == "avg" ||
-            fun_name == "sum");
+  /**
+   * @return the aggregate a function name refers to, if any. Only unqualified names and
+   * pg_catalog.<name> are aggregates: myschema.count(x) is an ordinary (user) function.
+   */
+  static std::optional<ExpressionType> AggregateType(const Identifier &namespace_name,
+                                                     const Identifier &func_name) {
+    if (!namespace_name.empty() && namespace_name != "pg_catalog") { return std::nullopt; }
+    if (func_name == "count") { return ExpressionType::AGGREGATE_COUNT; }
+    if (func_name == "sum") { return ExpressionType::AGGREGATE_SUM; }
+    if (func_name == "min") { return ExpressionType::AGGREGATE_MIN; }
+    if (func_name == "max") { return ExpressionType::AGGREGATE_MAX; }
+    if (func_name == "avg") { return ExpressionType::AGGREGATE_AVG; }
+    return std::nullopt;
   }
 
   /**
@@ -255,7 +266,7 @@ private:
   // *parse_result, InsertStmt *root);
 
   // INSERT helpers
-  static std::unique_ptr<std::vector<std::string>> ColumnNameTransform(List *root);
+  static std::unique_ptr<std::vector<Identifier>> ColumnNameTransform(List *root);
   static std::unique_ptr<std::vector<std::vector<ManagedPointer<AbstractExpression>>>>
   ValueListsTransform(ParseResult *parse_result, List *root);
 

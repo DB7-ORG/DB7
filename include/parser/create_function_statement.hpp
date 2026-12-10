@@ -58,15 +58,15 @@ struct FuncParameter : BaseFunctionParameter {
    * @param datatype data type of the parameter
    * @param name name of the function parameter
    */
-  FuncParameter(DataType datatype, std::string name)
+  FuncParameter(DataType datatype, Identifier name)
       : BaseFunctionParameter(datatype), name_(std::move(name)) {}
   ~FuncParameter() override = default;
 
-  /** @return function parameter name */
-  std::string GetParamName() { return name_; }
+  /** @return function parameter name, empty if the parameter has none */
+  const Identifier &GetParamName() const { return name_; }
 
 private:
-  const std::string name_;
+  const Identifier name_;
 };
 
 /**
@@ -76,7 +76,8 @@ class CreateFunctionStatement : public SQLStatement {
 
 private:
   const bool replace_ = false;
-  const std::string func_name_;
+  const Identifier func_name_;
+  const Identifier namespace_name_;
   const std::unique_ptr<ReturnType> return_type_;
   const std::vector<std::string> func_body_;
   const std::vector<std::unique_ptr<FuncParameter>> func_parameters_;
@@ -87,18 +88,21 @@ public:
   /**
    * @param replace true if it should be replacing the old definition
    * @param func_name function name
+   * @param namespace_name schema of the function, empty if unqualified
    * @param func_body function body
    * @param return_type function return type
    * @param func_parameters function parameters
    * @param pl_type UDF language type
    * @param as_type executable or query string
    */
-  CreateFunctionStatement(bool replace, std::string func_name, std::vector<std::string> func_body,
+  CreateFunctionStatement(bool replace, Identifier func_name, Identifier namespace_name,
+                          std::vector<std::string> func_body,
                           std::unique_ptr<ReturnType> return_type,
                           std::vector<std::unique_ptr<FuncParameter>> func_parameters,
                           PLType pl_type, AsType as_type)
       : SQLStatement(StatementType::CREATE_FUNC), replace_(replace),
-        func_name_(std::move(func_name)), return_type_(std::move(return_type)),
+        func_name_(std::move(func_name)), namespace_name_(std::move(namespace_name)),
+        return_type_(std::move(return_type)),
         func_body_(std::move(func_body)), func_parameters_(std::move(func_parameters)),
         pl_type_(pl_type), as_type_(as_type) {}
 
@@ -112,7 +116,12 @@ public:
   /**
    * @return function name
    */
-  std::string GetFuncName() { return func_name_; }
+  const Identifier &GetFuncName() const { return func_name_; }
+
+  /**
+   * @return schema of the function, empty if unqualified
+   */
+  const Identifier &GetNamespaceName() const { return namespace_name_; }
 
   /**
    * @return return type
@@ -122,7 +131,7 @@ public:
   /**
    * @return function body
    */
-  std::vector<std::string> GetFuncBody() { return func_body_; }
+  const std::vector<std::string> &GetFuncBody() const { return func_body_; }
 
   /**
    * @return function parameters

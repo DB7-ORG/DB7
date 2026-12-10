@@ -440,7 +440,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::FunctionExpression> expr) {
   // TODO: resolve against a table of built-in functions (name + argument SqlTypes -> function id
   // and return type). Until then, fail here: letting the call through would leave the expression
   // with an Invalid return type and break later stages in confusing ways.
-  throw BINDER_EXCEPTION(fmt::format("function {}() does not exist", expr->GetFuncName()),
+  throw BINDER_EXCEPTION(fmt::format("function {}() does not exist", expr->GetFullName()),
                          ErrorCode::ERRCODE_UNDEFINED_FUNCTION);
 }
 

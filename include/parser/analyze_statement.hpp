@@ -17,7 +17,7 @@ namespace db7::parser {
 class AnalyzeStatement : public SQLStatement {
 private:
   std::unique_ptr<TableRef> analyze_table_;
-  std::unique_ptr<std::vector<std::string>> analyze_columns_;
+  std::unique_ptr<std::vector<Identifier>> analyze_columns_;
   catalog::db_oid_t database_oid_;
   catalog::rel_oid_t table_oid_;
   std::vector<catalog::col_oid_t> column_oids_;
@@ -29,7 +29,7 @@ public:
    * @param analyze_columns columns to be analyzed
    */
   AnalyzeStatement(std::unique_ptr<TableRef> analyze_table,
-                   std::unique_ptr<std::vector<std::string>> analyze_columns)
+                   std::unique_ptr<std::vector<Identifier>> analyze_columns)
       : SQLStatement(StatementType::ANALYZE), analyze_table_(std::move(analyze_table)),
         analyze_columns_(std::move(analyze_columns)) {}
 
@@ -41,7 +41,7 @@ public:
   ManagedPointer<TableRef> GetAnalyzeTable() { return ManagedPointer(analyze_table_); }
 
   /** @return analyze columns */
-  ManagedPointer<std::vector<std::string>> GetColumns() { return ManagedPointer(analyze_columns_); }
+  ManagedPointer<std::vector<Identifier>> GetColumns() { return ManagedPointer(analyze_columns_); }
 
   /** @return database oid */
   catalog::db_oid_t GetDatabaseOid() { return database_oid_; }

@@ -5,6 +5,8 @@
 #include "shared/error/error_code.hpp"
 #include "shared/error/exception.hpp"
 
+#include <unordered_set>
+
 namespace db7::binder {
 class BinderSherpa {
 private:

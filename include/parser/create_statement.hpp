@@ -422,14 +422,14 @@ public:
    * CREATE TRIGGER
    * @param table_info table information
    * @param trigger_name trigger name
-   * @param trigger_funcnames trigger function names
+   * @param trigger_funcnames name of the trigger function: [schema,] function
    * @param trigger_args trigger arguments
    * @param trigger_columns trigger columns
    * @param trigger_when trigger when clause
    * @param trigger_type trigger type
    */
   CreateStatement(std::unique_ptr<TableInfo> table_info, Identifier trigger_name,
-                  std::vector<std::string> trigger_funcnames, std::vector<std::string> trigger_args,
+                  std::vector<Identifier> trigger_funcnames, std::vector<std::string> trigger_args,
                   std::vector<Identifier> trigger_columns,
                   ManagedPointer<AbstractExpression> trigger_when, int16_t trigger_type)
       : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(kTrigger),
@@ -487,8 +487,8 @@ public:
   /** @return trigger name for [CREATE TRIGGER] */
   const Identifier &GetTriggerName() const { return trigger_name_; }
 
-  /** @return trigger function names for [CREATE TRIGGER] */
-  std::vector<std::string> GetTriggerFuncNames() { return trigger_funcnames_; }
+  /** @return name of the trigger function, [schema,] function, for [CREATE TRIGGER] */
+  const std::vector<Identifier> &GetTriggerFuncNames() const { return trigger_funcnames_; }
 
   /** @return trigger args for [CREATE TRIGGER] */
   std::vector<std::string> GetTriggerArgs() { return trigger_args_; }
@@ -528,7 +528,7 @@ private:
 
   // CREATE TRIGGER
   const Identifier trigger_name_;
-  const std::vector<std::string> trigger_funcnames_;
+  const std::vector<Identifier> trigger_funcnames_;
   const std::vector<std::string> trigger_args_;
   const std::vector<Identifier> trigger_columns_;
   const ManagedPointer<AbstractExpression> trigger_when_ =
