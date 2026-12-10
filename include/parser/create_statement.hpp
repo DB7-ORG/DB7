@@ -9,7 +9,6 @@
 #include "parser_defs.hpp"
 #include "select_statement.hpp"
 #include "shared/types/sql_type_defs.hpp"
-#include "shared/types/type_defs.hpp"
 #include "sql_statement.hpp"
 
 namespace db7::parser {
@@ -61,10 +60,12 @@ struct ColumnDefinition {
    * @param match_type type of foreign key match
    */
   ColumnDefinition(std::vector<std::string> fk_sources, std::vector<std::string> fk_sinks,
-                   std::string fk_sink_table_name, FKConstrActionType delete_action,
-                   FKConstrActionType update_action, FKConstrMatchType match_type)
+                   std::string fk_sink_table_name, std::string fk_sink_namespace_name,
+                   FKConstrActionType delete_action, FKConstrActionType update_action,
+                   FKConstrMatchType match_type)
       : type_(DataType::FOREIGN), fk_sources_(std::move(fk_sources)),
         fk_sinks_(std::move(fk_sinks)), fk_sink_table_name_(std::move(fk_sink_table_name)),
+        fk_sink_namespace_name_(std::move(fk_sink_namespace_name)),
         fk_delete_action_(delete_action), fk_update_action_(update_action),
         fk_match_type_(match_type) {}
 
@@ -208,9 +209,6 @@ struct ColumnDefinition {
   /** @return column name */
   std::string GetColumnName() { return name_; }
 
-  /** @return table information */
-  ManagedPointer<TableInfo> GetTableInfo() { return ManagedPointer(table_info_); }
-
   /** @return column data type */
   DataType GetColumnType() { return type_; }
 
@@ -241,6 +239,8 @@ struct ColumnDefinition {
   /** @return foreign key sink table name */
   std::string GetForeignKeySinkTableName() { return fk_sink_table_name_; }
 
+  const std::string &GetForeignKeySinkNamespaceName() const { return fk_sink_namespace_name_; }
+
   /** @return foreign key delete action */
   FKConstrActionType GetForeignKeyDeleteAction() { return fk_delete_action_; }
 
@@ -258,7 +258,6 @@ struct ColumnDefinition {
    */
   hash_t Hash() const {
     hash_t hash = HashUtil::Hash(name_);
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(table_info_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(type_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<char>(is_primary_)));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<char>(is_not_null_)));
@@ -271,6 +270,7 @@ struct ColumnDefinition {
     hash = HashUtil::CombineHashInRange(hash, fk_sources_.begin(), fk_sources_.end());
     hash = HashUtil::CombineHashInRange(hash, fk_sinks_.begin(), fk_sinks_.end());
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_sink_table_name_));
+    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_sink_namespace_name_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_delete_action_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_update_action_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_match_type_));
@@ -285,8 +285,6 @@ struct ColumnDefinition {
   bool operator==(const ColumnDefinition &rhs) const {
     if (name_ != rhs.name_) return false;
     if (type_ != rhs.type_) return false;
-    if ((!table_info_ && rhs.table_info_) || (table_info_ && table_info_ != rhs.table_info_))
-      return false;
     if (is_primary_ != rhs.is_primary_) return false;
     if (is_not_null_ != rhs.is_not_null_) return false;
     if (is_unique_ != rhs.is_unique_) return false;
@@ -317,7 +315,6 @@ struct ColumnDefinition {
 
 private:
   const std::string name_;
-  const std::unique_ptr<TableInfo> table_info_ = nullptr;
 
   const DataType type_;
   bool is_primary_ = false; // not const because of how the parser returns us
@@ -331,6 +328,7 @@ private:
   const std::vector<std::string> fk_sources_;
   const std::vector<std::string> fk_sinks_;
   const std::string fk_sink_table_name_;
+  const std::string fk_sink_namespace_name_;
 
   const FKConstrActionType fk_delete_action_ = FKConstrActionType::INVALID;
   const FKConstrActionType fk_update_action_ = FKConstrActionType::INVALID;

@@ -19,13 +19,8 @@ void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccesso
 void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
                                     const Identifier &namespace_name, const Identifier &table_name,
                                     const std::string &table_alias) {
-  ManagedPointer<catalog::TableCatalogEntry> tbl_entry;
-  if (!namespace_name.empty()) {
-    auto &ns_entry = catalog->GetNamespace(namespace_name);
-    tbl_entry = &catalog->GetTable(ns_entry, table_name);
-  } else {
-    tbl_entry = &catalog->GetTable(table_name);
-  }
+  ManagedPointer<catalog::TableCatalogEntry> tbl_entry =
+      ManagedPointer(&catalog->GetTable(namespace_name, table_name));
 
   const auto &alias = table_alias;
   if (nested_table_alias_map_.find(alias) != nested_table_alias_map_.end()) {

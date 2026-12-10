@@ -1234,9 +1234,11 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
           throw NOT_IMPLEMENTED_EXCEPTION(
               "CreateTransform: foreign key must list referenced columns");
         }
+        auto *ref = constraint->pktable;
+        std::string ref_ns = ref->schemaname != nullptr ? ref->schemaname : "";
         auto fk = std::make_unique<ColumnDefinition>(
-            StringList(constraint->fk_attrs), StringList(constraint->pk_attrs),
-            constraint->pktable->relname, CharToActionType(constraint->fk_del_action),
+            StringList(constraint->fk_attrs), StringList(constraint->pk_attrs), ref->relname,
+            ref_ns, CharToActionType(constraint->fk_del_action),
             CharToActionType(constraint->fk_upd_action), CharToMatchType(constraint->fk_matchtype));
         foreign_keys.emplace_back(std::move(fk));
         break;
@@ -1500,8 +1502,10 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
       std::vector<std::string> fk_sinks{PgStrVal(linitial(constraint->pk_attrs))};
       std::vector<std::string> fk_sources{root->colname};
 
+      auto *ref = constraint->pktable;
+      std::string ref_ns = ref->schemaname != nullptr ? ref->schemaname : "";
       auto coldef = std::make_unique<ColumnDefinition>(
-          std::move(fk_sources), std::move(fk_sinks), constraint->pktable->relname,
+          std::move(fk_sources), std::move(fk_sinks), ref->relname, ref_ns,
           CharToActionType(constraint->fk_del_action), CharToActionType(constraint->fk_upd_action),
           CharToMatchType(constraint->fk_matchtype));
       foreign_keys.emplace_back(std::move(coldef));
