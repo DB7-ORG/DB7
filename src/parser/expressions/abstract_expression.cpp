@@ -36,14 +36,14 @@ static SqlType SqlTypeFromJson(const nlohmann::json &j) {
 
 nlohmann::json AliasType::ToJson() const {
   nlohmann::json j;
-  j["name"] = name_;
+  j["name"] = name_.GetIdentifierName();
   j["serial_valid"] = serial_valid_;
   if (serial_valid_) { j["serial_no"] = serial_no_; }
   return j;
 }
 
 void AliasType::FromJson(const nlohmann::json &j) {
-  name_ = j.at("name").get<std::string>();
+  name_ = Identifier(j.at("name").get<std::string>());
   serial_valid_ = j.at("serial_valid").get<bool>();
   if (serial_valid_) { serial_no_ = alias_oid_t(j.at("serial_no").get<size_t>()); }
 }
@@ -99,7 +99,7 @@ nlohmann::json AbstractExpression::ToJson() const {
   nlohmann::json j;
   j["expression_type"] = ExpressionTypeToString(expression_type_);
   j["expression_name"] = expression_name_;
-  j["alias"] = alias_.GetName();
+  j["alias"] = alias_.GetName().GetIdentifierName();
   j["depth"] = depth_;
   j["has_subquery"] = has_subquery_;
   j["return_value_type"] = SqlTypeToJson(return_value_type_);
@@ -116,7 +116,7 @@ AbstractExpression::FromJson(const nlohmann::json &j) {
 
   expression_type_ = ExpressionTypeFromString(j.at("expression_type").get<std::string>());
   expression_name_ = j.at("expression_name").get<std::string>();
-  alias_ = parser::AliasType(j.at("alias").get<std::string>());
+  alias_ = parser::AliasType(Identifier(j.at("alias").get<std::string>()));
   return_value_type_ = SqlTypeFromJson(j.at("return_value_type"));
   depth_ = j.at("depth").get<int>();
   has_subquery_ = j.at("has_subquery").get<bool>();
@@ -276,7 +276,7 @@ int AbstractExpression::DeriveDepth() {
 void AbstractExpression::DeriveExpressionName() {
   // If alias exists, it will be used in TrafficCop
   if (!alias_.Empty()) {
-    expression_name_ = alias_.GetName();
+    expression_name_ = alias_.GetName().GetIdentifierName();
     return;
   }
   // TODO(WAN): I don't understand why we need to derive an expression name at

@@ -24,7 +24,7 @@ public:
    * [tbls]
    * @param tbl Table to select all columns from
    */
-  explicit TableStarExpression(std::string tbl)
+  explicit TableStarExpression(Identifier tbl)
       : AbstractExpression(ExpressionType::TABLE_STAR, SqlType(SqlTypeId::Invalid), {}),
         target_table_specified_(true), target_table_(std::move(tbl)) {}
 
@@ -52,13 +52,13 @@ public:
   bool IsTargetTableSpecified() { return target_table_specified_; }
 
   /** @return target table specified by TableStarExpression */
-  const std::string &GetTargetTable() { return target_table_; }
+  const Identifier &GetTargetTable() const { return target_table_; }
 
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override;
 
 private:
   bool target_table_specified_ = false;
-  std::string target_table_ = "";
+  Identifier target_table_;
 };
 
 DEFINE_JSON_HEADER_DECLARATIONS(TableStarExpression);

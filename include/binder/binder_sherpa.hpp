@@ -5,8 +5,6 @@
 #include "shared/error/error_code.hpp"
 #include "shared/error/exception.hpp"
 
-#include <unordered_set>
-
 namespace db7::binder {
 class BinderSherpa {
 private:
@@ -14,7 +12,7 @@ private:
   const ManagedPointer<std::vector<parser::ConstantValueExpression>> parameters_ = nullptr;
   const ManagedPointer<std::vector<SqlType>> desired_parameter_types_ = nullptr;
   std::unordered_map<uintptr_t, SqlType> desired_expr_types_;
-  std::unordered_set<std::string> cte_table_names_; // reserved names for cte tables
+  identifier_set_t cte_table_names_; // reserved names for cte tables
   parser::alias_oid_t unique_table_alias_serial_num_;
 
 public:
@@ -90,7 +88,7 @@ public:
    * Adds a CTE table name to the list of table names.
    * @param cte_table_name The name of the CTE table to add
    */
-  void AddCTETableName(const std::string &cte_table_name) {
+  void AddCTETableName(const Identifier &cte_table_name) {
     cte_table_names_.insert(cte_table_name);
   }
 
@@ -98,14 +96,14 @@ public:
    * Gets the set of available CTE table names.
    * @return Set of available CTE table names
    */
-  const std::unordered_set<std::string> &GetCTETableNames() const { return cte_table_names_; }
+  const identifier_set_t &GetCTETableNames() const { return cte_table_names_; }
 
   /**
    * Determine if the given CTE table name is known to the binder sherpa.
    * @param cte_table_name The name of the CTE tabke
    * @return `true` if the CTE identified by `cte_name` is present, `false` otherwise
    */
-  bool HasCTETableName(const std::string &cte_table_name) const {
+  bool HasCTETableName(const Identifier &cte_table_name) const {
     return cte_table_names_.count(cte_table_name) > 0;
   }
 

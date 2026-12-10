@@ -16,7 +16,7 @@ private:
   /** Table name. */
   AliasType table_alias_;
   /** Column name. */
-  std::string column_name_;
+  Identifier column_name_;
 
   /** OID of the database */
   catalog::db_oid_t database_oid_ = catalog::INVALID_DATABASE_OID;
@@ -35,7 +35,7 @@ public:
    * @param col_name column name
    * @param alias alias of the expression
    */
-  ColumnValueExpression(AliasType table_alias, std::string col_name, AliasType alias)
+  ColumnValueExpression(AliasType table_alias, Identifier col_name, AliasType alias)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, SqlType(), std::move(alias), {}),
         table_alias_(std::move(table_alias)), column_name_(std::move(col_name)) {}
 
@@ -43,7 +43,7 @@ public:
    * @param table_alias table name
    * @param col_name column name
    */
-  ColumnValueExpression(AliasType table_alias, std::string col_name)
+  ColumnValueExpression(AliasType table_alias, Identifier col_name)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, SqlType(), {}),
         table_alias_(std::move(table_alias)), column_name_(std::move(col_name)) {}
 
@@ -75,7 +75,7 @@ public:
    * @param alias Alias of the column this is referencing
    * @param column_oid Oid of the column (it should be a temp oid in this case)
    */
-  ColumnValueExpression(std::string table_name, std::string col_name, SqlType type, AliasType alias,
+  ColumnValueExpression(Identifier table_name, Identifier col_name, SqlType type, AliasType alias,
                         catalog::col_oid_t column_oid)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, type, std::move(alias), {}),
         table_alias_(std::move(table_name)), column_name_(std::move(col_name)),
@@ -90,7 +90,7 @@ public:
    * @param alias Alias of the column this is referencing
    * @param column_oid Oid of the column (it should be a temp oid in this case)
    */
-  ColumnValueExpression(AliasType table_alias, std::string col_name, SqlType type, AliasType alias,
+  ColumnValueExpression(AliasType table_alias, Identifier col_name, SqlType type, AliasType alias,
                         catalog::col_oid_t column_oid)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, type, std::move(alias), {}),
         table_alias_(std::move(table_alias)), column_name_(std::move(col_name)),
@@ -104,7 +104,7 @@ public:
    * @param column_oid column OID
    * @param type Type of the column.
    */
-  ColumnValueExpression(AliasType table_alias, std::string col_name, catalog::db_oid_t database_oid,
+  ColumnValueExpression(AliasType table_alias, Identifier col_name, catalog::db_oid_t database_oid,
                         catalog::rel_oid_t table_oid, catalog::col_oid_t column_oid, SqlType type)
       : AbstractExpression(ExpressionType::COLUMN_VALUE, type, {}),
         table_alias_(std::move(table_alias)), column_name_(std::move(col_name)),
@@ -117,10 +117,10 @@ public:
   AliasType GetTableAlias() const { return table_alias_; }
 
   /** @param table_alias Table alias to be assigned to this expression */
-  void SetTableAlias(const AliasType &table_alias) { table_alias_ = AliasType(table_alias); }
+  void SetTableAlias(AliasType table_alias) { table_alias_ = std::move(table_alias); }
 
   /** @return column name */
-  std::string GetColumnName() const { return column_name_; }
+  const Identifier &GetColumnName() const { return column_name_; }
 
   /** @return database oid */
   catalog::db_oid_t GetDatabaseOid() const { return database_oid_; }
@@ -137,7 +137,7 @@ public:
   std::string GetFullName() const {
     if (!table_alias_.Empty()) { return table_alias_.GetName() + "." + column_name_; }
 
-    return column_name_;
+    return column_name_.GetIdentifierName();
   }
 
   /**
@@ -196,8 +196,8 @@ public:
   void SetTableOID(catalog::rel_oid_t table_oid) { table_oid_ = table_oid; }
   /** @param column_oid Column OID to be assigned to this expression */
   void SetColumnOID(catalog::col_oid_t column_oid) { column_oid_ = column_oid; }
-  /** @param column_oid Column OID to be assigned to this expression */
-  void SetColumnName(const std::string &col_name) { column_name_ = std::string(col_name); }
+  /** @param col_name Column name to be assigned to this expression */
+  void SetColumnName(Identifier col_name) { column_name_ = std::move(col_name); }
 };
 
 DEFINE_JSON_HEADER_DECLARATIONS(ColumnValueExpression);

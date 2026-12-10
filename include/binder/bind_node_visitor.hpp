@@ -1,6 +1,7 @@
 #pragma once
 
 #include "binder/sql_node_visitor.hpp"
+#include "shared/identifier.hpp"
 #include "shared/types/sql_type_defs.hpp"
 #include <memory>
 #include <optional>
@@ -71,7 +72,7 @@ public:
   // in bind_node_visitor.cpp.
   ~BindNodeVisitor() override;
 
-  std::string NamespaceOrDefault(const std::string &ns) const;
+  Identifier NamespaceOrDefault(const Identifier &ns) const;
 
   /**
    * Perform binding on the passed in tree. Bind the relation names to oids

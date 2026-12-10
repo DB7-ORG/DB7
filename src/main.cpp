@@ -570,7 +570,7 @@ int main8() {
     ManagedPointer<parser::AbstractExpression> expr = select->GetSelectColumns()[0];
 
     // column oid -> column name, read from the bound tree (single table, so oids are unique)
-    std::unordered_map<int64_t, std::string> oid_to_name;
+    std::unordered_map<int64_t, Identifier> oid_to_name;
     std::function<void(ManagedPointer<parser::AbstractExpression>)> collect =
         [&](ManagedPointer<parser::AbstractExpression> e) {
           if (e->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {

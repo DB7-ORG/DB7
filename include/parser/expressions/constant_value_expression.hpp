@@ -110,7 +110,9 @@ public:
   }
 
   void DeriveExpressionName() override {
-    if (!this->GetAliasName().empty()) { this->SetExpressionName(this->GetAliasName()); }
+    if (!this->GetAliasName().empty()) {
+      this->SetExpressionName(this->GetAliasName().GetIdentifierName());
+    }
   }
 
   /**

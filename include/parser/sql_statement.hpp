@@ -24,9 +24,9 @@ struct TableInfo {
 private:
   friend class TableRefStatement;
   friend class TableRef;
-  std::string table_name_;
-  std::string namespace_name_;
-  std::string database_name_;
+  Identifier table_name_;
+  Identifier namespace_name_;
+  Identifier database_name_;
 
 public:
   /**
@@ -34,7 +34,7 @@ public:
    * @param namespace_name namespace name
    * @param database_name database name
    */
-  TableInfo(std::string table_name, std::string namespace_name, std::string database_name)
+  TableInfo(Identifier table_name, Identifier namespace_name, Identifier database_name)
       : table_name_(std::move(table_name)), namespace_name_(std::move(namespace_name)),
         database_name_(std::move(database_name)) {}
 
@@ -43,32 +43,32 @@ public:
   /**
    * @return a copy of the table location information
    */
-  std::unique_ptr<TableInfo> Copy() {
-    return std::make_unique<TableInfo>(GetTableName(), GetNamespaceName(), GetDatabaseName());
+  std::unique_ptr<TableInfo> Copy() const {
+    return std::make_unique<TableInfo>(table_name_, namespace_name_, database_name_);
   }
 
   /**
    * @return table name
    */
-  const std::string &GetTableName() { return table_name_; }
+  const Identifier &GetTableName() const { return table_name_; }
 
   /**
    * @return namespace name
    */
-  const std::string &GetNamespaceName() { return namespace_name_; }
+  const Identifier &GetNamespaceName() const { return namespace_name_; }
 
   /**
    * @return database name
    */
-  const std::string &GetDatabaseName() { return database_name_; }
+  const Identifier &GetDatabaseName() const { return database_name_; }
 
   /**
    * @return the hashed value of this table info object
    */
   hash_t Hash() const {
-    hash_t hash = HashUtil::Hash(table_name_);
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(namespace_name_));
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(database_name_));
+    hash_t hash = table_name_.Hash();
+    hash = HashUtil::CombineHashes(hash, namespace_name_.Hash());
+    hash = HashUtil::CombineHashes(hash, database_name_.Hash());
     return hash;
   }
 
@@ -177,17 +177,17 @@ public:
   /**
    * @return table name
    */
-  virtual const std::string &GetTableName() const { return table_info_->GetTableName(); }
+  virtual const Identifier &GetTableName() const { return table_info_->GetTableName(); }
 
   /**
    * @return namespace name
    */
-  virtual const std::string &GetNamespaceName() const { return table_info_->GetNamespaceName(); }
+  virtual const Identifier &GetNamespaceName() const { return table_info_->GetNamespaceName(); }
 
   /**
    * @return database name
    */
-  virtual const std::string &GetDatabaseName() const { return table_info_->GetDatabaseName(); }
+  virtual const Identifier &GetDatabaseName() const { return table_info_->GetDatabaseName(); }
 };
 
 } // namespace db7::parser

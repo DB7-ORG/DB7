@@ -25,24 +25,22 @@ private:
   /**
    * Map table alias to its metadata
    */
-  std::unordered_map<std::string, ManagedPointer<catalog::TableCatalogEntry>>
-      regular_table_alias_map_;
+  identifier_map_t<ManagedPointer<catalog::TableCatalogEntry>> regular_table_alias_map_;
 
   /**
    * Tracks the order in which table alias's were entered
    */
-  std::vector<std::string> regular_table_alias_list_;
+  std::vector<Identifier> regular_table_alias_list_;
 
   /**
    * Map the table alias to maps which is from table alias to the value type
    */
-  std::unordered_map<std::string, std::unordered_map<parser::AliasType, SqlType>>
-      nested_table_alias_map_;
+  identifier_map_t<std::unordered_map<parser::AliasType, SqlType>> nested_table_alias_map_;
 
   /**
    * Map the table alias name to table AliasType
    */
-  std::unordered_map<std::string, parser::AliasType> table_alias_name_to_type_map_;
+  identifier_map_t<parser::AliasType> table_alias_name_to_type_map_;
 
   /**
    * Upper binder context of the current binder context
@@ -78,7 +76,7 @@ public:
    */
   void AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
                        const Identifier &namespace_name, const Identifier &table_name,
-                       const std::string &table_alias);
+                       const Identifier &table_alias);
 
   /**
    * Update the nested table alias map
@@ -87,7 +85,7 @@ public:
    * @param col_aliases Aliases to assign to each column in select_list for the temp nested table
    * schema
    */
-  void AddNestedTable(const std::string &table_alias,
+  void AddNestedTable(const Identifier &table_alias,
                       const std::vector<ManagedPointer<parser::AbstractExpression>> &select_list,
                       const std::vector<parser::AliasType> &col_aliases);
 
@@ -99,7 +97,7 @@ public:
    * @param col_aliases Aliases for each column (this must be of the same size as the select_list
    * vector)
    */
-  void AddCTETable(const std::string &table_name,
+  void AddCTETable(const Identifier &table_name,
                    const std::vector<ManagedPointer<parser::AbstractExpression>> &select_list,
                    const std::vector<parser::AliasType> &col_aliases);
 
@@ -108,7 +106,7 @@ public:
    * @param cte_table_name CTE table name
    * @param table_alias Alias of the table
    */
-  void AddCTETableAlias(const std::string &cte_table_name, const std::string &table_alias);
+  void AddCTETableAlias(const Identifier &cte_table_name, const Identifier &table_alias);
 
   /**
    * Add the new table by update the nested table alias map. This is called only in create table
@@ -118,7 +116,7 @@ public:
    * @param new_table_name Name of the new table
    * @param new_columns List of column definations of the new table
    */
-  void AddNewTable(const std::string &new_table_name,
+  void AddNewTable(const Identifier &new_table_name,
                    const std::vector<ManagedPointer<parser::ColumnDefinition>> &new_columns);
 
   /**
@@ -145,7 +143,7 @@ public:
    * @param expr Column value expression
    */
   static void SetColumnPosTuple(const ManagedPointer<catalog::CatalogAccessor> catalog,
-                                const std::string &col_name,
+                                const Identifier &col_name,
                                 ManagedPointer<catalog::TableCatalogEntry> table,
                                 ManagedPointer<parser::ColumnValueExpression> expr);
 
@@ -192,7 +190,7 @@ public:
    * @param alias_name alias name to check for
    * @return true if alias_name is saved in this context, false otherwise
    */
-  bool HasTableAlias(const std::string &alias_name);
+  bool HasTableAlias(const Identifier &alias_name);
 
   /**
    * Retrieves the AliasType saved in this context corresponding to alias name
@@ -200,7 +198,7 @@ public:
    * @param alias_name name of alias to retrieve
    * @return AliasType with name alias_name
    */
-  parser::AliasType &GetTableAlias(const std::string &alias_name);
+  parser::AliasType &GetTableAlias(const Identifier &alias_name);
 
   /**
    * Retrieve the alias saved in this context corresponding to alias_name, if none is found then
@@ -208,7 +206,7 @@ public:
    * @param alias_name name of the alias we are looking for
    * @return AliasType corresponding to alias_name
    */
-  parser::AliasType GetOrCreateTableAlias(const std::string &alias_name);
+  parser::AliasType GetOrCreateTableAlias(const Identifier &alias_name);
 
   /**
    * Get the pointer to the upper context of the current context
@@ -226,7 +224,7 @@ public:
    * reference: a by-value ManagedPointer would only change the callee's copy.
    * @return Return true if the alias is found, false otherwise
    */
-  bool GetRegularTableObj(const std::string &alias,
+  bool GetRegularTableObj(const Identifier &alias,
                           ManagedPointer<parser::ColumnValueExpression> expr,
                           ManagedPointer<catalog::TableCatalogEntry> &tuple);
 
@@ -239,7 +237,7 @@ public:
    * @param expr Column value expression
    * @return Return true if the column is found, false otherwise
    */
-  bool CheckNestedTableColumn(const parser::AliasType &alias, const std::string &col_name,
+  bool CheckNestedTableColumn(const parser::AliasType &alias, const Identifier &col_name,
                               ManagedPointer<parser::ColumnValueExpression> expr);
 
   /**
@@ -263,14 +261,14 @@ public:
    * @return pointer to the {database oid, table oid, schema} corresponding to @p table_name,
    * nullptr if not found
    */
-  ManagedPointer<catalog::TableCatalogEntry> GetTableMapping(const std::string &table_name);
+  ManagedPointer<catalog::TableCatalogEntry> GetTableMapping(const Identifier &table_name);
 
   /**
    * Save mapping from alias name to AliasType in this context
    * @param alias_name alias name to save
    * @param alias_type AliasType to save
    */
-  void AddTableAliasMapping(const std::string &alias_name, const parser::AliasType &alias_type);
+  void AddTableAliasMapping(const Identifier &alias_name, const parser::AliasType &alias_type);
 
   /**
    * Starting at the current context, traverse up to higher level contexts until we find an
@@ -279,7 +277,7 @@ public:
    * @param alias_name name of alias to look for
    * @return AliasType corresponding to alias_name
    */
-  parser::AliasType FindTableAlias(const std::string &alias_name);
+  parser::AliasType FindTableAlias(const Identifier &alias_name);
 };
 } // namespace binder
 } // namespace db7

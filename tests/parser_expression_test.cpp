@@ -110,8 +110,10 @@ std::string ToSExpr(ManagedPointer<AbstractExpression> e) {
   switch (e->GetExpressionType()) {
   case ExpressionType::COLUMN_VALUE: {
     auto col = e.CastManagedPointerTo<ColumnValueExpression>();
-    const std::string table = col->GetTableAlias().GetName(); // copy: returned by value
-    return table.empty() ? col->GetColumnName() : table + "." + col->GetColumnName();
+    // Print the names exactly as stored: Identifier's == ignores case, the tests below must not.
+    const auto alias = col->GetTableAlias(); // returned by value: keep the copy alive
+    const std::string &column = col->GetColumnName().GetIdentifierName();
+    return alias.Empty() ? column : alias.GetName().GetIdentifierName() + "." + column;
   }
   case ExpressionType::VALUE_CONSTANT:
     return ConstantToString(e.CastManagedPointerTo<ConstantValueExpression>());
@@ -121,7 +123,7 @@ std::string ToSExpr(ManagedPointer<AbstractExpression> e) {
   case ExpressionType::STAR: return "*";
   case ExpressionType::TABLE_STAR: {
     auto star = e.CastManagedPointerTo<TableStarExpression>();
-    return star->IsTargetTableSpecified() ? star->GetTargetTable() + ".*" : "*";
+    return star->IsTargetTableSpecified() ? star->GetTargetTable().GetIdentifierName() + ".*" : "*";
   }
   case ExpressionType::OPERATOR_CAST:
     return "(CAST " + ToSExpr(e->GetChild(0)) + " " + TypeToString(e->GetReturnValueType()) + ")";
@@ -167,9 +169,11 @@ std::string SelectToString(ManagedPointer<SelectStatement> s) {
     out += first ? " " : ", ";
     first = false;
     out += ToSExpr(col);
-    if (!col->GetAliasName().empty()) out += " AS " + col->GetAliasName();
+    if (!col->GetAliasName().empty()) out += " AS " + col->GetAliasName().GetIdentifierName();
   }
-  if (s->GetSelectTable() != nullptr) out += " FROM " + s->GetSelectTable()->GetTableName();
+  if (s->GetSelectTable() != nullptr) {
+    out += " FROM " + s->GetSelectTable()->GetTableName().GetIdentifierName();
+  }
   if (s->GetSelectCondition() != nullptr) out += " WHERE " + ToSExpr(s->GetSelectCondition());
   return out;
 }

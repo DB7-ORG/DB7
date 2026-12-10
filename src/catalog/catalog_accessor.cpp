@@ -7,9 +7,7 @@ CatalogAccessor::CatalogAccessor(ManagedPointer<DatabaseCatalog> catalog,
                                  transaction::TransactionContext &txn)
     : catalog_(catalog), txn_(txn) {}
 
-std::string CatalogAccessor::GetDefaultSchema() const {
-  return catalog_->GetDefaultSchema().GetIdentifierName();
-}
+Identifier CatalogAccessor::GetDefaultSchema() const { return catalog_->GetDefaultSchema(); }
 
 SchemaCatalogEntry *CatalogAccessor::FindNamespace(const Identifier &name) {
   auto entry = catalog_->GetSchema(txn_, name, OnEntryNotFound::RETURN_NULL);

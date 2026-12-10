@@ -541,12 +541,12 @@ PostgresParser::ColumnRefTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, C
   switch (nodeTag(node)) {
   case T_String: {
     // TODO(WAN): verify the old system is doing the right thing
-    std::string col_name;
-    std::string table_name;
+    // Point at the strings libpg_query owns; each is copied once, into an Identifier, below.
+    const char *col_name = "";
+    const char *table_name = "";
     bool all_columns = false;
     if (list_length(fields) == 1) {
       col_name = strVal(node);
-      table_name = "";
     } else {
       auto *next_node = static_cast<Node *>(lsecond(fields));
       if (nodeTag(next_node) == T_A_Star) {
@@ -1113,6 +1113,14 @@ static std::vector<std::string> StringList(const List *list) {
   return out;
 }
 
+// List of String nodes naming columns, tables, ... -> vector of Identifier. A null list gives {}.
+static std::vector<Identifier> IdentifierList(const List *list) {
+  std::vector<Identifier> out;
+  out.reserve(list_length(list));
+  for (int i = 0; i < list_length(list); i++) { out.emplace_back(PgStrVal(list_nth(list, i))); }
+  return out;
+}
+
 // The string value of an option like FORMAT csv or DELIMITER ','.
 static const char *DefElemString(const DefElem *def) {
   if (def->arg == nullptr || nodeTag(def->arg) != T_String) {
@@ -1207,7 +1215,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
                                                               CreateStmt *root) {
   auto table_info = MakeTableInfo(root->relation);
 
-  std::unordered_set<std::string> primary_keys;
+  identifier_set_t primary_keys;
   std::vector<std::unique_ptr<ColumnDefinition>> columns;
   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
 
@@ -1226,7 +1234,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
       auto *constraint = reinterpret_cast<Constraint *>(node);
       switch (constraint->contype) {
       case CONSTR_PRIMARY: {
-        for (auto &key : StringList(constraint->keys)) { primary_keys.emplace(std::move(key)); }
+        for (auto &key : IdentifierList(constraint->keys)) { primary_keys.emplace(std::move(key)); }
         break;
       }
       case CONSTR_FOREIGN: {
@@ -1235,10 +1243,9 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
               "CreateTransform: foreign key must list referenced columns");
         }
         auto *ref = constraint->pktable;
-        std::string ref_ns = ref->schemaname != nullptr ? ref->schemaname : "";
         auto fk = std::make_unique<ColumnDefinition>(
-            StringList(constraint->fk_attrs), StringList(constraint->pk_attrs), ref->relname,
-            ref_ns, CharToActionType(constraint->fk_del_action),
+            IdentifierList(constraint->fk_attrs), IdentifierList(constraint->pk_attrs),
+            ref->relname, OrEmpty(ref->schemaname), CharToActionType(constraint->fk_del_action),
             CharToActionType(constraint->fk_upd_action), CharToMatchType(constraint->fk_matchtype));
         foreign_keys.emplace_back(std::move(fk));
         break;
@@ -1386,7 +1393,8 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateIndexTransform(ParseResult *
     throw NOT_IMPLEMENTED_EXCEPTION("CreateIndexTransform error");
   }
 
-  return std::make_unique<CreateStatement>(std::move(table_info), index_type, unique, index_name,
+  return std::make_unique<CreateStatement>(std::move(table_info), index_type, unique,
+                                           Identifier(std::move(index_name)),
                                            std::move(index_attrs));
 }
 
@@ -1394,7 +1402,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateIndexTransform(ParseResult *
 std::unique_ptr<SQLStatement>
 PostgresParser::CreateSchemaTransform(DB7_MAYBE_UNUSED ParseResult *parse_result,
                                       CreateSchemaStmt *root) {
-  std::string schema_name;
+  const char *schema_name = nullptr;
   if (root->schemaname != nullptr) {
     schema_name = root->schemaname;
   } else {
@@ -1423,7 +1431,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTriggerTransform(ParseResult
 
   std::vector<std::string> trigger_funcnames = StringList(root->funcname);
   std::vector<std::string> trigger_args = StringList(root->args);
-  std::vector<std::string> trigger_columns = StringList(root->columns);
+  std::vector<Identifier> trigger_columns = IdentifierList(root->columns);
 
   auto trigger_when = WhenTransform(parse_result, root->whenClause);
   auto trigger_when_ptr = ManagedPointer(trigger_when);
@@ -1499,13 +1507,12 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
       if (constraint->pk_attrs == nullptr) {
         throw NOT_IMPLEMENTED_EXCEPTION("Foreign key columns unspecified");
       }
-      std::vector<std::string> fk_sinks{PgStrVal(linitial(constraint->pk_attrs))};
-      std::vector<std::string> fk_sources{root->colname};
+      std::vector<Identifier> fk_sinks{PgStrVal(linitial(constraint->pk_attrs))};
+      std::vector<Identifier> fk_sources{root->colname};
 
       auto *ref = constraint->pktable;
-      std::string ref_ns = ref->schemaname != nullptr ? ref->schemaname : "";
       auto coldef = std::make_unique<ColumnDefinition>(
-          std::move(fk_sources), std::move(fk_sinks), ref->relname, ref_ns,
+          std::move(fk_sources), std::move(fk_sinks), ref->relname, OrEmpty(ref->schemaname),
           CharToActionType(constraint->fk_del_action), CharToActionType(constraint->fk_upd_action),
           CharToMatchType(constraint->fk_matchtype));
       foreign_keys.emplace_back(std::move(coldef));
@@ -1999,8 +2006,8 @@ std::vector<std::unique_ptr<TableRef>> PostgresParser::WithTransform(ParseResult
 
     std::vector<AliasType> colnames{};
     for (int j = 0; j < list_length(cte->aliascolnames); j++) {
-      colnames.emplace_back(AliasType(std::string(PgStrVal(list_nth(cte->aliascolnames, j))),
-                                      alias_oid_t(static_cast<size_t>(j))));
+      colnames.emplace_back(PgStrVal(list_nth(cte->aliascolnames, j)),
+                            alias_oid_t(static_cast<size_t>(j)));
     }
 
     // WITH ITERATIVE was a NoisePage grammar extension; Postgres only has

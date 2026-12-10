@@ -55,12 +55,13 @@ struct ColumnDefinition {
    * @param fk_sources foreign key sources
    * @param fk_sinks foreign key sinks
    * @param fk_sink_table_name foreign key sink table name
+   * @param fk_sink_namespace_name foreign key sink namespace name, empty if unqualified
    * @param delete_action action to take upon deletion
    * @param update_action action to take upon update
    * @param match_type type of foreign key match
    */
-  ColumnDefinition(std::vector<std::string> fk_sources, std::vector<std::string> fk_sinks,
-                   std::string fk_sink_table_name, std::string fk_sink_namespace_name,
+  ColumnDefinition(std::vector<Identifier> fk_sources, std::vector<Identifier> fk_sinks,
+                   Identifier fk_sink_table_name, Identifier fk_sink_namespace_name,
                    FKConstrActionType delete_action, FKConstrActionType update_action,
                    FKConstrMatchType match_type)
       : type_(DataType::FOREIGN), fk_sources_(std::move(fk_sources)),
@@ -83,7 +84,7 @@ struct ColumnDefinition {
    * @param precision DECIMAL precision (0 for other types)
    * @param scale DECIMAL scale (0 for other types)
    */
-  ColumnDefinition(std::string name, DataType type, bool is_primary, bool is_not_null,
+  ColumnDefinition(Identifier name, DataType type, bool is_primary, bool is_not_null,
                    bool is_unique, ManagedPointer<AbstractExpression> default_expr,
                    ManagedPointer<AbstractExpression> check_expr, int32_t type_modifier,
                    u8 precision = 0, u8 scale = 0)
@@ -207,7 +208,7 @@ struct ColumnDefinition {
   }
 
   /** @return column name */
-  std::string GetColumnName() { return name_; }
+  const Identifier &GetColumnName() const { return name_; }
 
   /** @return column data type */
   DataType GetColumnType() { return type_; }
@@ -231,15 +232,16 @@ struct ColumnDefinition {
   int32_t GetTypeModifier() { return type_modifier_; }
 
   /** @return foreign key sources */
-  std::vector<std::string> GetForeignKeySources() { return fk_sources_; }
+  const std::vector<Identifier> &GetForeignKeySources() const { return fk_sources_; }
 
   /** @return foreign key sinks */
-  std::vector<std::string> GetForeignKeySinks() { return fk_sinks_; }
+  const std::vector<Identifier> &GetForeignKeySinks() const { return fk_sinks_; }
 
   /** @return foreign key sink table name */
-  std::string GetForeignKeySinkTableName() { return fk_sink_table_name_; }
+  const Identifier &GetForeignKeySinkTableName() const { return fk_sink_table_name_; }
 
-  const std::string &GetForeignKeySinkNamespaceName() const { return fk_sink_namespace_name_; }
+  /** @return foreign key sink namespace name, empty if unqualified */
+  const Identifier &GetForeignKeySinkNamespaceName() const { return fk_sink_namespace_name_; }
 
   /** @return foreign key delete action */
   FKConstrActionType GetForeignKeyDeleteAction() { return fk_delete_action_; }
@@ -257,7 +259,7 @@ struct ColumnDefinition {
    * Hashes the current column Definition
    */
   hash_t Hash() const {
-    hash_t hash = HashUtil::Hash(name_);
+    hash_t hash = name_.Hash();
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(type_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<char>(is_primary_)));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<char>(is_not_null_)));
@@ -267,10 +269,10 @@ struct ColumnDefinition {
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(type_modifier_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(precision_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(scale_));
-    hash = HashUtil::CombineHashInRange(hash, fk_sources_.begin(), fk_sources_.end());
-    hash = HashUtil::CombineHashInRange(hash, fk_sinks_.begin(), fk_sinks_.end());
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_sink_table_name_));
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_sink_namespace_name_));
+    for (const auto &src : fk_sources_) hash = HashUtil::CombineHashes(hash, src.Hash());
+    for (const auto &sink : fk_sinks_) hash = HashUtil::CombineHashes(hash, sink.Hash());
+    hash = HashUtil::CombineHashes(hash, fk_sink_table_name_.Hash());
+    hash = HashUtil::CombineHashes(hash, fk_sink_namespace_name_.Hash());
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_delete_action_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_update_action_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_match_type_));
@@ -295,14 +297,12 @@ struct ColumnDefinition {
       return false;
     if ((!check_expr_ && rhs.check_expr_) || (check_expr_ && check_expr_ != rhs.check_expr_))
       return false;
-    if (fk_sources_.size() != rhs.fk_sources_.size()) return false;
-    for (size_t i = 0; i < fk_sources_.size(); i++)
-      if (fk_sources_[i] != rhs.fk_sources_[i]) return false;
-    if (fk_sinks_.size() != rhs.fk_sinks_.size()) return false;
-    for (size_t i = 0; i < fk_sinks_.size(); i++)
-      if (fk_sinks_[i] != rhs.fk_sinks_[i]) return false;
+    if (fk_sources_ != rhs.fk_sources_) return false;
+    if (fk_sinks_ != rhs.fk_sinks_) return false;
     if (fk_sink_table_name_ != rhs.fk_sink_table_name_) return false;
+    if (fk_sink_namespace_name_ != rhs.fk_sink_namespace_name_) return false;
     if (fk_delete_action_ != rhs.fk_delete_action_) return false;
+    if (fk_update_action_ != rhs.fk_update_action_) return false;
     return fk_match_type_ == rhs.fk_match_type_;
   }
 
@@ -314,7 +314,7 @@ struct ColumnDefinition {
   bool operator!=(const ColumnDefinition &rhs) const { return !operator==(rhs); }
 
 private:
-  const std::string name_;
+  const Identifier name_;
 
   const DataType type_;
   bool is_primary_ = false; // not const because of how the parser returns us
@@ -325,10 +325,10 @@ private:
   ManagedPointer<AbstractExpression> check_expr_ = nullptr;
   const int32_t type_modifier_ = -1;
 
-  const std::vector<std::string> fk_sources_;
-  const std::vector<std::string> fk_sinks_;
-  const std::string fk_sink_table_name_;
-  const std::string fk_sink_namespace_name_;
+  const std::vector<Identifier> fk_sources_;
+  const std::vector<Identifier> fk_sinks_;
+  const Identifier fk_sink_table_name_;
+  const Identifier fk_sink_namespace_name_;
 
   const FKConstrActionType fk_delete_action_ = FKConstrActionType::INVALID;
   const FKConstrActionType fk_update_action_ = FKConstrActionType::INVALID;
@@ -344,17 +344,17 @@ private:
 class IndexAttr {
 public:
   /** Create an index attribute on a column name. */
-  explicit IndexAttr(std::string name) : has_expr_(false), name_(std::move(name)), expr_(nullptr) {}
+  explicit IndexAttr(Identifier name) : has_expr_(false), name_(std::move(name)), expr_(nullptr) {}
 
   /** Create an index attribute on an expression. */
   explicit IndexAttr(ManagedPointer<AbstractExpression> expr)
-      : has_expr_(true), name_(""), expr_(expr) {}
+      : has_expr_(true), expr_(expr) {}
 
   /** @return if the index attribute contains expression */
   bool HasExpr() const { return has_expr_; }
 
   /** @return the name of the column that we're indexed on */
-  std::string GetName() const {
+  const Identifier &GetName() const {
     assert(expr_ == nullptr && "Expressions don't come with names.");
     return name_;
   }
@@ -364,7 +364,7 @@ public:
 
 private:
   bool has_expr_;
-  std::string name_;
+  Identifier name_;
   ManagedPointer<AbstractExpression> expr_;
 };
 
@@ -404,7 +404,7 @@ public:
    * @param index_attrs index attributes
    */
   CreateStatement(std::unique_ptr<TableInfo> table_info, IndexType index_type, bool unique,
-                  std::string index_name, std::vector<IndexAttr> index_attrs)
+                  Identifier index_name, std::vector<IndexAttr> index_attrs)
       : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(kIndex),
         index_type_(index_type), unique_index_(unique), index_name_(std::move(index_name)),
         index_attrs_(std::move(index_attrs)) {}
@@ -428,9 +428,9 @@ public:
    * @param trigger_when trigger when clause
    * @param trigger_type trigger type
    */
-  CreateStatement(std::unique_ptr<TableInfo> table_info, std::string trigger_name,
+  CreateStatement(std::unique_ptr<TableInfo> table_info, Identifier trigger_name,
                   std::vector<std::string> trigger_funcnames, std::vector<std::string> trigger_args,
-                  std::vector<std::string> trigger_columns,
+                  std::vector<Identifier> trigger_columns,
                   ManagedPointer<AbstractExpression> trigger_when, int16_t trigger_type)
       : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(kTrigger),
         trigger_name_(std::move(trigger_name)), trigger_funcnames_(std::move(trigger_funcnames)),
@@ -442,7 +442,7 @@ public:
    * @param view_name view name
    * @param view_query query associated with view
    */
-  CreateStatement(std::string view_name, std::unique_ptr<SelectStatement> view_query)
+  CreateStatement(Identifier view_name, std::unique_ptr<SelectStatement> view_query)
       : TableRefStatement(StatementType::CREATE, nullptr), create_type_(kView),
         view_name_(std::move(view_name)), view_query_(std::move(view_query)) {}
 
@@ -476,7 +476,7 @@ public:
   bool IsUniqueIndex() { return unique_index_; }
 
   /** @return index name for [CREATE INDEX] */
-  std::string GetIndexName() { return index_name_; }
+  const Identifier &GetIndexName() const { return index_name_; }
 
   /** @return index attributes for [CREATE INDEX] */
   const std::vector<IndexAttr> &GetIndexAttributes() const { return index_attrs_; }
@@ -485,7 +485,7 @@ public:
   bool IsIfNotExists() { return if_not_exists_; }
 
   /** @return trigger name for [CREATE TRIGGER] */
-  std::string GetTriggerName() { return trigger_name_; }
+  const Identifier &GetTriggerName() const { return trigger_name_; }
 
   /** @return trigger function names for [CREATE TRIGGER] */
   std::vector<std::string> GetTriggerFuncNames() { return trigger_funcnames_; }
@@ -494,7 +494,7 @@ public:
   std::vector<std::string> GetTriggerArgs() { return trigger_args_; }
 
   /** @return trigger columns for [CREATE TRIGGER] */
-  std::vector<std::string> GetTriggerColumns() { return trigger_columns_; }
+  const std::vector<Identifier> &GetTriggerColumns() const { return trigger_columns_; }
 
   /** @return trigger when clause for [CREATE TRIGGER] */
   ManagedPointer<AbstractExpression> GetTriggerWhen() { return ManagedPointer(trigger_when_); }
@@ -504,7 +504,7 @@ public:
   int16_t GetTriggerType() { return trigger_type_; }
 
   /** @return view name for [CREATE VIEW] */
-  std::string GetViewName() { return view_name_; }
+  const Identifier &GetViewName() const { return view_name_; }
 
   /** @return view query for [CREATE VIEW] */
   ManagedPointer<SelectStatement> GetViewQuery() { return ManagedPointer(view_query_); }
@@ -520,23 +520,23 @@ private:
   // CREATE INDEX
   const IndexType index_type_ = IndexType::INVALID;
   const bool unique_index_ = false;
-  const std::string index_name_;
+  const Identifier index_name_;
   const std::vector<IndexAttr> index_attrs_;
 
   // CREATE SCHEMA
   const bool if_not_exists_ = false;
 
   // CREATE TRIGGER
-  const std::string trigger_name_;
+  const Identifier trigger_name_;
   const std::vector<std::string> trigger_funcnames_;
   const std::vector<std::string> trigger_args_;
-  const std::vector<std::string> trigger_columns_;
+  const std::vector<Identifier> trigger_columns_;
   const ManagedPointer<AbstractExpression> trigger_when_ =
       ManagedPointer<AbstractExpression>(nullptr);
   const int16_t trigger_type_ = 0;
 
   // CREATE VIEW
-  const std::string view_name_;
+  const Identifier view_name_;
   const std::unique_ptr<SelectStatement> view_query_;
 };
 } // namespace db7::parser

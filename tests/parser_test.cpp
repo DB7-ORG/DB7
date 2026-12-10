@@ -71,6 +71,16 @@ ManagedPointer<parser::AbstractExpression> WhereOf(parser::ParseResult &result) 
   return SelectOf(result)->GetSelectCondition();
 }
 
+/// A name exactly as the parser stored it. Comparing an Identifier with a string ignores case,
+/// which would hide lowercasing bugs, so the tests compare the raw text instead.
+const std::string &Name(const Identifier &id) { return id.GetIdentifierName(); }
+
+std::vector<std::string> Names(const std::vector<Identifier> &ids) {
+  std::vector<std::string> out;
+  for (const auto &id : ids) out.push_back(id.GetIdentifierName());
+  return out;
+}
+
 // =========================================================================
 // STATEMENTS
 // =========================================================================
@@ -140,12 +150,12 @@ TEST(ParserTest, ColumnReferences) {
 
   auto a = As<parser::ColumnValueExpression>(Col(s, 0));
   EXPECT_EQ(Col(s, 0)->GetExpressionType(), ExpressionType::COLUMN_VALUE);
-  EXPECT_EQ(a->GetColumnName(), "a");
+  EXPECT_EQ(Name(a->GetColumnName()), "a");
   EXPECT_TRUE(a->GetTableAlias().Empty());
 
   auto b = As<parser::ColumnValueExpression>(Col(s, 1));
-  EXPECT_EQ(b->GetColumnName(), "b");
-  EXPECT_EQ(b->GetTableAlias().GetName(), "t");
+  EXPECT_EQ(Name(b->GetColumnName()), "b");
+  EXPECT_EQ(Name(b->GetTableAlias().GetName()), "t");
 }
 
 TEST(ParserTest, StarAndTableStar) {
@@ -167,7 +177,7 @@ TEST(ParserTest, ColumnAliasAndDistinct) {
   auto r = Parse("SELECT DISTINCT a AS x FROM t");
   auto s = SelectOf(*r);
   EXPECT_TRUE(s->IsSelectDistinct());
-  EXPECT_EQ(Col(s, 0)->GetAliasName(), "x");
+  EXPECT_EQ(Name(Col(s, 0)->GetAliasName()), "x");
 
   auto r2 = Parse("SELECT a FROM t");
   EXPECT_FALSE(SelectOf(*r2)->IsSelectDistinct());
@@ -349,14 +359,14 @@ TEST(ParserTest, TableWithAndWithoutAlias) {
     auto table = SelectOf(*r)->GetSelectTable();
     ASSERT_NE(table, nullptr);
     EXPECT_EQ(table->GetTableReferenceType(), parser::TableReferenceType::NAME);
-    EXPECT_EQ(table->GetTableName(), "orders");
-    EXPECT_EQ(table->GetAlias().GetName(), "orders"); // no alias: defaults to the table name
+    EXPECT_EQ(Name(table->GetTableName()), "orders");
+    EXPECT_EQ(Name(table->GetAlias().GetName()), "orders"); // no alias: defaults to the table name
   }
   {
     auto r = Parse("SELECT * FROM orders AS o");
     auto table = SelectOf(*r)->GetSelectTable();
-    EXPECT_EQ(table->GetTableName(), "orders");
-    EXPECT_EQ(table->GetAlias().GetName(), "o");
+    EXPECT_EQ(Name(table->GetTableName()), "orders");
+    EXPECT_EQ(Name(table->GetAlias().GetName()), "o");
   }
 }
 
@@ -365,8 +375,8 @@ TEST(ParserTest, CrossProduct) {
   auto table = SelectOf(*r)->GetSelectTable();
   ASSERT_EQ(table->GetTableReferenceType(), parser::TableReferenceType::CROSS_PRODUCT);
   ASSERT_EQ(table->GetList().size(), 2u);
-  EXPECT_EQ(table->GetList()[0]->GetTableName(), "t");
-  EXPECT_EQ(table->GetList()[1]->GetTableName(), "u");
+  EXPECT_EQ(Name(table->GetList()[0]->GetTableName()), "t");
+  EXPECT_EQ(Name(table->GetList()[1]->GetTableName()), "u");
 }
 
 TEST(ParserTest, JoinTypes) {
@@ -385,8 +395,8 @@ TEST(ParserTest, JoinTypes) {
     auto join = table->GetJoin();
     ASSERT_NE(join, nullptr);
     EXPECT_EQ(join->GetJoinType(), expected);
-    EXPECT_EQ(join->GetLeftTable()->GetTableName(), "t");
-    EXPECT_EQ(join->GetRightTable()->GetTableName(), "u");
+    EXPECT_EQ(Name(join->GetLeftTable()->GetTableName()), "t");
+    EXPECT_EQ(Name(join->GetRightTable()->GetTableName()), "u");
     ASSERT_NE(join->GetJoinCondition(), nullptr);
     EXPECT_EQ(join->GetJoinCondition()->GetExpressionType(), ExpressionType::COMPARE_EQUAL);
   }
@@ -396,7 +406,7 @@ TEST(ParserTest, DerivedTable) {
   auto r = Parse("SELECT s.x FROM (SELECT 1 AS x) AS s");
   auto table = SelectOf(*r)->GetSelectTable();
   ASSERT_EQ(table->GetTableReferenceType(), parser::TableReferenceType::SELECT);
-  EXPECT_EQ(table->GetAlias().GetName(), "s");
+  EXPECT_EQ(Name(table->GetAlias().GetName()), "s");
   ASSERT_NE(table->GetSelect(), nullptr);
   EXPECT_EQ(table->GetSelect()->GetSelectColumns().size(), 1u);
 }
@@ -467,11 +477,11 @@ TEST(ParserTest, CommonTableExpressions) {
   ASSERT_EQ(with.size(), 1u);
   EXPECT_TRUE(with[0]->IsCte());
   EXPECT_TRUE(with[0]->HasSelect());
-  EXPECT_EQ(with[0]->GetAlias().GetName(), "c");
+  EXPECT_EQ(Name(with[0]->GetAlias().GetName()), "c");
   ASSERT_EQ(with[0]->GetCteColumnAliases().size(), 1u);
-  EXPECT_EQ(with[0]->GetCteColumnAliases()[0].GetName(), "y");
+  EXPECT_EQ(Name(with[0]->GetCteColumnAliases()[0].GetName()), "y");
   EXPECT_FALSE(with[0]->IsSyntacticallyInductiveCte());
-  EXPECT_EQ(s->GetSelectTable()->GetTableName(), "c");
+  EXPECT_EQ(Name(s->GetSelectTable()->GetTableName()), "c");
 }
 
 TEST(ParserTest, RecursiveCte) {
@@ -496,21 +506,21 @@ TEST(ParserTest, CreateTableColumns) {
                  "  qty INT UNIQUE)");
   auto c = CreateOf(*r);
   EXPECT_EQ(c->GetCreateType(), parser::CreateStatement::kTable);
-  EXPECT_EQ(c->GetTableName(), "items");
+  EXPECT_EQ(Name(c->GetTableName()), "items");
   EXPECT_FALSE(c->IsIfNotExists());
 
   auto cols = c->GetColumns();
   ASSERT_EQ(cols.size(), 5u);
 
-  EXPECT_EQ(cols[0]->GetColumnName(), "id");
+  EXPECT_EQ(Name(cols[0]->GetColumnName()), "id");
   EXPECT_EQ(cols[0]->GetColumnType(), parser::ColumnDefinition::DataType::BIGINT);
   EXPECT_TRUE(cols[0]->IsPrimaryKey());
 
-  EXPECT_EQ(cols[1]->GetColumnName(), "name");
+  EXPECT_EQ(Name(cols[1]->GetColumnName()), "name");
   EXPECT_EQ(cols[1]->GetValueType().GetTypeId(), SqlTypeId::Varchar);
   EXPECT_FALSE(cols[1]->IsNullable());
 
-  EXPECT_EQ(cols[2]->GetColumnName(), "price");
+  EXPECT_EQ(Name(cols[2]->GetColumnName()), "price");
   const SqlType price = cols[2]->GetValueType();
   EXPECT_EQ(price.GetTypeId(), SqlTypeId::Decimal);
   EXPECT_EQ(price.precision, 10);
@@ -545,9 +555,9 @@ TEST(ParserTest, CreateTableForeignKeys) {
                  "FOREIGN KEY (cid) REFERENCES customers (id) ON DELETE CASCADE)");
   auto fks = CreateOf(*r)->GetForeignKeys();
   ASSERT_EQ(fks.size(), 1u);
-  EXPECT_EQ(fks[0]->GetForeignKeySinkTableName(), "customers");
-  EXPECT_EQ(fks[0]->GetForeignKeySources(), std::vector<std::string>{"cid"});
-  EXPECT_EQ(fks[0]->GetForeignKeySinks(), std::vector<std::string>{"id"});
+  EXPECT_EQ(Name(fks[0]->GetForeignKeySinkTableName()), "customers");
+  EXPECT_EQ(Names(fks[0]->GetForeignKeySources()), std::vector<std::string>{"cid"});
+  EXPECT_EQ(Names(fks[0]->GetForeignKeySinks()), std::vector<std::string>{"id"});
   EXPECT_EQ(fks[0]->GetForeignKeyDeleteAction(), parser::FKConstrActionType::CASCADE);
 }
 
@@ -555,13 +565,13 @@ TEST(ParserTest, CreateIndex) {
   auto r = Parse("CREATE UNIQUE INDEX idx_ab ON t (a, b)");
   auto c = CreateOf(*r);
   EXPECT_EQ(c->GetCreateType(), parser::CreateStatement::kIndex);
-  EXPECT_EQ(c->GetIndexName(), "idx_ab");
-  EXPECT_EQ(c->GetTableName(), "t");
+  EXPECT_EQ(Name(c->GetIndexName()), "idx_ab");
+  EXPECT_EQ(Name(c->GetTableName()), "t");
   EXPECT_TRUE(c->IsUniqueIndex());
   const auto &attrs = c->GetIndexAttributes();
   ASSERT_EQ(attrs.size(), 2u);
-  EXPECT_EQ(attrs[0].GetName(), "a");
-  EXPECT_EQ(attrs[1].GetName(), "b");
+  EXPECT_EQ(Name(attrs[0].GetName()), "a");
+  EXPECT_EQ(Name(attrs[1].GetName()), "b");
 
   auto r2 = Parse("CREATE INDEX idx_a ON t (a)");
   EXPECT_FALSE(CreateOf(*r2)->IsUniqueIndex());
@@ -572,19 +582,19 @@ TEST(ParserTest, CreateSchemaDatabaseView) {
     auto r = Parse("CREATE SCHEMA sales");
     auto c = CreateOf(*r);
     EXPECT_EQ(c->GetCreateType(), parser::CreateStatement::kSchema);
-    EXPECT_EQ(c->GetNamespaceName(), "sales");
+    EXPECT_EQ(Name(c->GetNamespaceName()), "sales");
   }
   {
     auto r = Parse("CREATE DATABASE shop");
     auto c = CreateOf(*r);
     EXPECT_EQ(c->GetCreateType(), parser::CreateStatement::kDatabase);
-    EXPECT_EQ(c->GetDatabaseName(), "shop");
+    EXPECT_EQ(Name(c->GetDatabaseName()), "shop");
   }
   {
     auto r = Parse("CREATE VIEW v AS SELECT a FROM t");
     auto c = CreateOf(*r);
     EXPECT_EQ(c->GetCreateType(), parser::CreateStatement::kView);
-    EXPECT_EQ(c->GetViewName(), "v");
+    EXPECT_EQ(Name(c->GetViewName()), "v");
     ASSERT_NE(c->GetViewQuery(), nullptr);
     EXPECT_EQ(c->GetViewQuery()->GetSelectColumns().size(), 1u);
   }

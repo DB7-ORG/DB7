@@ -18,7 +18,7 @@ hash_t ColumnValueExpression::Hash() const {
   hash_t hash = HashUtil::Hash(GetExpressionType());
   hash = HashUtil::CombineHashes(hash, HashSqlType(GetReturnValueType()));
   hash = HashUtil::CombineHashes(hash, std::hash<parser::AliasType>{}(table_alias_));
-  hash = HashUtil::CombineHashes(hash, HashUtil::Hash(column_name_));
+  hash = HashUtil::CombineHashes(hash, column_name_.Hash());
   hash = HashUtil::CombineHashes(hash, HashUtil::Hash(database_oid_));
   hash = HashUtil::CombineHashes(hash, HashUtil::Hash(table_oid_));
   hash = HashUtil::CombineHashes(hash, HashUtil::Hash(column_oid_));
@@ -41,15 +41,15 @@ bool ColumnValueExpression::operator==(const AbstractExpression &rhs) const {
 
 void ColumnValueExpression::DeriveExpressionName() {
   if (!(this->GetAlias().Empty()))
-    this->SetExpressionName(this->GetAlias().GetName());
+    this->SetExpressionName(this->GetAlias().GetName().GetIdentifierName());
   else
-    this->SetExpressionName(column_name_);
+    this->SetExpressionName(column_name_.GetIdentifierName());
 }
 
 nlohmann::json ColumnValueExpression::ToJson() const {
   nlohmann::json j = AbstractExpression::ToJson();
   j["table_name"] = table_alias_.ToJson();
-  j["column_name"] = column_name_;
+  j["column_name"] = column_name_.GetIdentifierName();
   j["database_oid"] = database_oid_;
   j["table_oid"] = table_oid_;
   j["column_oid"] = column_oid_;
@@ -62,7 +62,7 @@ ColumnValueExpression::FromJson(const nlohmann::json &j) {
   auto e1 = AbstractExpression::FromJson(j);
   exprs.insert(exprs.end(), std::make_move_iterator(e1.begin()), std::make_move_iterator(e1.end()));
   table_alias_.FromJson(j.at("table_name"));
-  column_name_ = j.at("column_name").get<std::string>();
+  column_name_ = Identifier(j.at("column_name").get<std::string>());
   database_oid_ = j.at("database_oid").get<catalog::db_oid_t>();
   table_oid_ = j.at("table_oid").get<catalog::rel_oid_t>();
   column_oid_ = j.at("column_oid").get<catalog::col_oid_t>();

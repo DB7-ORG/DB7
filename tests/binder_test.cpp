@@ -120,9 +120,7 @@ protected:
   }
 };
 
-/// Same, plus two tables. These tests need BinderContext::AddRegularTable(catalog, table_ref,
-/// db_oid) to be implemented: it's an empty stub in binder_context.hpp right now, so every one
-/// of them fails with "column does not exist" until it registers the table.
+/// Same, plus two tables in the default schema.
 class BinderTableTest : public BinderTest {
 protected:
   void SetUp() override {
@@ -392,8 +390,9 @@ TEST_F(BinderTableTest, StarExpandsToAllColumns) {
   const char *names[] = {"id", "name", "balance"};
   for (size_t i = 0; i < 3; ++i) {
     ASSERT_EQ(cols[i]->GetExpressionType(), ExpressionType::COLUMN_VALUE);
-    EXPECT_EQ(cols[i].CastManagedPointerTo<parser::ColumnValueExpression>()->GetColumnName(),
-              names[i]);
+    // Raw text: Identifier's == ignores case, and * should give the catalog's names as stored.
+    const auto col = cols[i].CastManagedPointerTo<parser::ColumnValueExpression>();
+    EXPECT_EQ(col->GetColumnName().GetIdentifierName(), names[i]);
   }
 }
 

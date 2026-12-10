@@ -228,7 +228,7 @@ public:
    * @return unique pointer to the created (CTE) table ref
    */
   static std::unique_ptr<TableRef>
-  CreateCTETableRefBySelect(std::string alias, std::unique_ptr<SelectStatement> select,
+  CreateCTETableRefBySelect(Identifier alias, std::unique_ptr<SelectStatement> select,
                             std::vector<AliasType> cte_col_aliases, parser::CteType cte_type) {
     return std::make_unique<TableRef>(parser::AliasType(std::move(alias)), std::move(select),
                                       std::move(cte_col_aliases), cte_type);
@@ -264,7 +264,7 @@ public:
   }
 
   /** @return The column alias names */
-  std::vector<AliasType> GetCteColumnAliases() { return cte_col_aliases_; }
+  const std::vector<AliasType> &GetCteColumnAliases() const { return cte_col_aliases_; }
 
   /** @return The syntactic type of the CTE (CTEType;:INVALID if TableRef does
    * not correspond to CTE) */
@@ -290,13 +290,13 @@ public:
   }
 
   /** @return The table name */
-  const std::string &GetTableName() { return table_info_->GetTableName(); }
+  const Identifier &GetTableName() const { return table_info_->GetTableName(); }
 
   /** @return The namespace name */
-  const std::string &GetNamespaceName() { return table_info_->GetNamespaceName(); }
+  const Identifier &GetNamespaceName() const { return table_info_->GetNamespaceName(); }
 
   /** @return The database name */
-  const std::string &GetDatabaseName() { return table_info_->GetDatabaseName(); }
+  const Identifier &GetDatabaseName() const { return table_info_->GetDatabaseName(); }
 
   /** @return The SELECT statement */
   ManagedPointer<SelectStatement> GetSelect() { return ManagedPointer(select_); }
@@ -339,7 +339,7 @@ public:
    * all JOINs)
    * @param aliases set to insert aliases into
    */
-  void GetConstituentTableAliases(std::vector<std::string> *aliases);
+  void GetConstituentTableAliases(std::vector<Identifier> *aliases);
 
   /** @return TableRef serialized to json */
   nlohmann::json ToJson() const;

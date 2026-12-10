@@ -4,10 +4,10 @@
 #include "common.hpp"
 #include "parser/expression_defs.hpp"
 #include "shared/hash_util.hpp"
+#include "shared/identifier.hpp"
 #include "shared/json/json_util.hpp"
 #include "shared/managed_pointer.hpp"
 #include "shared/types/sql_type_defs.hpp"
-#include "shared/types/type_defs.hpp"
 
 #include <memory>
 #include <vector>
@@ -41,7 +41,7 @@ inline hash_t HashSqlType(const SqlType &t) {
  */
 class AliasType {
 private:
-  std::string name_;
+  Identifier name_;
   alias_oid_t serial_no_;
   bool serial_valid_;
 
@@ -56,33 +56,27 @@ public:
    * @param name Alias name
    * @param serial_no Serial number
    */
-  explicit AliasType(std::string name, alias_oid_t serial_no)
+  explicit AliasType(Identifier name, alias_oid_t serial_no)
       : name_{std::move(name)}, serial_no_{serial_no}, serial_valid_{true} {}
 
   /**
    * Constructs an alias with a name and invalid serial number
    * @param name Alias name
    */
-  explicit AliasType(std::string &&name) : name_{name}, serial_no_{0}, serial_valid_{false} {}
-
-  /**
-   * Constructs an alias with a name and invalid serial number
-   * @param name Alias name
-   */
-  explicit AliasType(const std::string &name)
-      : name_{std::string(name)}, serial_no_{0}, serial_valid_{false} {}
+  explicit AliasType(Identifier name)
+      : name_{std::move(name)}, serial_no_{0}, serial_valid_{false} {}
 
   /**
    * Gets the name of this alias
    * @return Name of this alias
    */
-  const std::string &GetName() const { return name_; }
+  const Identifier &GetName() const { return name_; }
 
   /**
    * Set the name of this alias
    * @param name name to set alias to
    */
-  void SetName(const std::string &name) { name_ = name; }
+  void SetName(Identifier name) { name_ = std::move(name); }
 
   /**
    * @return Whether or not the serial number of this alias is valid
@@ -351,7 +345,7 @@ public:
   virtual void DeriveExpressionName();
 
   /** @return alias name of this abstract expression */
-  const std::string &GetAliasName() const { return alias_.GetName(); }
+  const Identifier &GetAliasName() const { return alias_.GetName(); }
 
   /**
    * @return The full alias type of this abstract expression
@@ -464,10 +458,9 @@ template <>
 struct hash<db7::parser::AliasType> {
   /**
    * @param p Alias we are hashing
-   * @return Hash value of alias, effectively the hash of the name
+   * @return Hash value of alias: the case-insensitive hash of the name, so that it agrees with
+   * operator== (which compares names case-insensitively through Identifier)
    */
-  size_t operator()(const db7::parser::AliasType &p) const {
-    return std::hash<std::string>{}(p.GetName());
-  }
+  size_t operator()(const db7::parser::AliasType &p) const { return p.GetName().Hash(); }
 };
 } // namespace std

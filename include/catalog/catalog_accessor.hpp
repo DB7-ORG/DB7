@@ -32,7 +32,7 @@ public:
     return type_oid_t(static_cast<uint8_t>(type.GetTypeId()));
   }
 
-  std::string GetDefaultSchema() const;
+  Identifier GetDefaultSchema() const;
 
   SchemaCatalogEntry &GetNamespace(const Identifier &name);
   TableCatalogEntry &GetTable(const Identifier &ns, const Identifier &name);

@@ -91,18 +91,17 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
         sel_cols = ref->GetSelect()->GetSelectColumns();
       }
 
-      auto column_aliases = ref->GetCteColumnAliases(); // Get aliases from TableRef
-      auto columns = sel_cols;                          // AbstractExpressions in select
+      const auto &column_aliases = ref->GetCteColumnAliases(); // Get aliases from TableRef
+      auto columns = sel_cols;                                 // AbstractExpressions in select
 
       const auto num_aliases = column_aliases.size();
       const auto num_columns = columns.size();
 
       if (num_aliases > num_columns) {
-        throw BINDER_EXCEPTION(("WITH query " + ref->GetAlias().GetName() + " has " +
-                                std::to_string(num_columns) + " columns available but " +
-                                std::to_string(num_aliases) + " specified")
-                                   .c_str(),
-                               ErrorCode::ERRCODE_INVALID_SCHEMA_DEFINITION);
+        throw BINDER_EXCEPTION(
+            fmt::format("WITH query {} has {} columns available but {} specified",
+                        ref->GetAlias().GetName().GetIdentifierName(), num_columns, num_aliases),
+            ErrorCode::ERRCODE_INVALID_SCHEMA_DEFINITION);
       }
 
       // Go through the SELECT statements inside the CTEs and set the alias for each column to the
@@ -112,14 +111,17 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
       std::vector<parser::AliasType> aliases{};
       for (std::size_t i = 0; i < num_aliases; i++) {
         const auto serial_no = parser::alias_oid_t(catalog_->GetNewTempOid());
-        columns[i]->SetAlias(parser::AliasType(column_aliases[i].GetName(), serial_no));
-        aliases.emplace_back(parser::AliasType(column_aliases[i].GetName(), serial_no));
-        ref->cte_col_aliases_[i] = parser::AliasType(column_aliases[i].GetName(), serial_no);
+        // column_aliases[i] is ref->cte_col_aliases_[i]: build the new alias before overwriting it
+        parser::AliasType new_alias(column_aliases[i].GetName(), serial_no);
+        columns[i]->SetAlias(new_alias);
+        aliases.emplace_back(new_alias);
+        ref->cte_col_aliases_[i] = std::move(new_alias);
       }
 
       for (std::size_t i = num_aliases; i < num_columns; ++i) {
         const auto serial_no = parser::alias_oid_t(catalog_->GetNewTempOid());
-        auto new_alias = parser::AliasType(columns[i]->GetExpressionName(), serial_no);
+        // The derived expression name becomes the column's alias, i.e. a real identifier.
+        auto new_alias = parser::AliasType(Identifier(columns[i]->GetExpressionName()), serial_no);
         if (new_alias.Empty()) { new_alias = parser::AliasType("?column?", serial_no); }
         columns[i]->SetAlias(new_alias);
         aliases.emplace_back(new_alias);
@@ -267,49 +269,50 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
   //  table_oid, column_oid) at this point
   if (expr->GetTableOid() == catalog::INVALID_TABLE_OID) {
     ManagedPointer<catalog::TableCatalogEntry> tuple;
-    const auto &table_alias = expr->GetTableAlias();
-    std::string table_alias_name = table_alias.GetName();
-    std::string col_name = expr->GetColumnName();
+    // A copy on purpose: SetTableAlias below replaces the expression's alias, and the checks
+    // further down want the alias as it was written.
+    const auto table_alias = expr->GetTableAlias();
+    const Identifier &table_alias_name = table_alias.GetName();
+    // Identifier compares case-insensitively, so the names need no lower-casing here.
+    const Identifier &col_name = expr->GetColumnName();
     if (table_alias.Empty() && col_name.empty() &&
         expr->GetColumnOid() != catalog::INVALID_COLUMN_OID) {
       throw BINDER_EXCEPTION(fmt::format("ORDER BY position \"{}\" is not in select list",
                                          std::to_string(expr->GetColumnOid())),
                              ErrorCode::ERRCODE_UNDEFINED_COLUMN);
     }
-    // Convert all the names to lower cases
-    std::transform(table_alias_name.begin(), table_alias_name.end(), table_alias_name.begin(),
-                   ::tolower);
-    std::transform(col_name.begin(), col_name.end(), col_name.begin(), ::tolower);
 
     // Table name not specified in the expression. Loop through all the table in the binder context.
     if (table_alias.Empty()) {
       if (context_ == nullptr || !context_->SetColumnPosTuple(catalog_, expr)) {
-        throw BINDER_EXCEPTION(fmt::format("column \"{}\" does not exist", col_name),
-                               ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+        throw BINDER_EXCEPTION(
+            fmt::format("column \"{}\" does not exist", col_name.GetIdentifierName()),
+            ErrorCode::ERRCODE_UNDEFINED_COLUMN);
       }
     } else {
       // Table name is present
 
       // A qualified column (t.a) with no FROM clause at all, e.g. SELECT t.a;
       if (context_ == nullptr) {
-        throw BINDER_EXCEPTION(
-            fmt::format("missing FROM-clause entry for table \"{}\"", table_alias_name),
-            ErrorCode::ERRCODE_UNDEFINED_TABLE);
+        throw BINDER_EXCEPTION(fmt::format("missing FROM-clause entry for table \"{}\"",
+                                           table_alias_name.GetIdentifierName()),
+                               ErrorCode::ERRCODE_UNDEFINED_TABLE);
       }
 
       // We need to update the table alias serial number to match that of the corresponding tableref
       // if there is one
-      expr->SetTableAlias(context_->FindTableAlias(expr->GetTableAlias().GetName()));
+      expr->SetTableAlias(context_->FindTableAlias(table_alias_name));
       if (context_->GetRegularTableObj(table_alias_name, expr, tuple)) {
-        if (!BinderContext::ColumnInSchema(tuple, Identifier(col_name))) {
-          throw BINDER_EXCEPTION(fmt::format("column \"{}\" does not exist", col_name),
-                                 ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+        if (!BinderContext::ColumnInSchema(tuple, col_name)) {
+          throw BINDER_EXCEPTION(
+              fmt::format("column \"{}\" does not exist", col_name.GetIdentifierName()),
+              ErrorCode::ERRCODE_UNDEFINED_COLUMN);
         }
         BinderContext::SetColumnPosTuple(catalog_, col_name, tuple, expr);
       } else if (!context_->CheckNestedTableColumn(table_alias, col_name, expr)) {
-        throw BINDER_EXCEPTION(
-            fmt::format("Invalid table reference {}", expr->GetTableAlias().GetName()),
-            ErrorCode::ERRCODE_UNDEFINED_TABLE);
+        throw BINDER_EXCEPTION(fmt::format("Invalid table reference {}",
+                                           expr->GetTableAlias().GetName().GetIdentifierName()),
+                               ErrorCode::ERRCODE_UNDEFINED_TABLE);
       }
     }
   }
@@ -578,9 +581,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TableRef> node) {
       // Copy CTE table's schema for this alias
       context_->AddCTETableAlias(node->GetTableName(), node->GetAlias().GetName());
     } else {
-      // Not a CTE, check whether it is a regular table
-      catalog_->GetTable(Identifier(node->GetNamespaceName()), Identifier(node->GetTableName()));
-
+      // Not a CTE: AddRegularTable looks the table up and throws if it doesn't exist
       context_->AddRegularTable(catalog_, node);
     }
   }
@@ -615,9 +616,10 @@ void BindNodeVisitor::UnifyOrderByExpression(
     } else if (exprs[idx].Get()->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
       auto column_value_expression =
           exprs[idx].CastManagedPointerTo<parser::ColumnValueExpression>();
-      std::string column_name = column_value_expression->GetColumnName();
-      const std::string &table_name = column_value_expression->GetTableAlias().GetName();
-      if (table_name.empty() && !column_name.empty()) {
+      const Identifier &column_name = column_value_expression->GetColumnName();
+      // GetTableAlias() returns a copy, so don't keep a reference into it.
+      const bool has_table = !column_value_expression->GetTableAlias().Empty();
+      if (!has_table && !column_name.empty()) {
         for (auto select_expression : select_items) {
           auto abstract_select_expression =
               select_expression.CastManagedPointerTo<parser::AbstractExpression>();
@@ -658,7 +660,7 @@ void BindNodeVisitor::SetUniqueTableAlias(ManagedPointer<parser::TableRef> node)
   context_->AddTableAliasMapping(node->GetAlias().GetName(), node->GetAlias());
 }
 
-std::string BindNodeVisitor::NamespaceOrDefault(const std::string &ns) const {
+Identifier BindNodeVisitor::NamespaceOrDefault(const Identifier &ns) const {
   return ns.empty() ? catalog_->GetDefaultSchema() : ns;
 }
 
@@ -675,12 +677,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateStatement> node) {
   case parser::CreateStatement::CreateType::kTable: {
     // ValidateDatabaseName(node->GetDatabaseName());
 
-    bool exists = catalog_->ExistsTable(Identifier(node->GetNamespaceName()),
-                                        Identifier(node->GetTableName()));
-    if (exists) {
+    if (catalog_->ExistsTable(node->GetNamespaceName(), node->GetTableName())) {
+      const auto ns = NamespaceOrDefault(node->GetNamespaceName());
       throw BINDER_EXCEPTION(fmt::format("relation \"{}\" already exists \"{}\"",
-                                         node->GetTableName(),
-                                         NamespaceOrDefault(node->GetNamespaceName())),
+                                         node->GetTableName().GetIdentifierName(),
+                                         ns.GetIdentifierName()),
                              ErrorCode::ERRCODE_INVALID_SCHEMA_NAME);
     }
 
@@ -695,11 +696,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateStatement> node) {
     }
     for (const auto &fk : node->GetForeignKeys()) {
       // foreign key does not have check exprssion nor default expression
-      auto &tbl = catalog_->GetTable(Identifier(fk->GetForeignKeySinkNamespaceName()),
-                                     Identifier(fk->GetForeignKeySinkTableName()));
+      auto &tbl = catalog_->GetTable(fk->GetForeignKeySinkNamespaceName(),
+                                     fk->GetForeignKeySinkTableName());
 
-      auto src = fk->GetForeignKeySources();
-      auto ref = fk->GetForeignKeySinks();
+      const auto &src = fk->GetForeignKeySources();
+      const auto &ref = fk->GetForeignKeySinks();
 
       // TODO(Ling): assuming no composite key? Do we support create type?
       //  Where should we check uniqueness constraint
@@ -711,7 +712,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateStatement> node) {
       auto &columns = tbl.GetColumns();
       for (size_t i = 0; i < src.size(); i++) {
         // auto ref_col = catalog_->GetSchema(table_oid).GetColumn(ref[i]);
-        auto ref_col = columns.GetColumn(Identifier(ref[i]));
+        const auto &ref_col = columns.GetColumn(ref[i]);
 
         bool find = false;
         for (const auto &col : node->GetColumns()) {
@@ -723,14 +724,15 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateStatement> node) {
               throw BINDER_EXCEPTION(
                   fmt::format(
                       "Foreign key source column {} type does not match reference column type",
-                      src[i]),
+                      src[i].GetIdentifierName()),
                   ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
 
             break;
           }
         }
         if (!find)
-          throw BINDER_EXCEPTION(fmt::format("Cannot find column {} in foreign key source", src[i]),
+          throw BINDER_EXCEPTION(fmt::format("Cannot find column {} in foreign key source",
+                                             src[i].GetIdentifierName()),
                                  ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
       }
     }
