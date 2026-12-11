@@ -107,7 +107,6 @@ online index creation:
 # Binder
 
 - need to add to binder/catalog a layer that manages multiple databases (not important for now)
-- implement create table
 
 # Papers
 

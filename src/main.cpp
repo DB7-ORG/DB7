@@ -26,6 +26,7 @@
 
 #include "common.hpp"
 #include "execution/codegen/runtime/raise.hpp"
+#include "execution/compilers/compiler.hpp"
 #include "parser/postgres_parser.hpp"
 
 #include <atomic>
@@ -507,7 +508,7 @@ static void PrintResult(int64_t bits, const SqlType &t) {
   }
   std::cout << '\n';
 }
-int main8() {
+int main() {
   // Column types and nullability come from the catalog (columns_cust below).
   // Note: if the binder still ignores the schema qualifier, use schema "main" and "FROM t".
   std::string sql = "SELECT a + CAST(b AS DOUBLE PRECISION) FROM schema_default.t";
@@ -629,25 +630,18 @@ int main8() {
     cb.Ret(ToSlot(cb, r));
     cg.EndFunction();
 
-    // ---- print (before TPDE: it may modify the module) ----------------------
-    std::error_code ec;
-    llvm::raw_fd_ostream out("eval.ll", ec, llvm::sys::fs::OF_Text);
-    if (ec) throw std::runtime_error("cannot open eval.ll: " + ec.message());
-    mod.print(out, nullptr);
-    out.flush();
-
-    // ---- compile with TPDE and map into memory ------------------------------
-    auto tpde = tpde_llvm::LLVMCompiler::create(triple);
-    if (!tpde) throw std::runtime_error("TPDE: unsupported target");
-    auto mapper = tpde->compile_and_map(mod, [](std::string_view name) -> void * {
-      if (name == "db7_raise") return reinterpret_cast<void *>(&execution::db7_raise);
-      if (name == "db7_debug") return reinterpret_cast<void *>(&execution::db7_debug);
-      return nullptr; // unknown external symbol
-    });
-    if (!mapper) throw std::runtime_error("TPDE: compilation failed");
+    // ---- compile ------------------------------------------------------------
+    // Backend and debugging come from DB7_JIT_* env vars; or set them here:
+    //   execution::JitOptions opts; opts.backend = execution::Backend::Llvm; opts.debug = true;
+    auto compiler = execution::MakeCompiler();
+    std::unique_ptr<execution::CompiledModule> code;
+    {
+      MeasureScope m("Backend");
+      code = compiler->Compile(mod); // may modify `mod`
+    }
 
     using EvalFn = int64_t (*)(int64_t *, uint8_t *, uint8_t *);
-    auto eval = reinterpret_cast<EvalFn>(mapper.lookup_global(fn));
+    auto eval = code->Get<EvalFn>("eval"); // valid while `code` is alive
 
     // ---- run --------------------------------------------------------------
     std::vector<int64_t> values(n);
@@ -673,7 +667,7 @@ int main8() {
   return EXIT_SUCCESS;
 }
 
-int main() {
+int main8() {
   // Column types and nullability come from the catalog (columns_cust below).
   // Note: if the binder still ignores the schema qualifier, use schema "main" and "FROM t".
   std::string sql = R"sql(

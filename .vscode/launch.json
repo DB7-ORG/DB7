@@ -9,7 +9,6 @@
       "args": [],
       "stopAtEntry": false,
       "cwd": "${workspaceFolder}",
-      "environment": [],
       "externalConsole": false,
       "internalConsoleOptions": "openOnSessionStart",
       "MIMode": "gdb",
@@ -18,8 +17,22 @@
         {
           "text": "-enable-pretty-printing",
           "ignoreFailures": true
+        },
+        {
+          "text": "set breakpoint pending on",
+          "ignoreFailures": true
         }
-      ]
+      ],
+      "environment": [
+        {
+          "name": "DB7_JIT_BACKEND",
+          "value": "llvm"
+        },
+        {
+          "name": "DB7_JIT_DEBUG",
+          "value": "1"
+        }
+      ],
     },
     {
       "name": "Test",

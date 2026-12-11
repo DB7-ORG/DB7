@@ -19,12 +19,12 @@
       "-DNDB7DEBUG",
       "-c",
       "-o",
-      "obj/release/binder/sql_node_visitor.o",
-      "src/binder/sql_node_visitor.cpp"
+      "obj/release/binder/bind_node_visitor.o",
+      "src/binder/bind_node_visitor.cpp"
     ],
     "directory": "/home/jovankatanic/DB7",
-    "file": "/home/jovankatanic/DB7/src/binder/sql_node_visitor.cpp",
-    "output": "/home/jovankatanic/DB7/obj/release/binder/sql_node_visitor.o"
+    "file": "/home/jovankatanic/DB7/src/binder/bind_node_visitor.cpp",
+    "output": "/home/jovankatanic/DB7/obj/release/binder/bind_node_visitor.o"
   },
   {
     "arguments": [
@@ -46,12 +46,12 @@
       "-DNDB7DEBUG",
       "-c",
       "-o",
-      "obj/release/binder/bind_node_visitor.o",
-      "src/binder/bind_node_visitor.cpp"
+      "obj/release/binder/sql_node_visitor.o",
+      "src/binder/sql_node_visitor.cpp"
     ],
     "directory": "/home/jovankatanic/DB7",
-    "file": "/home/jovankatanic/DB7/src/binder/bind_node_visitor.cpp",
-    "output": "/home/jovankatanic/DB7/obj/release/binder/bind_node_visitor.o"
+    "file": "/home/jovankatanic/DB7/src/binder/sql_node_visitor.cpp",
+    "output": "/home/jovankatanic/DB7/obj/release/binder/sql_node_visitor.o"
   },
   {
     "arguments": [
@@ -1261,12 +1261,12 @@
       "-DNDB7DEBUG",
       "-c",
       "-o",
-      "obj/release/shared/config/config.o",
-      "src/shared/config/config.cpp"
+      "obj/release/shared/data_structures/token_queue.o",
+      "src/shared/data_structures/token_queue.cpp"
     ],
     "directory": "/home/jovankatanic/DB7",
-    "file": "/home/jovankatanic/DB7/src/shared/config/config.cpp",
-    "output": "/home/jovankatanic/DB7/obj/release/shared/config/config.o"
+    "file": "/home/jovankatanic/DB7/src/shared/data_structures/token_queue.cpp",
+    "output": "/home/jovankatanic/DB7/obj/release/shared/data_structures/token_queue.o"
   },
   {
     "arguments": [
@@ -1288,12 +1288,12 @@
       "-DNDB7DEBUG",
       "-c",
       "-o",
-      "obj/release/shared/data_structures/token_queue.o",
-      "src/shared/data_structures/token_queue.cpp"
+      "obj/release/shared/config/config.o",
+      "src/shared/config/config.cpp"
     ],
     "directory": "/home/jovankatanic/DB7",
-    "file": "/home/jovankatanic/DB7/src/shared/data_structures/token_queue.cpp",
-    "output": "/home/jovankatanic/DB7/obj/release/shared/data_structures/token_queue.o"
+    "file": "/home/jovankatanic/DB7/src/shared/config/config.cpp",
+    "output": "/home/jovankatanic/DB7/obj/release/shared/config/config.o"
   },
   {
     "arguments": [
@@ -1348,6 +1348,60 @@
     "directory": "/home/jovankatanic/DB7",
     "file": "/home/jovankatanic/DB7/src/execution/codegen/operations/sql_ops.cpp",
     "output": "/home/jovankatanic/DB7/obj/release/execution/codegen/operations/sql_ops.o"
+  },
+  {
+    "arguments": [
+      "/usr/bin/clang++-22",
+      "-std=c++20",
+      "-Iinclude",
+      "-Isrc",
+      "-march=native",
+      "-Wall",
+      "-Wextra",
+      "-Wno-unused-parameter",
+      "-Wno-unused-but-set-variable",
+      "-Wno-return-type",
+      "-isystem",
+      "/usr/lib/llvm-22/include",
+      "-isystem",
+      "include/third_party/tpde/tpde-llvm/include",
+      "-O2",
+      "-DNDB7DEBUG",
+      "-c",
+      "-o",
+      "obj/release/execution/compilers/debugger.o",
+      "src/execution/compilers/debugger.cpp"
+    ],
+    "directory": "/home/jovankatanic/DB7",
+    "file": "/home/jovankatanic/DB7/src/execution/compilers/debugger.cpp",
+    "output": "/home/jovankatanic/DB7/obj/release/execution/compilers/debugger.o"
+  },
+  {
+    "arguments": [
+      "/usr/bin/clang++-22",
+      "-std=c++20",
+      "-Iinclude",
+      "-Isrc",
+      "-march=native",
+      "-Wall",
+      "-Wextra",
+      "-Wno-unused-parameter",
+      "-Wno-unused-but-set-variable",
+      "-Wno-return-type",
+      "-isystem",
+      "/usr/lib/llvm-22/include",
+      "-isystem",
+      "include/third_party/tpde/tpde-llvm/include",
+      "-O2",
+      "-DNDB7DEBUG",
+      "-c",
+      "-o",
+      "obj/release/execution/compilers/compiler.o",
+      "src/execution/compilers/compiler.cpp"
+    ],
+    "directory": "/home/jovankatanic/DB7",
+    "file": "/home/jovankatanic/DB7/src/execution/compilers/compiler.cpp",
+    "output": "/home/jovankatanic/DB7/obj/release/execution/compilers/compiler.o"
   },
   {
     "arguments": [
@@ -1483,6 +1537,33 @@
     "directory": "/home/jovankatanic/DB7",
     "file": "/home/jovankatanic/DB7/src/execution/executor.cpp",
     "output": "/home/jovankatanic/DB7/obj/release/execution/executor.o"
+  },
+  {
+    "arguments": [
+      "/usr/bin/clang++-22",
+      "-std=c++20",
+      "-Iinclude",
+      "-Isrc",
+      "-march=native",
+      "-Wall",
+      "-Wextra",
+      "-Wno-unused-parameter",
+      "-Wno-unused-but-set-variable",
+      "-Wno-return-type",
+      "-isystem",
+      "/usr/lib/llvm-22/include",
+      "-isystem",
+      "include/third_party/tpde/tpde-llvm/include",
+      "-O2",
+      "-DNDB7DEBUG",
+      "-c",
+      "-o",
+      "obj/release/optimizer/query_to_operator_transformer.o",
+      "src/optimizer/query_to_operator_transformer.cpp"
+    ],
+    "directory": "/home/jovankatanic/DB7",
+    "file": "/home/jovankatanic/DB7/src/optimizer/query_to_operator_transformer.cpp",
+    "output": "/home/jovankatanic/DB7/obj/release/optimizer/query_to_operator_transformer.o"
   },
   {
     "arguments": [

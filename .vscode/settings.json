@@ -17,5 +17,6 @@
   "C_Cpp.intelliSenseEngine": "disabled",
   "editor.detectIndentation": false,
   "editor.insertSpaces": true,
-  "editor.tabSize": 2
+  "editor.tabSize": 2,
+  "debug.allowBreakpointsEverywhere": true
 }
