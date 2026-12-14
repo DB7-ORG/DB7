@@ -28,6 +28,8 @@ public:
 
   idx_t GetNewTempOid() { return (1 << sizeof(temp_oid_counter_)) | (++temp_oid_counter_); }
 
+  transaction::TransactionContext &GetTxn() { return txn_; }
+
   type_oid_t GetTypeOidFromTypeId(const SqlType &type) {
     return type_oid_t(static_cast<uint8_t>(type.GetTypeId()));
   }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "optimizer/abstract_optimizer_node_contents.hpp"
 #include "shared/managed_pointer.hpp"
 #include <memory>
 #include <vector>
@@ -26,7 +27,7 @@ public:
   /**
    * @return A pointer to the AbstractOptimizerNodeContents that this node contains.
    */
-  // virtual ManagedPointer<AbstractOptimizerNodeContents> Contents() const = 0;
+  virtual ManagedPointer<AbstractOptimizerNodeContents> Contents() const = 0;
 
   /**
    * @return a copy of the node

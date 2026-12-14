@@ -1,33 +1,70 @@
 #pragma once
 
 #include "common.hpp"
-#include "shared/macro_helper.hpp"
+#include "parser/expression_defs.hpp"
+#include "shared/hash_util.hpp"
+#include "shared/managed_pointer.hpp"
 
 namespace db7::optimizer {
 
-enum class OperatorType : u8 { INVALID, CREATE_TABLE };
+class OperatorVisitor;
+
+enum class OperatorType {
+  UNDEFINED = 0,
+  LEAF,
+  LOGICALCREATETABLE,
+  LOGICALPHYSICALDELIMITER,
+};
 
 class AbstractOptimizerNodeContents {
 protected:
-  OperatorType type_;
+  ManagedPointer<AbstractOptimizerNodeContents> contents_{};
 
 public:
   AbstractOptimizerNodeContents() = default;
 
-  explicit AbstractOptimizerNodeContents(OperatorType type) : type_(type) {}
+  explicit AbstractOptimizerNodeContents(ManagedPointer<AbstractOptimizerNodeContents> contents)
+      : contents_(contents) {}
 
   virtual ~AbstractOptimizerNodeContents() = default;
 
 public:
-  template <class TARGET>
-  TARGET &Cast() {
-    DB7_ASSERT(type_ == TARGET::TYPE, "optimizer operator cast to the wrong type");
-    return reinterpret_cast<TARGET &>(*this);
+  virtual void Accept(ManagedPointer<OperatorVisitor> v) const = 0;
+
+  virtual std::string GetName() const = 0;
+
+  virtual OperatorType GetOpType() const = 0;
+
+  virtual parser::ExpressionType GetExpType() const = 0;
+
+  virtual bool IsPhysical() const = 0;
+
+  virtual bool IsLogical() const = 0;
+
+  virtual bool IsDefined() const { return contents_ != nullptr; }
+
+  virtual bool operator==(const AbstractOptimizerNodeContents &r) const {
+    bool equal = GetOpType() == r.GetOpType() && GetExpType() == r.GetExpType();
+
+    if (equal && IsDefined() && r.IsDefined()) { return *contents_ == *r.contents_; }
+
+    return equal && !IsDefined() && !r.IsDefined();
   }
-  template <class TARGET>
-  const TARGET &Cast() const {
-    DB7_ASSERT(type_ == TARGET::TYPE, "optimizer operator cast to the wrong type");
-    return reinterpret_cast<const TARGET &>(*this);
+
+  template <typename T>
+  ManagedPointer<T> GetContentsAs() const {
+    if (contents_) {
+      auto &n = *contents_;
+      if (typeid(n) == typeid(T)) { return ManagedPointer<T>(dynamic_cast<T *>(contents_.Get())); }
+    }
+    return nullptr;
+  }
+
+  virtual hash_t Hash() const {
+    OperatorType op_type = GetOpType();
+    parser::ExpressionType exp_type = GetExpType();
+    return (op_type != OperatorType::UNDEFINED) ? HashUtil::Hash(op_type)
+                                                : HashUtil::Hash(exp_type);
   }
 };
 } // namespace db7::optimizer
