@@ -1,6 +1,7 @@
 #include "execution/compilers/compiler.hpp"
 #include "execution/codegen/runtime/raise.hpp" // TODO: the header that declares db7_raise / db7_debug
-#include "execution/compilers/debugger.hpp"
+#include "execution/debugger/debugger.hpp"
+#include "execution/execution_common.hpp"
 #include "execution/operators/print_operator.hpp"
 
 #include <tpde-llvm/LLVMCompiler.hpp>
@@ -82,15 +83,16 @@ void InitNativeTarget() {
 // ------------------------------------------------------------------ shared module prep
 // Runs before either backend: debug info first (it re-prints the module), then the verifier,
 // which also checks the debug info.
-void PrepareModule(llvm::Module &m, const JitOptions &o) {
-  if (o.debug) LlvmIrDebugger::AttachIRSourceLines(m, o.debug_dir);
-  if (o.verify) {
-    std::string msg;
-    llvm::raw_string_ostream os(msg);
-    if (llvm::verifyModule(m, &os)) {
-      os.flush();
-      throw std::runtime_error("JIT: invalid module:\n" + msg);
-    }
+void PrepareModule(DB7_MAYBE_UNUSED llvm::Module &m) {
+  // Does something only in debug mode
+  if constexpr (!kJitDebug) return;
+
+  LlvmIrDebugger::AttachIRSourceLines(m, kJitDebugDir);
+  std::string msg;
+  llvm::raw_string_ostream os(msg);
+  if (llvm::verifyModule(m, &os)) {
+    os.flush();
+    throw std::runtime_error("JIT: invalid module:\n" + msg);
   }
 }
 
@@ -193,84 +195,66 @@ public:
   }
 };
 
-// ------------------------------------------------------------------ options
-JitOptions JitOptions::FromEnv() {
-  JitOptions o;
-  auto env = [](const char *key) -> std::string_view {
-    const char *v = std::getenv(key);
-    return v ? v : "";
-  };
-  if (auto v = env("DB7_JIT_BACKEND"); !v.empty()) {
-    if (v == "llvm")
-      o.backend = Backend::Llvm;
-    else if (v == "tpde")
-      o.backend = Backend::Tpde;
-    else
-      throw std::runtime_error("DB7_JIT_BACKEND must be tpde or llvm, got " + std::string(v));
-  }
-  if (auto v = env("DB7_JIT_DEBUG"); !v.empty()) o.debug = v != "0";
-  if (auto v = env("DB7_JIT_DEBUG_DIR"); !v.empty()) o.debug_dir = v;
-  if (auto v = env("DB7_JIT_VERIFY"); !v.empty()) o.verify = v != "0";
-  if (auto v = env("DB7_JIT_OPT"); !v.empty()) o.opt = v == "0" ? OptLevel::O0 : OptLevel::O2;
-  return o;
-}
-
-std::unique_ptr<Compiler> MakeCompiler(const JitOptions &options) {
-  switch (options.backend) {
-  case Backend::Tpde: return std::make_unique<TpdeCompiler>(options);
-  case Backend::Llvm: return std::make_unique<LlvmCompiler>(options);
+std::unique_ptr<Compiler> MakeCompiler(const Backend backend) {
+  switch (backend) {
+  case Backend::Tpde: return std::make_unique<TpdeCompiler>();
+  case Backend::Llvm: return std::make_unique<LlvmCompiler>();
   }
   throw std::logic_error("MakeCompiler: unknown backend");
 }
 
 // ------------------------------------------------------------------ TpdeCompiler
-TpdeCompiler::TpdeCompiler(JitOptions options) : options_(std::move(options)) {
+TpdeCompiler::TpdeCompiler() : Compiler(Backend::Tpde) {
   tpde_ = tpde_llvm::LLVMCompiler::create(llvm::Triple(llvm::sys::getProcessTriple()));
   if (!tpde_) throw std::runtime_error("TPDE: unsupported target");
-  if (options_.debug) loader_ = std::make_shared<OrcLoader>(/*debugger=*/true);
+  if constexpr (kJitDebug) { loader_ = std::make_shared<OrcLoader>(/*debugger=*/true); }
 }
 
 TpdeCompiler::~TpdeCompiler() = default;
 
-std::unique_ptr<CompiledModule> TpdeCompiler::Compile(llvm::Module &m) {
-  PrepareModule(m, options_);
+std::unique_ptr<CompiledModule> TpdeCompiler::Compile(llvm::Module &m,
+                                                      DB7_MAYBE_UNUSED OptLevel opt) {
+  PrepareModule(m);
 
-  if (loader_) { // debug: go through an object file so the debugger can be told about it
+  if constexpr (kJitDebug) {
+    DB7_ASSERT(loader_, "Loader must be provided");
     std::vector<uint8_t> object;
     if (!tpde_->compile_to_elf(m, object)) throw std::runtime_error("TPDE: compilation failed");
     llvm::StringRef bytes(reinterpret_cast<const char *>(object.data()), object.size());
     return loader_->Load(llvm::MemoryBuffer::getMemBufferCopy(bytes, m.getModuleIdentifier()));
+  } else {
+    auto mapper = tpde_->compile_and_map(m, [](std::string_view name) -> void * {
+      return FindRuntimeSymbol(name); // nullptr = unknown symbol, TPDE fails the compile
+    });
+    if (!mapper) throw std::runtime_error("TPDE: compilation failed");
+
+    std::unordered_map<std::string, void *> functions;
+    for (llvm::Function &f : m)
+      if (!f.isDeclaration()) functions.emplace(f.getName().str(), mapper.lookup_global(&f));
+    return std::make_unique<TpdeModule>(std::move(mapper), std::move(functions));
   }
-
-  auto mapper = tpde_->compile_and_map(m, [](std::string_view name) -> void * {
-    return FindRuntimeSymbol(name); // nullptr = unknown symbol, TPDE fails the compile
-  });
-  if (!mapper) throw std::runtime_error("TPDE: compilation failed");
-
-  std::unordered_map<std::string, void *> functions;
-  for (llvm::Function &f : m)
-    if (!f.isDeclaration()) functions.emplace(f.getName().str(), mapper.lookup_global(&f));
-  return std::make_unique<TpdeModule>(std::move(mapper), std::move(functions));
 }
 
 // ------------------------------------------------------------------ LlvmCompiler
-LlvmCompiler::LlvmCompiler(JitOptions options) : options_(std::move(options)) {
+LlvmCompiler::LlvmCompiler() : Compiler(Backend::Llvm) {
   InitNativeTarget();
   auto jtmb = Unwrap(orc::JITTargetMachineBuilder::detectHost(), "LLVM: detecting host");
-  jtmb.setCodeGenOptLevel(options_.opt == OptLevel::O0 ? llvm::CodeGenOptLevel::None
-                                                       : llvm::CodeGenOptLevel::Default);
   jtmb.setRelocationModel(llvm::Reloc::PIC_);
   tm_ = Unwrap(jtmb.createTargetMachine(), "LLVM: creating target machine");
-  loader_ = std::make_shared<OrcLoader>(/*debugger=*/options_.debug);
+  loader_ = std::make_shared<OrcLoader>(/*debugger=*/kJitDebug);
 }
 
 LlvmCompiler::~LlvmCompiler() = default;
 
-std::unique_ptr<CompiledModule> LlvmCompiler::Compile(llvm::Module &m) {
+std::unique_ptr<CompiledModule> LlvmCompiler::Compile(llvm::Module &m, OptLevel opt) {
+  const bool o0 = opt == OptLevel::O0;
+  tm_->setOptLevel(o0 ? llvm::CodeGenOptLevel::None : llvm::CodeGenOptLevel::Default);
+  tm_->setFastISel(o0);
+
   m.setDataLayout(tm_->createDataLayout());
   SetTargetTriple(m, tm_->getTargetTriple());
-  PrepareModule(m, options_); // before optimizing, so the locations follow the instructions
-  Optimize(m, *tm_, options_.opt);
+  PrepareModule(m);
+  Optimize(m, *tm_, opt);
 
   orc::SimpleCompiler compile(*tm_); // IR -> in-memory ELF object
   return loader_->Load(Unwrap(compile(m), "LLVM: code generation"));

@@ -21,18 +21,12 @@
         {
           "text": "set breakpoint pending on",
           "ignoreFailures": true
-        }
-      ],
-      "environment": [
-        {
-          "name": "DB7_JIT_BACKEND",
-          "value": "llvm"
         },
         {
-          "name": "DB7_JIT_DEBUG",
-          "value": "1"
+          "text": "source ${workspaceFolder}/tools/gdb/debugger_gdb.py"
         }
       ],
+      "environment": [],
     },
     {
       "name": "Test",

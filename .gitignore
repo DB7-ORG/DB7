@@ -54,3 +54,4 @@ specs/**/*.tlc
 specs/**/states
 obj/
 .jit/*.ll
+.jit

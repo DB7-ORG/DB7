@@ -1,15 +1,21 @@
-#include "execution/compilers/debugger.hpp"
+#include "execution/debugger/debugger.hpp"
+#include "execution/debugger/instruction_ids.hpp"
 
 #include <llvm/ADT/SmallString.h>
+#include <llvm/IR/AssemblyAnnotationWriter.h>
 #include <llvm/IR/DIBuilder.h>
 #include <llvm/IR/DebugInfo.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/FormattedStream.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -18,15 +24,76 @@
 #include <vector>
 
 namespace db7 {
+
+namespace {
+// Lines longer than this don't push the ID column further right; they get their ID after
+// a single space instead.
+constexpr unsigned kMaxIdColumn = 72;
+
+// Prints `; id=N` at the end of each instruction line that has an ID, all starting in the
+// same column so they read as a separate column next to the code.
+class IdComments final : public llvm::AssemblyAnnotationWriter {
+private:
+  const std::unordered_map<const llvm::Value *, uint64_t> &ids_;
+  unsigned column_;
+
+public:
+  IdComments(const std::unordered_map<const llvm::Value *, uint64_t> &ids, unsigned column)
+      : ids_(ids), column_(column) {}
+
+  void printInfoComment(const llvm::Value &v, llvm::formatted_raw_ostream &os) override {
+    auto it = ids_.find(&v);
+    if (it == ids_.end()) return;
+    os.PadToColumn(column_); // a single space if the line is already past the column
+    os << "; id=" << it->second;
+  }
+};
+
+// The ID column: two spaces past the longest instruction line, at most kMaxIdColumn.
+// Instruction lines are the ones indented by two spaces.
+unsigned IdColumn(std::string_view ir) {
+  size_t longest = 0;
+  for (size_t pos = 0; pos < ir.size();) {
+    size_t end = ir.find('\n', pos);
+    if (end == std::string_view::npos) end = ir.size();
+    std::string_view line = ir.substr(pos, end - pos);
+    if (line.size() > 2 && line[0] == ' ' && line[1] == ' ' && line.size() <= kMaxIdColumn)
+      longest = std::max(longest, line.size());
+    pos = end + 1;
+  }
+  return static_cast<unsigned>(longest + 2);
+}
+} // namespace
+
 std::string LlvmIrDebugger::AttachIRSourceLines(llvm::Module &m, std::string_view dir) {
   // Old debug info would print as `!dbg` suffixes and `#dbg_value` lines and break the
   // line counting below.
   llvm::StripDebugInfo(m);
 
+  // Instruction IDs (instruction_ids.hpp) move from metadata, which would print as
+  // `, !db7.id !7`, into `; id=N` comments at the end of each line.
+  std::unordered_map<const llvm::Value *, uint64_t> ids;
+  for (llvm::Function &f : m)
+    for (llvm::BasicBlock &bb : f)
+      for (llvm::Instruction &inst : bb)
+        if (auto id = execution::InstructionId(inst)) {
+          ids.emplace(&inst, *id);
+          inst.setMetadata(execution::kInstructionIdKind, nullptr);
+        }
+
+  // The file name is a hash of the IR *without* the IDs: IDs come from a process-wide
+  // counter and shift when other queries compile first, while the IR stays the same.
+  // The comments do not add lines, so breakpoints stay valid either way.
+  std::string without_ids;
+  {
+    llvm::raw_string_ostream os(without_ids);
+    m.print(os, nullptr);
+  }
   std::string text;
   {
+    IdComments annotate(ids, IdColumn(without_ids));
     llvm::raw_string_ostream os(text);
-    m.print(os, nullptr);
+    m.print(os, &annotate);
   }
 
   // ------------------------------------------------------------------ write the file
@@ -39,7 +106,7 @@ std::string LlvmIrDebugger::AttachIRSourceLines(llvm::Module &m, std::string_vie
     throw std::runtime_error("JIT debug: " + path.str().str() +
                              " exists but is not a directory (delete it)");
   char name[32];
-  std::snprintf(name, sizeof name, "q_%016zx.ll", std::hash<std::string>{}(text));
+  std::snprintf(name, sizeof name, "q_%016zx.ll", std::hash<std::string>{}(without_ids));
   llvm::sys::path::append(path, name);
   {
     std::error_code ec;

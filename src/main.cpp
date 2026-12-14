@@ -633,11 +633,11 @@ int main() {
     // ---- compile ------------------------------------------------------------
     // Backend and debugging come from DB7_JIT_* env vars; or set them here:
     //   execution::JitOptions opts; opts.backend = execution::Backend::Llvm; opts.debug = true;
-    auto compiler = execution::MakeCompiler();
+    auto compiler = execution::MakeCompiler(execution::Backend::Llvm);
     std::unique_ptr<execution::CompiledModule> code;
     {
       MeasureScope m("Backend");
-      code = compiler->Compile(mod); // may modify `mod`
+      code = compiler->Compile(mod, execution::OptLevel::O0); // may modify `mod`
     }
 
     using EvalFn = int64_t (*)(int64_t *, uint8_t *, uint8_t *);

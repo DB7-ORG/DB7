@@ -105,6 +105,7 @@ online index creation:
 - // TODO execution date, timestamp and string
 
 - figure out debugger how it works
+- add names to variables in debug mode so its more readable somehow
 
 # Binder
 

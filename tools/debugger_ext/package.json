@@ -1,0 +1,177 @@
+{
+  "name": "db7-jit-debug",
+  "displayName": "db7 JIT debugging",
+  "description": "Buttons for db7's gdb commands: stop where a JIT instruction was generated, show its call stack, manage marks.",
+  "publisher": "db7",
+  "version": "0.0.5",
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Debuggers"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "db7.goToOrigin",
+        "title": "Stop Where This Instruction Is Generated (Restart)",
+        "category": "db7",
+        "icon": "$(debug-step-back)"
+      },
+      {
+        "command": "db7.goToOriginFrame",
+        "title": "Stop Where This Instruction Is Generated, Choose Frame... (Restart)",
+        "category": "db7"
+      },
+      {
+        "command": "db7.mark",
+        "title": "Mark This Instruction (No Restart)",
+        "category": "db7"
+      },
+      {
+        "command": "db7.where",
+        "title": "Show Where This Instruction Was Generated",
+        "category": "db7",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "db7.listMarks",
+        "title": "List Marks",
+        "category": "db7"
+      },
+      {
+        "command": "db7.clearMarks",
+        "title": "Clear All Marks",
+        "category": "db7",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "db7.toggleMark",
+        "title": "Toggle Mark on This Line",
+        "category": "db7",
+        "icon": "$(circle-large-outline)"
+      },
+      {
+        "command": "db7.removeMark",
+        "title": "Remove Mark on This Line",
+        "category": "db7"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "db7.goToOrigin",
+          "when": "resourceExtname == .ll && inDebugMode",
+          "group": "navigation@1"
+        },
+        {
+          "command": "db7.where",
+          "when": "resourceExtname == .ll && inDebugMode",
+          "group": "navigation@2"
+        },
+        {
+          "command": "db7.clearMarks",
+          "when": "resourceExtname == .ll",
+          "group": "navigation@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "db7.toggleMark",
+          "when": "resourceExtname == .ll && inDebugMode",
+          "group": "db7@0"
+        },
+        {
+          "command": "db7.goToOrigin",
+          "when": "resourceExtname == .ll && inDebugMode",
+          "group": "db7@1"
+        },
+        {
+          "command": "db7.goToOriginFrame",
+          "when": "resourceExtname == .ll && inDebugMode",
+          "group": "db7@2"
+        },
+        {
+          "command": "db7.mark",
+          "when": "resourceExtname == .ll && inDebugMode",
+          "group": "db7@3"
+        },
+        {
+          "command": "db7.where",
+          "when": "resourceExtname == .ll && inDebugMode",
+          "group": "db7@4"
+        },
+        {
+          "command": "db7.clearMarks",
+          "when": "resourceExtname == .ll",
+          "group": "db7@5"
+        },
+        {
+          "command": "db7.removeMark",
+          "when": "resourceExtname != .ll",
+          "group": "db7@6"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "db7.goToOrigin",
+          "when": "resourceExtname == .ll && inDebugMode"
+        },
+        {
+          "command": "db7.goToOriginFrame",
+          "when": "resourceExtname == .ll && inDebugMode"
+        },
+        {
+          "command": "db7.mark",
+          "when": "resourceExtname == .ll && inDebugMode"
+        },
+        {
+          "command": "db7.where",
+          "when": "resourceExtname == .ll && inDebugMode"
+        },
+        {
+          "command": "db7.listMarks",
+          "when": "inDebugMode"
+        },
+        {
+          "command": "db7.toggleMark",
+          "when": "editorTextFocus"
+        },
+        {
+          "command": "db7.removeMark",
+          "when": "editorTextFocus"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "db7.goToOrigin",
+        "key": "ctrl+alt+o",
+        "when": "editorTextFocus && resourceExtname == .ll && inDebugMode"
+      },
+      {
+        "command": "db7.where",
+        "key": "ctrl+alt+w",
+        "when": "editorTextFocus && resourceExtname == .ll && inDebugMode"
+      }
+    ],
+    "configuration": {
+      "title": "db7 JIT debugging",
+      "properties": {
+        "db7.jitDebugDir": {
+          "type": "string",
+          "default": ".jit",
+          "description": "Folder with the .ll files and break_on_ids, relative to the workspace folder (kJitDebugDir)."
+        }
+      }
+    }
+  }
+}

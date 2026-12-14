@@ -1,5 +1,8 @@
 #pragma once
 
+#include "execution/debugger/instruction_ids.hpp"
+#include "execution/execution_common.hpp"
+
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
@@ -28,10 +31,26 @@ using IRCallee = llvm::FunctionCallee;
 // the typed Value<T> layer picks the right method (SDiv vs UDiv, ...).
 class CodeBuilder {
 private:
+#ifndef NDB7DEBUG
+  // Debug: every instruction gets an ID (db7 debugger)
+  llvm::IRBuilder<llvm::ConstantFolder, llvm::IRBuilderCallbackInserter> builder_;
+#else
   llvm::IRBuilder<> builder_;
+#endif
 
 public:
+#ifndef NDB7DEBUG
+  explicit CodeBuilder(llvm::LLVMContext &ctx)
+      : builder_(ctx, llvm::ConstantFolder(),
+                 llvm::IRBuilderCallbackInserter([](llvm::Instruction *i) { TagInstruction(i); })) {
+  }
+#else
   explicit CodeBuilder(llvm::LLVMContext &ctx) : builder_(ctx) {}
+#endif
+
+  // The callback captures `this`: a copied or moved CodeBuilder would call into the old one.
+  CodeBuilder(const CodeBuilder &) = delete;
+  CodeBuilder &operator=(const CodeBuilder &) = delete;
 
   // ---------------------------------------------------------------- types
   template <class T>
