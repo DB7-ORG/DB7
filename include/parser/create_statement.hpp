@@ -313,6 +313,8 @@ struct ColumnDefinition {
    */
   bool operator!=(const ColumnDefinition &rhs) const { return !operator==(rhs); }
 
+  void SetForeignKeySinkNamespaceName(Identifier ns) { fk_sink_namespace_name_ = std::move(ns); }
+
 private:
   const Identifier name_;
 
@@ -327,8 +329,8 @@ private:
 
   const std::vector<Identifier> fk_sources_;
   const std::vector<Identifier> fk_sinks_;
-  const Identifier fk_sink_table_name_;
-  const Identifier fk_sink_namespace_name_;
+  Identifier fk_sink_table_name_;
+  Identifier fk_sink_namespace_name_;
 
   const FKConstrActionType fk_delete_action_ = FKConstrActionType::INVALID;
   const FKConstrActionType fk_update_action_ = FKConstrActionType::INVALID;
@@ -347,8 +349,7 @@ public:
   explicit IndexAttr(Identifier name) : has_expr_(false), name_(std::move(name)), expr_(nullptr) {}
 
   /** Create an index attribute on an expression. */
-  explicit IndexAttr(ManagedPointer<AbstractExpression> expr)
-      : has_expr_(true), expr_(expr) {}
+  explicit IndexAttr(ManagedPointer<AbstractExpression> expr) : has_expr_(true), expr_(expr) {}
 
   /** @return if the index attribute contains expression */
   bool HasExpr() const { return has_expr_; }
@@ -390,10 +391,10 @@ public:
   CreateStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type,
                   std::vector<std::unique_ptr<ColumnDefinition>> columns,
                   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys,
-                  bool if_not_exists = false)
+                  bool if_not_exists = false, std::vector<std::vector<Identifier>> unique_keys = {})
       : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(create_type),
         columns_(std::move(columns)), foreign_keys_(std::move(foreign_keys)),
-        if_not_exists_(if_not_exists) {}
+        unique_keys_(std::move(unique_keys)), if_not_exists_(if_not_exists) {}
 
   /**
    * CREATE INDEX
@@ -509,6 +510,9 @@ public:
   /** @return view query for [CREATE VIEW] */
   ManagedPointer<SelectStatement> GetViewQuery() { return ManagedPointer(view_query_); }
 
+  /** @return UNIQUE constraints for [CREATE TABLE], each a list of column names */
+  const std::vector<std::vector<Identifier>> &GetUniqueKeys() const { return unique_keys_; }
+
 private:
   // ALL
   const CreateType create_type_;
@@ -516,6 +520,7 @@ private:
   // CREATE TABLE, CREATE DATABASE
   const std::vector<std::unique_ptr<ColumnDefinition>> columns_;
   const std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys_;
+  const std::vector<std::vector<Identifier>> unique_keys_;
 
   // CREATE INDEX
   const IndexType index_type_ = IndexType::INVALID;

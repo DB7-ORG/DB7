@@ -2,8 +2,10 @@
 
 #include "shared/error/exception.hpp"
 #include "shared/identifier.hpp"
+#include "shared/pointers/optional_ptr.hpp"
 #include "shared/types/sql_type_defs.hpp"
 #include "storage/layouts/storage_column_desc.hpp"
+#include <optional>
 
 namespace db7::catalog {
 
@@ -60,6 +62,18 @@ public:
     auto it = name_map.find(name);
     if (it == name_map.end()) { throw CATALOG_EXCEPTION("Column not found"); }
     return columns[it->second];
+  }
+
+  optional_ptr<const CatalogColumnDefinition> TryGetColumn(const Identifier &name) const {
+    auto it = name_map.find(name);
+    if (it == name_map.end()) { return nullptr; }
+    return &columns[it->second];
+  }
+
+  std::optional<column_t> TryGetColumnIndex(const Identifier &name) const {
+    auto it = name_map.find(name);
+    if (it == name_map.end()) { return std::nullopt; }
+    return it->second;
   }
 
 public:

@@ -7,6 +7,8 @@ CatalogAccessor::CatalogAccessor(ManagedPointer<DatabaseCatalog> catalog,
                                  transaction::TransactionContext &txn)
     : catalog_(catalog), txn_(txn) {}
 
+const Identifier &CatalogAccessor::GetCatalogName() const { return catalog_->GetName(); }
+
 Identifier CatalogAccessor::GetDefaultSchema() const { return catalog_->GetDefaultSchema(); }
 
 SchemaCatalogEntry *CatalogAccessor::FindNamespace(const Identifier &name) {

@@ -52,6 +52,8 @@ class JoinDefinition;
 class LimitDescription;
 class OrderByDescription;
 class TableRef;
+
+struct ColumnDefinition;
 } // namespace parser
 
 namespace binder {
@@ -115,6 +117,8 @@ public:
   void Visit(ManagedPointer<parser::OrderByDescription> node) override;
   void Visit(ManagedPointer<parser::TableRef> node) override;
 
+  void ValidateForeignKey(ManagedPointer<parser::CreateStatement> node,
+                          ManagedPointer<parser::ColumnDefinition> fk);
   void Visit(ManagedPointer<parser::CreateStatement> node) override;
 
 private:

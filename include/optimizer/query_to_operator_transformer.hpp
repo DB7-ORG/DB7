@@ -16,6 +16,9 @@ private:
   std::unique_ptr<OperatorNode> output_expr_;
 
 public:
+  QueryToOperatorTransformer(ManagedPointer<catalog::CatalogAccessor> catalog,
+                             ManagedPointer<parser::ParseResult> parse_result);
+
   void Visit(ManagedPointer<parser::CreateStatement> op);
 };
 } // namespace optimizer

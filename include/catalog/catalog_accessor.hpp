@@ -34,6 +34,7 @@ public:
     return type_oid_t(static_cast<uint8_t>(type.GetTypeId()));
   }
 
+  const Identifier &GetCatalogName() const;
   Identifier GetDefaultSchema() const;
 
   SchemaCatalogEntry &GetNamespace(const Identifier &name);

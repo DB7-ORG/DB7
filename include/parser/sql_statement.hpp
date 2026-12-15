@@ -188,6 +188,8 @@ public:
    * @return database name
    */
   virtual const Identifier &GetDatabaseName() const { return table_info_->GetDatabaseName(); }
+
+  void SetNamespaceName(const Identifier &name) { table_info_->namespace_name_ = name; }
 };
 
 } // namespace db7::parser

@@ -1236,6 +1236,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
   identifier_set_t primary_keys;
   std::vector<std::unique_ptr<ColumnDefinition>> columns;
   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
+  std::vector<std::vector<Identifier>> unique_keys;
 
   for (int i = 0; i < list_length(root->tableElts); i++) {
     auto *node = static_cast<Node *>(list_nth(root->tableElts, i));
@@ -1253,6 +1254,10 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
       switch (constraint->contype) {
       case CONSTR_PRIMARY: {
         for (auto &key : IdentifierList(constraint->keys)) { primary_keys.emplace(std::move(key)); }
+        break;
+      }
+      case CONSTR_UNIQUE: {
+        unique_keys.emplace_back(IdentifierList(constraint->keys));
         break;
       }
       case CONSTR_FOREIGN: {
@@ -1292,9 +1297,9 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
     }
   }
 
-  return std::make_unique<CreateStatement>(std::move(table_info),
-                                           CreateStatement::CreateType::kTable, std::move(columns),
-                                           std::move(foreign_keys), root->if_not_exists);
+  return std::make_unique<CreateStatement>(
+      std::move(table_info), CreateStatement::CreateType::kTable, std::move(columns),
+      std::move(foreign_keys), root->if_not_exists, std::move(unique_keys));
 }
 
 // Postgres.CreatedbStmt -> noisepage.CreateStatement
@@ -1359,10 +1364,9 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateFunctionTransform(ParseResul
     }
   }
 
-  return std::make_unique<CreateFunctionStatement>(replace, std::move(func_name),
-                                                   std::move(namespace_name), std::move(func_body),
-                                                   std::move(return_type),
-                                                   std::move(func_parameters), pl_type, as_type);
+  return std::make_unique<CreateFunctionStatement>(
+      replace, std::move(func_name), std::move(namespace_name), std::move(func_body),
+      std::move(return_type), std::move(func_parameters), pl_type, as_type);
 }
 
 // Postgres.IndexStmt -> noisepage.CreateStatement
