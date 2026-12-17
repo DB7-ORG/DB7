@@ -1313,7 +1313,7 @@ PostgresParser::CreateDatabaseTransform(DB7_MAYBE_UNUSED ParseResult *parse_resu
   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
   // TODO(WAN): per the old system, more options need to be converted
   return std::make_unique<CreateDatabaseStatement>(std::move(table_info),
-                                                   CreateStatement::kDatabase, false);
+                                                   CreateStatement::kDatabase);
 }
 
 // Postgres.CreateFunctionStmt -> noisepage.CreateFunctionStatement
@@ -1479,8 +1479,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTriggerTransform(ParseResult
   //     std::move(table_info), trigger_name, std::move(trigger_funcnames), std::move(trigger_args),
   //     std::move(trigger_columns), trigger_when_ptr, trigger_type);
 
-  return std::make_unique<CreateTriggerStatement>(std::move(table_info), CreateStatement::kTrigger,
-                                                  false);
+  return std::make_unique<CreateTriggerStatement>(std::move(table_info), CreateStatement::kTrigger);
 }
 
 // Postgres.ViewStmt -> noisepage.CreateStatement
@@ -1495,7 +1494,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateViewTransform(ParseResult *p
   auto view_query = SelectTransform(parse_result, reinterpret_cast<SelectStmt *>(root->query));
 
   // return std::make_unique<CreateStatement>(view_name, std::move(view_query));
-  return std::make_unique<CreateViewStatement>(nullptr, CreateStatement::kView, false);
+  return std::make_unique<CreateViewStatement>(nullptr, CreateStatement::kView);
 }
 
 // Postgres.ColumnDef -> noisepage.ColumnDefinition

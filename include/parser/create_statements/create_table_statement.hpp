@@ -9,6 +9,7 @@ private:
   const std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys_;
   const std::vector<std::vector<Identifier>> primary_keys_;
   const std::vector<std::vector<Identifier>> unique_keys_;
+  const bool if_not_exists_;
 
 public:
   CreateTableStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type,
@@ -16,9 +17,9 @@ public:
                        std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys,
                        std::vector<std::vector<Identifier>> primary_keys,
                        std::vector<std::vector<Identifier>> unique_keys, bool if_not_exists = false)
-      : CreateStatement(std::move(table_info), create_type, if_not_exists),
-        columns_(std::move(columns)), foreign_keys_(std::move(foreign_keys)),
-        primary_keys_(std::move(primary_keys)), unique_keys_(std::move(unique_keys)) {}
+      : CreateStatement(std::move(table_info), create_type), columns_(std::move(columns)),
+        foreign_keys_(std::move(foreign_keys)), primary_keys_(std::move(primary_keys)),
+        unique_keys_(std::move(unique_keys)), if_not_exists_(if_not_exists) {}
 
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override { v->Visit(ManagedPointer(this)); }
 
@@ -43,5 +44,7 @@ public:
     for (const auto &fk : foreign_keys_) { foreign_keys.emplace_back(ManagedPointer(fk)); }
     return foreign_keys;
   }
+
+  bool IsIfNotExists() { return if_not_exists_; }
 };
 } // namespace db7::parser

@@ -217,7 +217,7 @@ struct ColumnDefinition {
   bool IsPrimaryKey() { return is_primary_; }
 
   /** @return true if column nullable */
-  bool IsNullable() const { return !is_not_null_; }
+  bool IsNullable() const { return !is_not_null_ && !is_primary_; }
 
   /** @return true if column should be unique */
   bool IsUnique() { return is_unique_; }
@@ -387,10 +387,9 @@ public:
 
   // TODO this is the only valid ctor rest should be rfactored as seperate entities like
   // CreateIndexStatement, CreateSchemaStatement ...
-  CreateStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type,
-                  bool if_not_exists = false)
-      : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(create_type),
-        if_not_exists_(if_not_exists) {}
+  CreateStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type)
+      : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(create_type) {
+  }
 
   /**
    * CREATE INDEX
@@ -412,8 +411,7 @@ public:
    * @param if_not_exists true if "IF NOT EXISTS" was used, false otherwise
    */
   CreateStatement(std::unique_ptr<TableInfo> table_info, bool if_not_exists)
-      : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(kSchema),
-        if_not_exists_(if_not_exists) {}
+      : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(kSchema) {}
 
   /**
    * CREATE TRIGGER
@@ -462,9 +460,6 @@ public:
   /** @return index attributes for [CREATE INDEX] */
   const std::vector<IndexAttr> &GetIndexAttributes() const { return index_attrs_; }
 
-  /** @return true if "IF NOT EXISTS" for [CREATE SCHEMA], false otherwise */
-  bool IsIfNotExists() { return if_not_exists_; }
-
   /** @return trigger name for [CREATE TRIGGER] */
   const Identifier &GetTriggerName() const { return trigger_name_; }
 
@@ -499,9 +494,6 @@ private:
   const bool unique_index_ = false;
   const Identifier index_name_;
   const std::vector<IndexAttr> index_attrs_;
-
-  // CREATE SCHEMA
-  const bool if_not_exists_ = false;
 
   // CREATE TRIGGER
   const Identifier trigger_name_;

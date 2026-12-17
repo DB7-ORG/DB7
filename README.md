@@ -117,6 +117,9 @@ online index creation:
 - tests for binder create table
 - // TODO this is the only valid ctor rest should be rfactored as seperate entities like
   // CreateIndexStatement, CreateSchemaStatement ...
+  also implement rest of the classes added
+
+- split column definition into fk and regular columns
 
 # Papers
 

@@ -6,9 +6,8 @@ namespace db7::parser {
 class CreateViewStatement final : public CreateStatement {
 private:
 public:
-  CreateViewStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type,
-                      bool if_not_exists = false)
-      : CreateStatement(std::move(table_info), create_type, if_not_exists) {}
+  CreateViewStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type)
+      : CreateStatement(std::move(table_info), create_type) {}
 
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override { v->Visit(ManagedPointer(this)); }
 };

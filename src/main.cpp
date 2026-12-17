@@ -549,6 +549,7 @@ int main() {
   std::unordered_map<std::string, bool> nullable_by_name;
   for (auto &col : tbl.GetColumns()) {
     // check nullable
+    (void)col;
   }
 
   auto accessor = catalog::CatalogAccessor(ManagedPointer(&catalog), *context);
