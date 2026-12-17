@@ -8,7 +8,7 @@
 
 #define TABLE_FILE_HEADER_SIZE 16
 
-#define MAX_OPEN_FILES 128u
+#define MAX_OPEN_FILES 512u
 using file_t = int;
 
 namespace db7::storage {

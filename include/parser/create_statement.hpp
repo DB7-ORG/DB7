@@ -391,10 +391,12 @@ public:
   CreateStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type,
                   std::vector<std::unique_ptr<ColumnDefinition>> columns,
                   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys,
+                  std::vector<std::vector<Identifier>> primary_keys = {},
                   bool if_not_exists = false, std::vector<std::vector<Identifier>> unique_keys = {})
       : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(create_type),
         columns_(std::move(columns)), foreign_keys_(std::move(foreign_keys)),
-        unique_keys_(std::move(unique_keys)), if_not_exists_(if_not_exists) {}
+        unique_keys_(std::move(unique_keys)), primary_keys_(std::move(primary_keys)),
+        if_not_exists_(if_not_exists) {}
 
   /**
    * CREATE INDEX
@@ -513,6 +515,9 @@ public:
   /** @return UNIQUE constraints for [CREATE TABLE], each a list of column names */
   const std::vector<std::vector<Identifier>> &GetUniqueKeys() const { return unique_keys_; }
 
+  /** @return PRIMARY constraints for [CREATE TABLE], each a list of column names */
+  const std::vector<std::vector<Identifier>> &GetPrimaryKeys() const { return primary_keys_; }
+
 private:
   // ALL
   const CreateType create_type_;
@@ -521,6 +526,7 @@ private:
   const std::vector<std::unique_ptr<ColumnDefinition>> columns_;
   const std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys_;
   const std::vector<std::vector<Identifier>> unique_keys_;
+  const std::vector<std::vector<Identifier>> primary_keys_;
 
   // CREATE INDEX
   const IndexType index_type_ = IndexType::INVALID;

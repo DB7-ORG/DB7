@@ -110,10 +110,11 @@ online index creation:
 # Binder
 
 - need to add to binder/catalog a layer that manages multiple databases (not important for now)
-- refactor create table as seperate node
+- refactor create table as seperate node (first)
 - move impl to utils
 - finish query to operator transformer
 - // TODO fk_columns and pk_columns should be filled by the binder
+- tests for binder create table
 
 # Papers
 

@@ -18,7 +18,6 @@ class TableCatalogEntry final : public TableCatalogEntryBase {
 
 private:
   // counter that generates table oids
-  static inline std::atomic<table_id> next_oid_{1};
   table_id NextOid();
 
 public:

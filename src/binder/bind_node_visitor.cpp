@@ -906,6 +906,35 @@ void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateStatement>
   }
 }
 
+void BindPrimaryKey(ManagedPointer<parser::CreateStatement> node) {
+  const auto &primary_keys = node->GetPrimaryKeys();
+  if (primary_keys.empty()) { return; } // a primary key is optional
+
+  if (primary_keys.size() > 1) {
+    throw BINDER_EXCEPTION(fmt::format("multiple primary keys for table \"{}\" are not allowed",
+                                       node->GetTableName().GetIdentifierName()),
+                           ErrorCode::ERRCODE_INVALID_TABLE_DEFINITION);
+  }
+
+  const auto &columns = node->GetColumns();
+  identifier_set_t seen;
+  for (const auto &name : primary_keys.front()) {
+    auto it = std::find_if(columns.begin(), columns.end(),
+                           [&](const auto &col) { return col->GetColumnName() == name; });
+    if (it == columns.end()) {
+      throw BINDER_EXCEPTION(
+          fmt::format("column \"{}\" named in key does not exist", name.GetIdentifierName()),
+          ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+    }
+    if (!seen.emplace(name).second) {
+      throw BINDER_EXCEPTION(fmt::format("column \"{}\" appears twice in primary key constraint",
+                                         name.GetIdentifierName()),
+                             ErrorCode::ERRCODE_DUPLICATE_COLUMN);
+    }
+    (*it)->SetPrimary(true);
+  }
+}
+
 void BindNodeVisitor::Visit(ManagedPointer<parser::CreateStatement> node) {
   BINDER_LOG_TRACE("Visiting CreateStatement ...");
   SqlNodeVisitor::Visit(node);
@@ -922,11 +951,16 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateStatement> node) {
   case parser::CreateStatement::CreateType::kTable: {
     // ValidateDatabaseName(node->GetDatabaseName());
 
+    catalog_->GetNamespace(node->GetNamespaceName());
+
     if (catalog_->ExistsTable(node->GetNamespaceName(), node->GetTableName())) {
+      if (node->IsIfNotExists()) { break; }
       throw BINDER_EXCEPTION(
           fmt::format("relation \"{}\" already exists", node->GetTableName().GetIdentifierName()),
           ErrorCode::ERRCODE_DUPLICATE_TABLE);
     }
+
+    BindPrimaryKey(node);
 
     ValidateColumnNames(node->GetColumns());
 

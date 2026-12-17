@@ -75,7 +75,7 @@ TableCatalogEntry::TableCatalogEntry(DatabaseCatalog &catalog, SchemaCatalogEntr
   }
 };
 
-table_id TableCatalogEntry::NextOid() { return next_oid_.fetch_add(1, std::memory_order_relaxed); }
+table_id TableCatalogEntry::NextOid() { return catalog.NextOid(); }
 
 const std::vector<std::unique_ptr<Constraint>> &TableCatalogEntry::GetConstraints() const {
   return constraints;

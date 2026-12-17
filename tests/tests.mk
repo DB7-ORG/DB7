@@ -10,10 +10,11 @@ $(OBJ_DIR)/tests/%.o: $(TEST_DIR)/%.cpp Makefile
 	@echo "  $(CXX)   $<"
 	$(Q)$(CXX) $(CXXFLAGS) $(DEPFLAGS) -I$(TEST_DIR) -c $< -o $@
 
-$(TEST_BIN): $(TEST_OBJS) $(APP_OBJS) $(PG_QUERY_LIB)
+$(TEST_BIN): $(TEST_OBJS) $(APP_OBJS) $(PG_QUERY_LIB) $(TPDE_STAMP)
 	@mkdir -p $(dir $@)
 	@echo "  LINK  $@"
-	$(Q)$(CXX) $(CXXFLAGS) $(TEST_OBJS) $(APP_OBJS) $(PG_QUERY_LIB) -o $@ $(TEST_LDFLAGS)
+	$(Q)$(CXX) $(CXXFLAGS) $(TEST_OBJS) $(APP_OBJS) $(PG_QUERY_LIB) \
+	    -Wl,--start-group $(TPDE_LIBS) -Wl,--end-group -o $@ $(TEST_LDFLAGS)
 
 build-test: $(TEST_BIN)
 

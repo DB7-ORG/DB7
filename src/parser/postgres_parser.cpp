@@ -1233,16 +1233,19 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
                                                               CreateStmt *root) {
   auto table_info = MakeTableInfo(root->relation);
 
-  identifier_set_t primary_keys;
   std::vector<std::unique_ptr<ColumnDefinition>> columns;
   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
   std::vector<std::vector<Identifier>> unique_keys;
+  std::vector<std::vector<Identifier>> primary_keys;
 
   for (int i = 0; i < list_length(root->tableElts); i++) {
     auto *node = static_cast<Node *>(list_nth(root->tableElts, i));
     switch (nodeTag(node)) {
     case T_ColumnDef: {
       auto res = ColumnDefTransform(parse_result, reinterpret_cast<ColumnDef *>(node));
+      if (res.col_->IsPrimaryKey()) {
+        primary_keys.push_back(std::vector<Identifier>{res.col_->GetColumnName()});
+      }
       columns.emplace_back(std::move(res.col_));
       foreign_keys.insert(foreign_keys.end(), std::make_move_iterator(res.fks_.begin()),
                           std::make_move_iterator(res.fks_.end()));
@@ -1253,7 +1256,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
       auto *constraint = reinterpret_cast<Constraint *>(node);
       switch (constraint->contype) {
       case CONSTR_PRIMARY: {
-        for (auto &key : IdentifierList(constraint->keys)) { primary_keys.emplace(std::move(key)); }
+        primary_keys.emplace_back(IdentifierList(constraint->keys));
         break;
       }
       case CONSTR_UNIQUE: {
@@ -1289,17 +1292,10 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
     }
   }
 
-  for (auto &column : columns) {
-    // skip foreign key constraint
-    if (column->GetColumnName().empty()) { continue; }
-    if (primary_keys.find(column->GetColumnName()) != primary_keys.end()) {
-      column->SetPrimary(true);
-    }
-  }
-
-  return std::make_unique<CreateStatement>(
-      std::move(table_info), CreateStatement::CreateType::kTable, std::move(columns),
-      std::move(foreign_keys), root->if_not_exists, std::move(unique_keys));
+  return std::make_unique<CreateStatement>(std::move(table_info),
+                                           CreateStatement::CreateType::kTable, std::move(columns),
+                                           std::move(foreign_keys), std::move(primary_keys),
+                                           root->if_not_exists, std::move(unique_keys));
 }
 
 // Postgres.CreatedbStmt -> noisepage.CreateStatement
