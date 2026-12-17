@@ -1,9 +1,16 @@
+
 #include "shared/error/exception.hpp"
 
 #include "parser/postgres_parser.hpp"
 
 #include "parser/create_function_statement.hpp"
-#include "parser/create_statement.hpp"
+#include "parser/create_statements/create_database_statement.hpp"
+#include "parser/create_statements/create_index_statement.hpp"
+#include "parser/create_statements/create_schema_statement.hpp"
+#include "parser/create_statements/create_statement.hpp"
+#include "parser/create_statements/create_table_statement.hpp"
+#include "parser/create_statements/create_trigger_statement.hpp"
+#include "parser/create_statements/create_view_statement.hpp"
 #include "parser/expressions/aggregate_expression.hpp"
 #include "parser/expressions/case_expression.hpp"
 #include "parser/expressions/column_value_expression.hpp"
@@ -25,7 +32,6 @@
 
 #include <cstring>
 #include <fmt/format.h>
-#include <unordered_set>
 
 namespace db7::parser {
 
@@ -1292,10 +1298,10 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
     }
   }
 
-  return std::make_unique<CreateStatement>(std::move(table_info),
-                                           CreateStatement::CreateType::kTable, std::move(columns),
-                                           std::move(foreign_keys), std::move(primary_keys),
-                                           root->if_not_exists, std::move(unique_keys));
+  return std::make_unique<CreateTableStatement>(
+      std::move(table_info), CreateStatement::CreateType::kTable, std::move(columns),
+      std::move(foreign_keys), std::move(primary_keys), std::move(unique_keys),
+      root->if_not_exists);
 }
 
 // Postgres.CreatedbStmt -> noisepage.CreateStatement
@@ -1306,8 +1312,8 @@ PostgresParser::CreateDatabaseTransform(DB7_MAYBE_UNUSED ParseResult *parse_resu
   std::vector<std::unique_ptr<ColumnDefinition>> columns;
   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
   // TODO(WAN): per the old system, more options need to be converted
-  return std::make_unique<CreateStatement>(std::move(table_info), CreateStatement::kDatabase,
-                                           std::move(columns), std::move(foreign_keys));
+  return std::make_unique<CreateDatabaseStatement>(std::move(table_info),
+                                                   CreateStatement::kDatabase, false);
 }
 
 // Postgres.CreateFunctionStmt -> noisepage.CreateFunctionStatement
@@ -1369,7 +1375,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateFunctionTransform(ParseResul
 std::unique_ptr<SQLStatement> PostgresParser::CreateIndexTransform(ParseResult *parse_result,
                                                                    IndexStmt *root) {
   auto unique = root->unique;
-
+  (void)unique;
   assert(root->relation->relname != nullptr && "It can't be empty. See postgres spec.");
 
   const char *table_name = root->relation->relname;
@@ -1411,9 +1417,11 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateIndexTransform(ParseResult *
     throw NOT_IMPLEMENTED_EXCEPTION("CreateIndexTransform error");
   }
 
-  return std::make_unique<CreateStatement>(std::move(table_info), index_type, unique,
-                                           Identifier(std::move(index_name)),
-                                           std::move(index_attrs));
+  // return std::make_unique<CreateIndexStatement>(std::move(table_info), index_type, unique,
+  //                                          Identifier(std::move(index_name)),
+  //                                          std::move(index_attrs));
+  return std::make_unique<CreateIndexStatement>(std::move(table_info), CreateStatement::kIndex,
+                                                false);
 }
 
 // Postgres.CreateSchemaStmt -> noisepage.CreateStatement
@@ -1438,7 +1446,9 @@ PostgresParser::CreateSchemaTransform(DB7_MAYBE_UNUSED ParseResult *parse_result
   }
 
   auto table_info = std::make_unique<TableInfo>("", schema_name, "");
-  return std::make_unique<CreateStatement>(std::move(table_info), root->if_not_exists);
+  // return std::make_unique<CreateStatement>(std::move(table_info), root->if_not_exists);
+  return std::make_unique<CreateSchemaStatement>(std::move(table_info), CreateStatement::kSchema,
+                                                 root->if_not_exists);
 }
 
 // Postgres.CreateTrigStmt -> noisepage.CreateStatement
@@ -1446,6 +1456,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTriggerTransform(ParseResult
                                                                      CreateTrigStmt *root) {
   auto table_info = MakeTableInfo(root->relation);
   auto trigger_name = root->trigname;
+  (void)trigger_name;
 
   std::vector<Identifier> trigger_funcnames = IdentifierList(root->funcname);
   std::vector<std::string> trigger_args = StringList(root->args);
@@ -1453,6 +1464,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTriggerTransform(ParseResult
 
   auto trigger_when = WhenTransform(parse_result, root->whenClause);
   auto trigger_when_ptr = ManagedPointer(trigger_when);
+  (void)trigger_when_ptr;
   if (trigger_when != nullptr) { parse_result->AddExpression(std::move(trigger_when)); }
 
   // Same bit layout as Postgres's catalog/pg_trigger.h: TRIGGER_TYPE_ROW is
@@ -1463,22 +1475,27 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTriggerTransform(ParseResult
   trigger_type |= root->timing;
   trigger_type |= root->events;
 
-  return std::make_unique<CreateStatement>(
-      std::move(table_info), trigger_name, std::move(trigger_funcnames), std::move(trigger_args),
-      std::move(trigger_columns), trigger_when_ptr, trigger_type);
+  // return std::make_unique<CreateStatement>(
+  //     std::move(table_info), trigger_name, std::move(trigger_funcnames), std::move(trigger_args),
+  //     std::move(trigger_columns), trigger_when_ptr, trigger_type);
+
+  return std::make_unique<CreateTriggerStatement>(std::move(table_info), CreateStatement::kTrigger,
+                                                  false);
 }
 
 // Postgres.ViewStmt -> noisepage.CreateStatement
 std::unique_ptr<SQLStatement> PostgresParser::CreateViewTransform(ParseResult *parse_result,
                                                                   ViewStmt *root) {
   auto view_name = root->view->relname;
+  (void)view_name;
 
   if (nodeTag(root->query) != T_SelectStmt) {
     throw PARSER_EXCEPTION("CREATE VIEW as query only supports SELECT");
   }
   auto view_query = SelectTransform(parse_result, reinterpret_cast<SelectStmt *>(root->query));
 
-  return std::make_unique<CreateStatement>(view_name, std::move(view_query));
+  // return std::make_unique<CreateStatement>(view_name, std::move(view_query));
+  return std::make_unique<CreateViewStatement>(nullptr, CreateStatement::kView, false);
 }
 
 // Postgres.ColumnDef -> noisepage.ColumnDefinition

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "optimizer/operator_node_contents.hpp"
-#include "parser/create_statement.hpp"
+#include "parser/create_statements/create_statement.hpp"
 #include "shared/identifier.hpp"
 #include <vector>
 

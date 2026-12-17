@@ -5,11 +5,12 @@
 #include <utility>
 #include <vector>
 
-#include "expressions/abstract_expression.hpp"
-#include "parser_defs.hpp"
-#include "select_statement.hpp"
+#include "parser/expressions/abstract_expression.hpp"
+#include "parser/parser_defs.hpp"
+#include "parser/select_statement.hpp"
+#include "parser/sql_statement.hpp"
 #include "shared/types/sql_type_defs.hpp"
-#include "sql_statement.hpp"
+
 
 namespace db7::parser {
 
@@ -381,21 +382,11 @@ public:
    */
   enum CreateType { kTable, kDatabase, kIndex, kTrigger, kSchema, kView };
 
-  /**
-   * CREATE TABLE and CREATE DATABASE
-   * @param table_info table information
-   * @param create_type create type, must be either kTable or kDatabase
-   * @param columns columns to be created
-   * @param foreign_keys foreign keys to be created
-   */
+  // TODO this is the only valid ctor rest should be rfactored as seperate entities like
+  // CreateIndexStatement, CreateSchemaStatement ...
   CreateStatement(std::unique_ptr<TableInfo> table_info, CreateType create_type,
-                  std::vector<std::unique_ptr<ColumnDefinition>> columns,
-                  std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys,
-                  std::vector<std::vector<Identifier>> primary_keys = {},
-                  bool if_not_exists = false, std::vector<std::vector<Identifier>> unique_keys = {})
+                  bool if_not_exists = false)
       : TableRefStatement(StatementType::CREATE, std::move(table_info)), create_type_(create_type),
-        columns_(std::move(columns)), foreign_keys_(std::move(foreign_keys)),
-        unique_keys_(std::move(unique_keys)), primary_keys_(std::move(primary_keys)),
         if_not_exists_(if_not_exists) {}
 
   /**
@@ -451,26 +442,10 @@ public:
 
   ~CreateStatement() override = default;
 
-  void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override { v->Visit(ManagedPointer(this)); }
+  void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override = 0;
 
   /** @return the type of create statement */
   CreateType GetCreateType() { return create_type_; }
-
-  /** @return columns for [CREATE TABLE, CREATE DATABASE] */
-  std::vector<ManagedPointer<ColumnDefinition>> GetColumns() {
-    std::vector<ManagedPointer<ColumnDefinition>> cols;
-    cols.reserve(columns_.size());
-    for (const auto &col : columns_) { cols.emplace_back(ManagedPointer(col)); }
-    return cols;
-  }
-
-  /** @return foreign keys for [CREATE TABLE, CREATE DATABASE] */
-  std::vector<ManagedPointer<ColumnDefinition>> GetForeignKeys() {
-    std::vector<ManagedPointer<ColumnDefinition>> foreign_keys;
-    foreign_keys.reserve(foreign_keys_.size());
-    for (const auto &fk : foreign_keys_) { foreign_keys.emplace_back(ManagedPointer(fk)); }
-    return foreign_keys;
-  }
 
   /** @return index type for [CREATE INDEX] */
   IndexType GetIndexType() { return index_type_; }
@@ -512,21 +487,9 @@ public:
   /** @return view query for [CREATE VIEW] */
   ManagedPointer<SelectStatement> GetViewQuery() { return ManagedPointer(view_query_); }
 
-  /** @return UNIQUE constraints for [CREATE TABLE], each a list of column names */
-  const std::vector<std::vector<Identifier>> &GetUniqueKeys() const { return unique_keys_; }
-
-  /** @return PRIMARY constraints for [CREATE TABLE], each a list of column names */
-  const std::vector<std::vector<Identifier>> &GetPrimaryKeys() const { return primary_keys_; }
-
 private:
   // ALL
   const CreateType create_type_;
-
-  // CREATE TABLE, CREATE DATABASE
-  const std::vector<std::unique_ptr<ColumnDefinition>> columns_;
-  const std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys_;
-  const std::vector<std::vector<Identifier>> unique_keys_;
-  const std::vector<std::vector<Identifier>> primary_keys_;
 
   // CREATE INDEX
   const IndexType index_type_ = IndexType::INVALID;

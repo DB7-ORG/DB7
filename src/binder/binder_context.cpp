@@ -1,7 +1,7 @@
 #include "binder/binder_context.hpp"
 #include "catalog/catalog_accessor.hpp"
 #include "catalog/objects/column_list.hpp"
-#include "parser/create_statement.hpp"
+#include "parser/create_statements/create_statement.hpp"
 #include "parser/expressions/column_value_expression.hpp"
 #include "parser/expressions/table_star_expression.hpp"
 #include "parser/parse_result.hpp"

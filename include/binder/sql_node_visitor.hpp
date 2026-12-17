@@ -10,6 +10,12 @@ class ParseResult;
 
 class SelectStatement;
 class CreateStatement;
+class CreateTableStatement;
+class CreateDatabaseStatement;
+class CreateIndexStatement;
+class CreateSchemaStatement;
+class CreateTriggerStatement;
+class CreateViewStatement;
 class CreateFunctionStatement;
 class InsertStatement;
 class DeleteStatement;
@@ -78,10 +84,40 @@ public:
   virtual void Visit(DB7_MAYBE_UNUSED ManagedPointer<parser::CreateFunctionStatement> node) {}
 
   /**
-   * Visitor pattern for CreateStatement.
+   * Visitor pattern for CreateTableStatement.
    * @param node node to be visited
    */
-  virtual void Visit(DB7_MAYBE_UNUSED ManagedPointer<parser::CreateStatement> node) {}
+  virtual void Visit(DB7_MAYBE_UNUSED ManagedPointer<parser::CreateTableStatement> node) {}
+
+  /**
+   * Visitor pattern for CreateDatabseStatement.
+   * @param node node to be visited
+   */
+  virtual void Visit(DB7_MAYBE_UNUSED ManagedPointer<parser::CreateDatabaseStatement> node) {}
+
+  /**
+   * Visitor pattern for CreateDatabseStatement.
+   * @param node node to be visited
+   */
+  virtual void Visit(DB7_MAYBE_UNUSED ManagedPointer<parser::CreateSchemaStatement> node) {}
+
+  /**
+   * Visitor pattern for CreateDatabseStatement.
+   * @param node node to be visited
+   */
+  virtual void Visit(DB7_MAYBE_UNUSED ManagedPointer<parser::CreateViewStatement> node) {}
+
+  /**
+   * Visitor pattern for CreateIndexStatement.
+   * @param node node to be visited
+   */
+  virtual void Visit(DB7_MAYBE_UNUSED ManagedPointer<parser::CreateIndexStatement> node) {}
+
+  /**
+   * Visitor pattern for CreateIndexStatement.
+   * @param node node to be visited
+   */
+  virtual void Visit(DB7_MAYBE_UNUSED ManagedPointer<parser::CreateTriggerStatement> node) {}
 
   /**
    * Visitor pattern for DeleteStatement.

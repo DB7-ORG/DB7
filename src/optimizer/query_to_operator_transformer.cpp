@@ -5,7 +5,8 @@
 #include "catalog/entries/table_catalog_entry.hpp"
 #include "catalog/objects/create_table_info.hpp"
 #include "optimizer/logical_operators.hpp"
-#include "parser/create_statement.hpp"
+#include "parser/create_statements/create_statement.hpp"
+#include "parser/create_statements/create_table_statement.hpp"
 
 #ifdef DB7_ENABLE_OPTIMIZER_TRACE
 #define OPTIMIZER_LOG_TRACE(...) ::fmt::print(stderr, "[binder] {}\n", ::fmt::format(__VA_ARGS__))
@@ -47,7 +48,7 @@ bool ValidateFkActionType(ManagedPointer<parser::ColumnDefinition> fk) {
   }
 }
 
-void QueryToOperatorTransformer::Visit(ManagedPointer<parser::CreateStatement> op) {
+void QueryToOperatorTransformer::Visit(ManagedPointer<parser::CreateTableStatement> op) {
 
   OPTIMIZER_LOG_TRACE("Transforming CreateStatement to operators ...");
   auto create_type = op->GetCreateType();

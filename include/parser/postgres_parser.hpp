@@ -4,7 +4,7 @@
 #include <optional>
 
 #include "parse_result.hpp"
-#include "parser/create_statement.hpp"
+#include "parser/create_statements/create_statement.hpp"
 #include "parser/select_statement.hpp"
 
 struct Node;

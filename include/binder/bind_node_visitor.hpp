@@ -18,6 +18,7 @@ class AnalyzeStatement;
 class CopyStatement;
 class CreateFunctionStatement;
 class CreateStatement;
+class CreateTableStatement;
 class DeleteStatement;
 class DropStatement;
 class ExecuteStatement;
@@ -117,9 +118,9 @@ public:
   void Visit(ManagedPointer<parser::OrderByDescription> node) override;
   void Visit(ManagedPointer<parser::TableRef> node) override;
 
-  void ValidateForeignKey(ManagedPointer<parser::CreateStatement> node,
+  void ValidateForeignKey(ManagedPointer<parser::CreateTableStatement> node,
                           ManagedPointer<parser::ColumnDefinition> fk);
-  void Visit(ManagedPointer<parser::CreateStatement> node) override;
+  void Visit(ManagedPointer<parser::CreateTableStatement> node) override;
 
 private:
   static void InitTableRef(ManagedPointer<parser::TableRef> node);

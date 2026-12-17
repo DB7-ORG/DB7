@@ -19,7 +19,7 @@ public:
   QueryToOperatorTransformer(ManagedPointer<catalog::CatalogAccessor> catalog,
                              ManagedPointer<parser::ParseResult> parse_result);
 
-  void Visit(ManagedPointer<parser::CreateStatement> op);
+  void Visit(ManagedPointer<parser::CreateTableStatement> op);
 };
 } // namespace optimizer
 } // namespace db7

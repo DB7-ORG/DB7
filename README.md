@@ -115,6 +115,8 @@ online index creation:
 - finish query to operator transformer
 - // TODO fk_columns and pk_columns should be filled by the binder
 - tests for binder create table
+- // TODO this is the only valid ctor rest should be rfactored as seperate entities like
+  // CreateIndexStatement, CreateSchemaStatement ...
 
 # Papers
 
