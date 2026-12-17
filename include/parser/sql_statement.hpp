@@ -190,6 +190,10 @@ public:
   virtual const Identifier &GetDatabaseName() const { return table_info_->GetDatabaseName(); }
 
   void SetNamespaceName(const Identifier &name) { table_info_->namespace_name_ = name; }
+
+  void SetDefaultNamespaceIfEmpty() {
+    if (table_info_->namespace_name_.empty()) { table_info_->namespace_name_ = DEFAULT_SCHEMA; }
+  }
 };
 
 } // namespace db7::parser

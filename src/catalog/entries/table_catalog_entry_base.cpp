@@ -7,4 +7,8 @@ TableCatalogEntryBase::TableCatalogEntryBase(DatabaseCatalog &catalog,
       columns(std::move(info.columns)), constraints(std::move(info.constraints)) {
   this->dependencies = info.dependencies;
 }
+
+const std::vector<std::unique_ptr<Constraint>> &TableCatalogEntryBase::GetConstraints() const {
+  return constraints;
+}
 } // namespace db7::catalog

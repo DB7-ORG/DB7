@@ -11,7 +11,6 @@
 #include "parser/sql_statement.hpp"
 #include "shared/types/sql_type_defs.hpp"
 
-
 namespace db7::parser {
 
 /**
@@ -315,6 +314,10 @@ struct ColumnDefinition {
   bool operator!=(const ColumnDefinition &rhs) const { return !operator==(rhs); }
 
   void SetForeignKeySinkNamespaceName(Identifier ns) { fk_sink_namespace_name_ = std::move(ns); }
+
+  void SetDefaultForeignKeySinkNamespaceNameIfEmpty() {
+    if (fk_sink_namespace_name_.empty()) { fk_sink_namespace_name_ = DEFAULT_SCHEMA; }
+  }
 
 private:
   const Identifier name_;

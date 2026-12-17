@@ -101,7 +101,8 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::CreateTableStateme
           }
         }
       } else {
-        const auto &parent_columns = catalog_->GetTable(fk_info.schema, fk_info.table).GetColumns();
+        const auto &parent_columns =
+            catalog_->GetTable(fk_info.schema, fk_info.table)->GetColumns();
         for (const auto &name : pk_columns) {
           fk_info.pk_keys.push_back(*parent_columns.TryGetColumnIndex(name)); // validated by binder
         }

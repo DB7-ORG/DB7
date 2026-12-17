@@ -22,6 +22,8 @@ public:
                         CreateTableInfo &info);
 
   const ColumnList &GetColumns() const { return columns; }
+
+  const std::vector<std::unique_ptr<Constraint>> &GetConstraints() const;
 };
 
 } // namespace db7::catalog

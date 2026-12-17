@@ -77,10 +77,6 @@ TableCatalogEntry::TableCatalogEntry(DatabaseCatalog &catalog, SchemaCatalogEntr
 
 table_id TableCatalogEntry::NextOid() { return catalog.NextOid(); }
 
-const std::vector<std::unique_ptr<Constraint>> &TableCatalogEntry::GetConstraints() const {
-  return constraints;
-}
-
 std::unique_ptr<CatalogEntry>
 TableCatalogEntry::AlterEntry(transaction::TransactionContext &context, AlterInfo &info) {
   // Always expects AlterTableInfo since this is a table

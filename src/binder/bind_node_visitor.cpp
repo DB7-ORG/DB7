@@ -271,7 +271,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
   //  That is, the object would not be initialized using ColumnValueExpression(database_oid,
   //  table_oid, column_oid) at this point
   if (expr->GetTableOid() == catalog::INVALID_TABLE_OID) {
-    ManagedPointer<catalog::TableCatalogEntry> tuple;
+    ManagedPointer<catalog::TableCatalogEntryBase> tuple;
     // A copy on purpose: SetTableAlias below replaces the expression's alias, and the checks
     // further down want the alias as it was written.
     const auto table_alias = expr->GetTableAlias();
@@ -663,10 +663,6 @@ void BindNodeVisitor::SetUniqueTableAlias(ManagedPointer<parser::TableRef> node)
   context_->AddTableAliasMapping(node->GetAlias().GetName(), node->GetAlias());
 }
 
-Identifier BindNodeVisitor::NamespaceOrDefault(const Identifier &ns) const {
-  return ns.empty() ? catalog_->GetDefaultSchema() : ns;
-}
-
 static ManagedPointer<parser::ColumnDefinition>
 FindColumn(const std::vector<ManagedPointer<parser::ColumnDefinition>> &columns,
            const Identifier &name) {
@@ -750,7 +746,7 @@ static std::vector<Key> GetKeysOfNewTable(ManagedPointer<parser::CreateTableStat
 
 /** No two columns may have the same name. */
 static void
-ValidateColumnNames(const std::vector<ManagedPointer<parser::ColumnDefinition>> &columns) {
+ValidateColumnDuplicates(const std::vector<ManagedPointer<parser::ColumnDefinition>> &columns) {
   for (size_t i = 0; i < columns.size(); i++) {
     for (size_t j = i + 1; j < columns.size(); j++) {
       if (columns[i]->GetColumnName() == columns[j]->GetColumnName()) {
@@ -783,7 +779,7 @@ static void ValidateUniqueKeys(ManagedPointer<parser::CreateTableStatement> node
   }
 }
 
-static std::vector<Key> GetKeysOfExistingTable(const catalog::TableCatalogEntry &table) {
+static std::vector<Key> GetKeysOfExistingTable(const catalog::TableCatalogEntryBase &table) {
   std::vector<Key> keys;
   for (const auto &constraint : table.GetConstraints()) {
     if (constraint->type != catalog::ConstraintType::UNIQUE) { continue; }
@@ -809,9 +805,15 @@ void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateTableState
   const auto columns = node->GetColumns();
 
   // An unqualified REFERENCES t(...) means the default schema.
-  fk->SetForeignKeySinkNamespaceName(NamespaceOrDefault(fk->GetForeignKeySinkNamespaceName()));
+  fk->SetDefaultForeignKeySinkNamespaceNameIfEmpty();
 
   const auto &ref_namespace = fk->GetForeignKeySinkNamespaceName();
+  auto ref_ns = catalog_->GetNamespace(ref_namespace);
+  if (!ref_ns) {
+    throw BINDER_EXCEPTION(
+        fmt::format("schema \"{}\" does not exist", ref_namespace.GetIdentifierName()),
+        ErrorCode::ERRCODE_INVALID_SCHEMA_NAME);
+  }
   const auto &ref_table = fk->GetForeignKeySinkTableName();
   const auto &src = fk->GetForeignKeySources(); // FOREIGN KEY (src...)
   const auto &ref = fk->GetForeignKeySinks();   // REFERENCES t (ref...)
@@ -833,7 +835,7 @@ void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateTableState
   const bool self_ref =
       ref_table == node->GetTableName() && ref_namespace == node->GetNamespaceName();
 
-  if (!self_ref && !catalog_->ExistsTable(ref_namespace, ref_table)) {
+  if (!self_ref && !catalog_->GetTable(*ref_ns, ref_table)) {
     throw BINDER_EXCEPTION(
         fmt::format("relation \"{}\" does not exist", ref_table.GetIdentifierName()),
         ErrorCode::ERRCODE_UNDEFINED_TABLE);
@@ -865,9 +867,14 @@ void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateTableState
     }
     keys = GetKeysOfNewTable(node);
   } else {
-    const auto &parent = catalog_->GetTable(ref_namespace, ref_table);
+    const auto parent = catalog_->GetTable(*ref_ns, ref_table);
+    if (!parent) {
+      throw BINDER_EXCEPTION(
+          fmt::format("relation \"{}\" already exists", node->GetTableName().GetIdentifierName()),
+          ErrorCode::ERRCODE_DUPLICATE_TABLE);
+    }
     for (const auto &name : ref) {
-      auto opt_ptr = parent.GetColumns().TryGetColumn(name);
+      auto opt_ptr = parent->GetColumns().TryGetColumn(name);
       if (!opt_ptr) {
         throw BINDER_EXCEPTION(
             fmt::format("column \"{}\" referenced in foreign key constraint does not exist",
@@ -876,7 +883,7 @@ void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateTableState
       }
       ref_types.push_back(opt_ptr->GetType());
     }
-    keys = GetKeysOfExistingTable(parent);
+    keys = GetKeysOfExistingTable(*parent);
   }
 
   // 6. The referenced columns must be exactly one of the referenced table's keys.
@@ -936,6 +943,30 @@ void BindPrimaryKey(ManagedPointer<parser::CreateTableStatement> node) {
   }
 }
 
+bool BindNodeVisitor::CheckTableDoesntExist(ManagedPointer<parser::CreateTableStatement> node) {
+
+  // ValidateDatabaseName(node->GetDatabaseName());
+
+  auto ns = catalog_->GetNamespace(node->GetNamespaceName());
+  if (!ns) {
+    throw BINDER_EXCEPTION(
+        fmt::format("schema \"{}\" does not exist", node->GetNamespaceName().GetIdentifierName()),
+        ErrorCode::ERRCODE_INVALID_SCHEMA_NAME);
+  }
+
+  if (catalog_->GetTable(*ns, node->GetTableName())) {
+    if (node->IsIfNotExists()) {
+      context_ = context_->GetUpperContext();
+      return false;
+    }
+    throw BINDER_EXCEPTION(
+        fmt::format("relation \"{}\" already exists", node->GetTableName().GetIdentifierName()),
+        ErrorCode::ERRCODE_DUPLICATE_TABLE);
+  }
+
+  return true;
+}
+
 void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   BINDER_LOG_TRACE("Visiting CreateStatement ...");
 
@@ -945,29 +976,20 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   BinderContext context(nullptr);
   context_ = ManagedPointer(&context);
 
-  /* Sets the namespace to default if empty */
-  node->SetNamespaceName(NamespaceOrDefault(node->GetNamespaceName()));
+  node->SetDefaultNamespaceIfEmpty();
 
   DB7_ASSERT(node->GetCreateType() == parser::CreateStatement::CreateType::kTable, "invalid type");
 
-  // ValidateDatabaseName(node->GetDatabaseName());
+  /** validates that database and namespace exist but table doesn't */
+  if (!CheckTableDoesntExist(node)) { return; }
 
-  catalog_->GetNamespace(node->GetNamespaceName());
-
-  if (catalog_->ExistsTable(node->GetNamespaceName(), node->GetTableName())) {
-    if (node->IsIfNotExists()) {
-      context_ = context_->GetUpperContext();
-      return;
-    }
-    throw BINDER_EXCEPTION(
-        fmt::format("relation \"{}\" already exists", node->GetTableName().GetIdentifierName()),
-        ErrorCode::ERRCODE_DUPLICATE_TABLE);
-  }
-
+  /** validates if there is correct amount of primary keys and checks if all key names exist */
   BindPrimaryKey(node);
 
-  ValidateColumnNames(node->GetColumns());
+  /** validates no duplicates exist */
+  ValidateColumnDuplicates(node->GetColumns());
 
+  /** inserts table to context */
   context_->AddNewTable(node->GetTableName(), node->GetColumns());
 
   /* Validate expressions */
@@ -980,8 +1002,10 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
           ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   }
 
-  /* Validate keys, then foreign keys (foreign keys are matched against keys) */
+  /** validate unique keys */
   ValidateUniqueKeys(node);
+
+  /** validate foreign keys (foreign keys are matched against keys) */
   for (const auto fk : node->GetForeignKeys()) { ValidateForeignKey(node, fk); }
 
   context_ = context_->GetUpperContext();

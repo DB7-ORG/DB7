@@ -1,7 +1,6 @@
 #pragma once
 
 #include "binder/sql_node_visitor.hpp"
-#include "shared/identifier.hpp"
 #include "shared/types/sql_type_defs.hpp"
 #include <memory>
 #include <optional>
@@ -74,8 +73,6 @@ public:
   // be destroyed there. Being the first out-of-line virtual function, it also anchors the vtable
   // in bind_node_visitor.cpp.
   ~BindNodeVisitor() override;
-
-  Identifier NamespaceOrDefault(const Identifier &ns) const;
 
   /**
    * Perform binding on the passed in tree. Bind the relation names to oids
@@ -163,6 +160,8 @@ private:
    * @param node Table Ref to set serial number of
    */
   void SetUniqueTableAlias(ManagedPointer<parser::TableRef> node);
+
+  bool CheckTableDoesntExist(ManagedPointer<parser::CreateTableStatement> node);
 };
 } // namespace binder
 } // namespace db7

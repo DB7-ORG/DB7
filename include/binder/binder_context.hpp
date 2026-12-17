@@ -25,7 +25,7 @@ private:
   /**
    * Map table alias to its metadata
    */
-  identifier_map_t<ManagedPointer<catalog::TableCatalogEntry>> regular_table_alias_map_;
+  identifier_map_t<ManagedPointer<catalog::TableCatalogEntryBase>> regular_table_alias_map_;
 
   /**
    * Tracks the order in which table alias's were entered
@@ -132,7 +132,7 @@ public:
    * @param col_name Name of the column
    * @return true if the column is in the schema, false otherwise
    */
-  static bool ColumnInSchema(const ManagedPointer<catalog::TableCatalogEntry> entry,
+  static bool ColumnInSchema(const ManagedPointer<catalog::TableCatalogEntryBase> entry,
                              const Identifier &col_name);
 
   /**
@@ -144,7 +144,7 @@ public:
    */
   static void SetColumnPosTuple(const ManagedPointer<catalog::CatalogAccessor> catalog,
                                 const Identifier &col_name,
-                                ManagedPointer<catalog::TableCatalogEntry> table,
+                                ManagedPointer<catalog::TableCatalogEntryBase> table,
                                 ManagedPointer<parser::ColumnValueExpression> expr);
 
   /**
@@ -226,7 +226,7 @@ public:
    */
   bool GetRegularTableObj(const Identifier &alias,
                           ManagedPointer<parser::ColumnValueExpression> expr,
-                          ManagedPointer<catalog::TableCatalogEntry> &tuple);
+                          ManagedPointer<catalog::TableCatalogEntryBase> &tuple);
 
   /**
    * Check if the table, represented by the table alias, has the column indicated by the column
@@ -261,7 +261,7 @@ public:
    * @return pointer to the {database oid, table oid, schema} corresponding to @p table_name,
    * nullptr if not found
    */
-  ManagedPointer<catalog::TableCatalogEntry> GetTableMapping(const Identifier &table_name);
+  ManagedPointer<catalog::TableCatalogEntryBase> GetTableMapping(const Identifier &table_name);
 
   /**
    * Save mapping from alias name to AliasType in this context

@@ -19,8 +19,8 @@ void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccesso
 void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
                                     const Identifier &namespace_name, const Identifier &table_name,
                                     const Identifier &table_alias) {
-  ManagedPointer<catalog::TableCatalogEntry> tbl_entry =
-      ManagedPointer(&catalog->GetTable(namespace_name, table_name));
+  ManagedPointer<catalog::TableCatalogEntryBase> tbl_entry =
+      ManagedPointer(&*catalog->GetTable(namespace_name, table_name));
 
   if (nested_table_alias_map_.count(table_alias) > 0 ||
       regular_table_alias_map_.count(table_alias) > 0) {
@@ -125,14 +125,14 @@ void BinderContext::AddNewTable(
   nested_table_alias_map_[new_table_name] = std::move(column_alias_map);
 }
 
-bool BinderContext::ColumnInSchema(const ManagedPointer<catalog::TableCatalogEntry> entry,
+bool BinderContext::ColumnInSchema(const ManagedPointer<catalog::TableCatalogEntryBase> entry,
                                    const Identifier &col_name) {
   return entry->GetColumns().ExistsColumn(col_name);
 }
 
 void BinderContext::SetColumnPosTuple(const ManagedPointer<catalog::CatalogAccessor> catalog,
                                       const Identifier &col_name,
-                                      ManagedPointer<catalog::TableCatalogEntry> table,
+                                      ManagedPointer<catalog::TableCatalogEntryBase> table,
                                       ManagedPointer<parser::ColumnValueExpression> expr) {
   const catalog::CatalogColumnDefinition &column_obj = table->GetColumns().GetColumn(col_name);
   expr->SetDatabaseOID(catalog->GetDatabaseOid());
@@ -243,7 +243,7 @@ parser::AliasType BinderContext::GetOrCreateTableAlias(const Identifier &alias_n
 
 bool BinderContext::GetRegularTableObj(const Identifier &alias,
                                        ManagedPointer<parser::ColumnValueExpression> expr,
-                                       ManagedPointer<catalog::TableCatalogEntry> &table) {
+                                       ManagedPointer<catalog::TableCatalogEntryBase> &table) {
   auto current_context = ManagedPointer(this);
   while (current_context != nullptr) {
     auto iter = current_context->regular_table_alias_map_.find(alias);
@@ -356,7 +356,7 @@ void BinderContext::GenerateAllColumnExpressions(
   }
 }
 
-ManagedPointer<catalog::TableCatalogEntry>
+ManagedPointer<catalog::TableCatalogEntryBase>
 BinderContext::GetTableMapping(const Identifier &table_name) {
   auto iter = regular_table_alias_map_.find(table_name);
   if (iter == regular_table_alias_map_.end()) { return nullptr; }
