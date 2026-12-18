@@ -70,12 +70,6 @@ public:
     return &columns[it->second];
   }
 
-  std::optional<column_t> TryGetColumnIndex(const Identifier &name) const {
-    auto it = name_map.find(name);
-    if (it == name_map.end()) { return std::nullopt; }
-    return it->second;
-  }
-
 public:
   using const_iterator = std::vector<CatalogColumnDefinition>::const_iterator;
 

@@ -9,7 +9,8 @@
 namespace db7 {
 namespace catalog {
 class CatalogAccessor;
-}
+class TableCatalogEntryBase;
+} // namespace catalog
 
 namespace parser {
 class AbstractExpression;
@@ -116,8 +117,9 @@ public:
   void Visit(ManagedPointer<parser::OrderByDescription> node) override;
   void Visit(ManagedPointer<parser::TableRef> node) override;
 
-  void ValidateForeignKey(ManagedPointer<parser::CreateTableStatement> node,
-                          ManagedPointer<parser::ForeignKeyDefinition> fk);
+  using ColumnDefs = std::vector<ManagedPointer<parser::ColumnDefinition>>;
+  void BindForeignKey(ManagedPointer<parser::CreateTableStatement> node, const ColumnDefs &columns,
+                      ManagedPointer<parser::ForeignKeyDefinition> fk);
   void Visit(ManagedPointer<parser::CreateTableStatement> node) override;
 
 private:
@@ -163,6 +165,9 @@ private:
   void SetUniqueTableAlias(ManagedPointer<parser::TableRef> node);
 
   bool CheckTableDoesntExist(ManagedPointer<parser::CreateTableStatement> node);
+
+  const catalog::TableCatalogEntryBase &
+  GetReferencedTable(ManagedPointer<parser::ForeignKeyDefinition> fk);
 };
 } // namespace binder
 } // namespace db7

@@ -50,7 +50,7 @@ public:
       curr_size_--;
       delete obj;
     } else {
-      curr_size_++;
+      curr_size_++; // TODO should i remove this
       queue_.enqueue(obj);
     }
   }

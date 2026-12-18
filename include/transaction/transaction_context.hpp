@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/arena/quey_arena.hpp"
 #include "shared/models/result_object.hpp"
 #include "shared/models/tuple_id.hpp"
 #include "storage/data_chunk.hpp"
@@ -34,6 +35,7 @@ private:
 
   storage::UndoBuffer undo_buffer_;
   storage::RedoBuffer redo_buffer_;
+  QueryArena arena_;
 
   DurabilityPolicy durability_policy_ = DurabilityPolicy::SYNC;
 
@@ -191,5 +193,7 @@ public:
     }
     return false;
   }
+
+  QueryArena &Arena() { return arena_; }
 };
 } // namespace db7::transaction

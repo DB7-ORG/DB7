@@ -23,7 +23,10 @@ public:
       : CreateStatement(std::move(table_info), create_type), columns_(std::move(columns)),
         foreign_keys_(std::move(foreign_keys)), primary_keys_(std::move(primary_keys)),
         unique_keys_(std::move(unique_keys)), checks_(std::move(checks)),
-        if_not_exists_(if_not_exists) {}
+        if_not_exists_(if_not_exists) {
+
+    // TODO resolve ids
+  }
 
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override { v->Visit(ManagedPointer(this)); }
 

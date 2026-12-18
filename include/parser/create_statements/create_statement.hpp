@@ -19,7 +19,9 @@ public:
 
 private:
   const FkType type_;
+  // FOREIGN KEY (sources_) REFERENCES ...
   const std::vector<Identifier> sources_;
+  // REFERENCES sink_namespace_.sink_table_ (sinks_)
   const std::vector<Identifier> sinks_;
   Identifier sink_namespace_; // empty if unqualified, can be set by the binder
   const Identifier sink_table_;
@@ -27,6 +29,10 @@ private:
   const FKConstrActionType delete_action_ = FKConstrActionType::INVALID;
   const FKConstrActionType update_action_ = FKConstrActionType::INVALID;
   const FKConstrMatchType match_type_ = FKConstrMatchType::SIMPLE;
+
+private:
+  std::vector<column_t> fk_ids_;
+  std::vector<column_t> pk_ids_;
 
 public:
   /**
@@ -48,25 +54,36 @@ public:
         delete_action_(delete_action), update_action_(update_action), match_type_(match_type) {}
 
   /** @return foreign key sources */
-  const std::vector<Identifier> &GetForeignKeySources() const { return sources_; }
+  const std::vector<Identifier> &GetSources() const { return sources_; }
 
   /** @return foreign key sinks */
-  const std::vector<Identifier> &GetForeignKeySinks() const { return sinks_; }
+  const std::vector<Identifier> &GetSinks() const { return sinks_; }
 
   /** @return foreign key sink table name */
-  const Identifier &GetForeignKeySinkTableName() const { return sink_table_; }
+  const Identifier &GetSinkTable() const { return sink_table_; }
 
   /** @return foreign key sink namespace name, empty if unqualified */
-  const Identifier &GetForeignKeySinkNamespaceName() const { return sink_namespace_; }
+  const Identifier &GetSinkNamespace() const { return sink_namespace_; }
 
   /** @return foreign key delete action */
-  FKConstrActionType GetForeignKeyDeleteAction() { return delete_action_; }
+  FKConstrActionType GetDeleteAction() { return delete_action_; }
 
   /** @return foreign key update action */
-  FKConstrActionType GetForeignKeyUpdateAction() { return update_action_; }
+  FKConstrActionType GetUpdateAction() { return update_action_; }
 
   /** @return foreign key match type */
-  FKConstrMatchType GetForeignKeyMatchType() { return match_type_; }
+  FKConstrMatchType GetMatchType() { return match_type_; }
+
+public:
+  void SetResolvedColumns(std::vector<column_t> fk_ids, std::vector<column_t> pk_ids) {
+    DB7_ASSERT(fk_ids.size() == sources_.size(), "unresolved FK source column");
+    DB7_ASSERT(pk_ids.size() == sinks_.size(), "unresolved FK referenced column");
+    fk_ids_ = std::move(fk_ids);
+    pk_ids_ = std::move(pk_ids);
+  }
+
+  const std::vector<column_t> &GetPrimaryIds() const { return pk_ids_; }
+  const std::vector<column_t> &GetForeignIds() const { return fk_ids_; }
 
   /**
    * Logical inequality check.
@@ -89,6 +106,7 @@ public:
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(delete_action_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(update_action_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(match_type_));
+    return hash;
   }
 
   bool operator==(const ForeignKeyDefinition &rhs) const {

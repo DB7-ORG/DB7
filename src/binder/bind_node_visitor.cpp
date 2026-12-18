@@ -769,129 +769,122 @@ static std::vector<Key> GetKeysOfExistingTable(const catalog::TableCatalogEntryB
   return keys;
 }
 
+struct BoundColumn {
+  column_t id;
+  SqlType type;
+};
+
+static std::optional<BoundColumn> FindBoundColumn(const BindNodeVisitor::ColumnDefs &columns,
+                                                  const Identifier &name) {
+  for (column_t i = 0; i < columns.size(); i++) {
+    if (columns[i]->GetColumnName() == name) return BoundColumn{i, columns[i]->GetValueType()};
+  }
+  return std::nullopt;
+}
+
+static std::optional<BoundColumn> FindBoundColumn(const catalog::TableCatalogEntryBase &table,
+                                                  const Identifier &name) {
+  const auto &columns = table.GetColumns();
+  const auto col = columns.TryGetColumn(name);
+  if (!col) return std::nullopt;
+  return BoundColumn{col->GetColumnId(), col->GetType()};
+}
+
 /**
- * Validates one FOREIGN KEY (src...) REFERENCES ref_table (ref...).
- *
- *   1. src and ref have the same number of columns
- *   2. ref has no duplicate columns
- *   3. the referenced table exists (or is the table being created)
- *   4. every src column exists in the new table
- *   5. every ref column exists in the referenced table
- *   6. the ref columns are exactly a PRIMARY KEY or UNIQUE key of the referenced table
- *   7. src[i] and ref[i] have the same type
+ * Works for both the new table and an existing one.
+ * NOTE: T in this case can be either:
+ *    - catalog::TableCatalogEntryBase
+ *    - BindNodeVisitor::ColumnDefs
+ * It will dispatch the correct method for both
  */
-void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateTableStatement> node,
-                                         ManagedPointer<parser::ForeignKeyDefinition> fk) {
-  const auto columns = node->GetColumns();
-
-  // An unqualified REFERENCES t(...) means the default schema.
-  fk->SetDefaultSinkNamespaceIfEmpty();
-
-  const auto &ref_namespace = fk->GetForeignKeySinkNamespaceName();
-  auto ref_ns = catalog_->GetNamespace(ref_namespace);
-  if (!ref_ns) {
-    throw BINDER_EXCEPTION(
-        fmt::format("schema \"{}\" does not exist", ref_namespace.GetIdentifierName()),
-        ErrorCode::ERRCODE_INVALID_SCHEMA_NAME);
-  }
-  const auto &ref_table = fk->GetForeignKeySinkTableName();
-  const auto &src = fk->GetForeignKeySources(); // FOREIGN KEY (src...)
-  const auto &ref = fk->GetForeignKeySinks();   // REFERENCES t (ref...)
-
-  // 1. Same number of columns on both sides.
-  if (src.size() != ref.size()) {
-    throw BINDER_EXCEPTION("number of referencing and referenced columns for foreign key disagree",
-                           ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
-  }
-
-  // 2. No duplicates in REFERENCES t (...).
-  if (FindDuplicate(ref) != nullptr) {
-    throw BINDER_EXCEPTION("foreign key referenced-columns list must not contain duplicates",
-                           ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
-  }
-
-  // 3. The referenced table exists. A table referencing itself does not exist yet,
-  //    so it is checked against its own column definitions instead of the catalog.
-  const bool self_ref =
-      ref_table == node->GetTableName() && ref_namespace == node->GetNamespaceName();
-
-  if (!self_ref && !catalog_->GetTable(*ref_ns, ref_table)) {
-    throw BINDER_EXCEPTION(
-        fmt::format("relation \"{}\" does not exist", ref_table.GetIdentifierName()),
-        ErrorCode::ERRCODE_UNDEFINED_TABLE);
-  }
-
-  // 4. Every source column exists in the new table.
-  for (const auto &name : src) {
-    if (FindColumn(columns, name) == nullptr) {
+template <typename T>
+static std::vector<BoundColumn> BindFkColumns(const T &t, const std::vector<Identifier> &names) {
+  std::vector<BoundColumn> result;
+  result.reserve(names.size());
+  for (const auto &name : names) {
+    const auto col = FindBoundColumn(t, name);
+    if (!col) {
       throw BINDER_EXCEPTION(
           fmt::format("column \"{}\" referenced in foreign key constraint does not exist",
                       name.GetIdentifierName()),
           ErrorCode::ERRCODE_UNDEFINED_COLUMN);
     }
+    result.push_back(*col);
+  }
+  return result;
+}
+
+/** The only catalog access for a foreign key. Throws if the schema or table is missing. */
+const catalog::TableCatalogEntryBase &
+BindNodeVisitor::GetReferencedTable(ManagedPointer<parser::ForeignKeyDefinition> fk) {
+  auto ns = catalog_->GetNamespace(fk->GetSinkNamespace());
+  if (!ns) {
+    throw BINDER_EXCEPTION(
+        fmt::format("schema \"{}\" does not exist", fk->GetSinkNamespace().GetIdentifierName()),
+        ErrorCode::ERRCODE_INVALID_SCHEMA_NAME);
+  }
+  const auto table = catalog_->GetTable(*ns, fk->GetSinkTable());
+  if (!table) {
+    throw BINDER_EXCEPTION(
+        fmt::format("relation \"{}\" does not exist", fk->GetSinkTable().GetIdentifierName()),
+        ErrorCode::ERRCODE_UNDEFINED_TABLE);
+  }
+  return *table; // assumes GetTable returns a non-owning pointer into the catalog
+}
+
+void BindNodeVisitor::BindForeignKey(ManagedPointer<parser::CreateTableStatement> node,
+                                     const ColumnDefs &columns,
+                                     ManagedPointer<parser::ForeignKeyDefinition> fk) {
+  // sets DEFAULT_SCHEMA if namespace is empty
+  fk->SetDefaultSinkNamespaceIfEmpty();
+
+  // 1. Find the referenced table. nullptr means the table being created.
+  const bool self_ref = fk->GetSinkTable() == node->GetTableName() &&
+                        fk->GetSinkNamespace() == node->GetNamespaceName();
+  const catalog::TableCatalogEntryBase *parent = self_ref ? nullptr : &GetReferencedTable(fk);
+
+  const auto &src = fk->GetSources();
+  const auto &ref = fk->GetSinks();
+
+  // 2. Check the shape of the lists.
+  if (src.size() != ref.size()) {
+    throw BINDER_EXCEPTION("number of referencing and referenced columns for foreign key disagree",
+                           ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
+  }
+  if (FindDuplicate(ref) != nullptr) {
+    throw BINDER_EXCEPTION("foreign key referenced-columns list must not contain duplicates",
+                           ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
   }
 
-  // 5. Every referenced column exists. Remember its type for step 7.
-  std::vector<SqlType> ref_types;
-  std::vector<Key> keys;
-  if (self_ref) {
-    for (const auto &name : ref) {
-      const auto col = FindColumn(columns, name);
-      if (col == nullptr) {
-        throw BINDER_EXCEPTION(
-            fmt::format("column \"{}\" referenced in foreign key constraint does not exist",
-                        name.GetIdentifierName()),
-            ErrorCode::ERRCODE_UNDEFINED_COLUMN);
-      }
-      ref_types.push_back(col->GetValueType());
-    }
-    keys = GetKeysOfNewTable(node);
-  } else {
-    const auto parent = catalog_->GetTable(*ref_ns, ref_table);
-    if (!parent) {
-      throw BINDER_EXCEPTION(
-          fmt::format("relation \"{}\" does not exists", node->GetTableName().GetIdentifierName()),
-          ErrorCode::ERRCODE_UNDEFINED_TABLE);
-    }
-    for (const auto &name : ref) {
-      auto opt_ptr = parent->GetColumns().TryGetColumn(name);
-      if (!opt_ptr) {
-        throw BINDER_EXCEPTION(
-            fmt::format("column \"{}\" referenced in foreign key constraint does not exist",
-                        name.GetIdentifierName()),
-            ErrorCode::ERRCODE_UNDEFINED_COLUMN);
-      }
-      ref_types.push_back(opt_ptr->GetType());
-    }
-    keys = GetKeysOfExistingTable(*parent);
-  }
+  // 3. Resolve names to ids and types, once per column.
+  const auto src_cols = BindFkColumns(columns, src);
+  const auto ref_cols = self_ref ? BindFkColumns(columns, ref) : BindFkColumns(*parent, ref);
 
-  // 6. The referenced columns must be exactly one of the referenced table's keys.
-  bool matches_a_key = false;
-  for (const auto &key : keys) {
-    if (IsSameColumnSet(key, ref)) {
-      matches_a_key = true;
-      break;
-    }
-  }
-
-  if (!matches_a_key) {
+  // 4. The referenced columns must be exactly a PRIMARY KEY or UNIQUE key.
+  const auto keys = self_ref ? GetKeysOfNewTable(node) : GetKeysOfExistingTable(*parent);
+  if (std::none_of(keys.begin(), keys.end(),
+                   [&](const Key &key) { return IsSameColumnSet(key, ref); })) {
     throw BINDER_EXCEPTION(
         fmt::format("there is no unique constraint matching given keys for referenced table \"{}\"",
-                    ref_table.GetIdentifierName()),
+                    fk->GetSinkTable().GetIdentifierName()),
         ErrorCode::ERRCODE_INVALID_FOREIGN_KEY);
   }
 
-  // 7. Column types match pairwise: src[i] must have the same type as ref[i].
-  for (size_t i = 0; i < src.size(); i++) {
-    const auto src_col = FindColumn(columns, src[i]); // exists, checked in step 4
-    if (src_col->GetValueType() != ref_types[i]) {
+  // 5. Types must match pairwise. Collect the ids on the way.
+  std::vector<column_t> fk_ids, pk_ids;
+  for (size_t i = 0; i < src_cols.size(); i++) {
+    if (!SqlType::SameType(src_cols[i].type, ref_cols[i].type)) {
       throw BINDER_EXCEPTION(
           fmt::format("foreign key column \"{}\" type does not match referenced column \"{}\"",
                       src[i].GetIdentifierName(), ref[i].GetIdentifierName()),
           ErrorCode::ERRCODE_DATATYPE_MISMATCH);
     }
+    fk_ids.push_back(src_cols[i].id);
+    pk_ids.push_back(ref_cols[i].id);
   }
+
+  // 6. Everything is valid: store the result.
+  fk->SetResolvedColumns(std::move(fk_ids), std::move(pk_ids));
 }
 
 static void ValidatePrimaryKey(ManagedPointer<parser::CreateTableStatement> node) {
@@ -1042,7 +1035,8 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   ValidateUniqueKeys(node);
 
   /** validate foreign keys (foreign keys are matched against keys) */
-  for (const auto fk : node->GetForeignKeys()) { ValidateForeignKey(node, fk); }
+  const auto columns = node->GetColumns();
+  for (const auto fk : node->GetForeignKeys()) { BindForeignKey(node, columns, fk); }
 
   context_ = context_->GetUpperContext();
 }
