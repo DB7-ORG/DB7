@@ -227,6 +227,101 @@ const CreateTableCase kColumnCases[] = {
 INSTANTIATE_TEST_SUITE_P(Columns, BinderCreateTableTest, ::testing::ValuesIn(kColumnCases),
                          CaseName);
 
+const CreateTableCase kDefaultCases[] = {
+
+    {"NegativeNumber", "CREATE TABLE t (a INT DEFAULT -5)", true},
+    {"Expression", "CREATE TABLE t (a INT DEFAULT 1 + 2)", true},
+    {"Text", "CREATE TABLE t (a TEXT DEFAULT 'abc')", true},
+    {"Boolean", "CREATE TABLE t (a BOOLEAN DEFAULT true)", true},
+
+    // a default is computed without a row, so it can't read columns
+    {"OtherColumn", "CREATE TABLE t (a INT, b INT DEFAULT a)", false,
+     "cannot use column reference in DEFAULT expression"},
+    {"OwnColumn", "CREATE TABLE t (a INT DEFAULT a)", false,
+     "cannot use column reference in DEFAULT expression"},
+    {"MissingColumn", "CREATE TABLE t (a INT DEFAULT nope)", false,
+     "cannot use column reference in DEFAULT expression"},
+    {"Subquery", "CREATE TABLE t (a INT DEFAULT (SELECT 1))", false,
+     "cannot use subquery in DEFAULT expression"},
+    {"Aggregate", "CREATE TABLE t (a INT DEFAULT count(*))", false,
+     "aggregate functions are not allowed in DEFAULT expressions"},
+
+    // TODO default expression type casting not implemented yet
+    // {"TwoDefaults", "CREATE TABLE t (a INT DEFAULT 1 DEFAULT 2)", false,
+    //  "multiple default values specified"},
+    // {"IntLiteralForBigInt", "CREATE TABLE t (a BIGINT DEFAULT 5)", true}, // widening is fine
+    // {"NullValue", "CREATE TABLE t (a INT DEFAULT NULL)", true},
+    // {"TextForInt", "CREATE TABLE t (a INT DEFAULT 'abc')", false,
+    //  "invalid input syntax for type integer"},
+    // {"BooleanForInt", "CREATE TABLE t (a INT DEFAULT true)", false,
+    //  "is of type integer but default expression is of type boolean"},
+    // {"IntForBoolean", "CREATE TABLE t (a BOOLEAN DEFAULT 5)", false,
+    //  "is of type boolean but default expression is of type integer"},
+};
+INSTANTIATE_TEST_SUITE_P(Defaults, BinderCreateTableTest, ::testing::ValuesIn(kDefaultCases),
+                         CaseName);
+
+// -------------------------------------------------------------------------
+// CHECK
+// -------------------------------------------------------------------------
+
+const CreateTableCase kCheckCases[] = {
+    {"TableLevel", "CREATE TABLE t (a INT, CHECK (a > 0))", true},
+    {"TableLevelTwoColumns", "CREATE TABLE t (a INT, b INT, CHECK (a < b))", true},
+    {"ColumnLevelReadsLaterColumn", "CREATE TABLE t (a INT CHECK (a < b), b INT)", true},
+    {"DeclaredBeforeColumns", "CREATE TABLE t (CHECK (a > 0), a INT)", true},
+    {"TwoOnOneColumn", "CREATE TABLE t (a INT CHECK (a > 0) CHECK (a < 10))", true},
+    {"Conjunction", "CREATE TABLE t (a INT CHECK (a > 0 AND a < 10))", true},
+    {"IsNotNull", "CREATE TABLE t (a INT CHECK (a IS NOT NULL))", true},
+    {"BooleanColumn", "CREATE TABLE t (a BOOLEAN CHECK (a))", true},
+    {"QualifiedColumn", "CREATE TABLE t (a INT CHECK (t.a > 0))", true},
+    {"DifferentCase", "CREATE TABLE t (a INT CHECK (A > 0))", true},
+
+    // names that don't resolve
+    {"MissingColumn", "CREATE TABLE t (a INT CHECK (nope > 0))", false, "does not exist"},
+    {"MissingColumnTableLevel", "CREATE TABLE t (a INT, CHECK (nope > 0))", false,
+     "does not exist"},
+    // every check is bound, not just the first or last
+    {"FirstOfTwoInvalid", "CREATE TABLE t (a INT CHECK (nope > 0) CHECK (a > 0))", false,
+     "does not exist"},
+    {"SecondOfTwoInvalid", "CREATE TABLE t (a INT CHECK (a > 0) CHECK (nope > 0))", false,
+     "does not exist"},
+    {"OtherTable", "CREATE TABLE t (a INT CHECK (users.id > 0))", false, ""},
+
+    // must be a boolean
+    {"IntExpression", "CREATE TABLE t (a INT CHECK (a + 1))", false,
+     "argument of CHECK must be type boolean"},
+    {"IntColumn", "CREATE TABLE t (a INT CHECK (a))", false,
+     "argument of CHECK must be type boolean"},
+
+    // only the row being written may be read
+    {"Subquery", "CREATE TABLE t (a INT CHECK (a IN (SELECT id FROM users)))", false,
+     "cannot use subquery in check constraint"},
+    {"Aggregate", "CREATE TABLE t (a INT CHECK (count(a) > 0))", false,
+     "aggregate functions are not allowed in check constraints"},
+};
+INSTANTIATE_TEST_SUITE_P(Checks, BinderCreateTableTest, ::testing::ValuesIn(kCheckCases), CaseName);
+
+// -------------------------------------------------------------------------
+// IF NOT EXISTS
+// -------------------------------------------------------------------------
+
+const CreateTableCase kIfNotExistsCases[] = {
+    {"NewTable", "CREATE TABLE IF NOT EXISTS t (a INT)", true},
+    {"ExistingTableQualified", "CREATE TABLE IF NOT EXISTS main.users (x INT)", true},
+    // the table exists, so the rest of the statement is not even looked at
+    {"ExistingTableBadColumns", "CREATE TABLE IF NOT EXISTS users (a INT, a INT)", true},
+    {"ExistingTableBadForeignKey", "CREATE TABLE IF NOT EXISTS users (a INT REFERENCES nope(id))",
+     true},
+
+    {"NewTableBadColumns", "CREATE TABLE IF NOT EXISTS t (a INT, a INT)", false,
+     "specified more than once"},
+    {"MissingSchema", "CREATE TABLE IF NOT EXISTS nosuch.t (a INT)", false,
+     "schema \"nosuch\" does not exist"},
+};
+INSTANTIATE_TEST_SUITE_P(IfNotExists, BinderCreateTableTest, ::testing::ValuesIn(kIfNotExistsCases),
+                         CaseName);
+
 // -------------------------------------------------------------------------
 // PRIMARY KEY
 // -------------------------------------------------------------------------

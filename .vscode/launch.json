@@ -41,8 +41,9 @@
         // "--gtest_filter=DataTable*"
         // "--gtest_filter=ParserExpression*"
         // "--gtest_filter=Binder*"
-        "--gtest_filter=*BinderCreateTable*"
+        // "--gtest_filter=*BinderCreateTable*"
         // "--gtest_filter=PrimaryKeys/BinderCreateTableTest.Binds/MissingColumn"
+        "--gtest_filter=IfNotExists/*"
       ],
       "cwd": "${workspaceFolder}",
       "MIMode": "gdb",

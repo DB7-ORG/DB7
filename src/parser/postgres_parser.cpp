@@ -1234,27 +1234,41 @@ static BaseFunctionParameter::DataType FuncDataTypeFromPgName(const char *name) 
 // CREATE
 // ---------------------------------------------------------------------------
 
+std::unique_ptr<ForeignKeyDefinition>
+PostgresParser::ForeignKeyTransform(std::vector<Identifier> sources, Constraint *constraint) {
+  if (constraint->pk_attrs == nullptr) {
+    throw NOT_IMPLEMENTED_EXCEPTION("foreign key must list referenced columns");
+  }
+  auto *ref = constraint->pktable;
+  return std::make_unique<ForeignKeyDefinition>(
+      std::move(sources), IdentifierList(constraint->pk_attrs), ref->relname,
+      OrEmpty(ref->schemaname), CharToActionType(constraint->fk_del_action),
+      CharToActionType(constraint->fk_upd_action), CharToMatchType(constraint->fk_matchtype));
+}
+
 // Postgres.CreateStmt -> noisepage.CreateStatement
 std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse_result,
                                                               CreateStmt *root) {
   auto table_info = MakeTableInfo(root->relation);
 
   std::vector<std::unique_ptr<ColumnDefinition>> columns;
-  std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
+  std::vector<std::unique_ptr<ForeignKeyDefinition>> foreign_keys;
   std::vector<std::vector<Identifier>> unique_keys;
   std::vector<std::vector<Identifier>> primary_keys;
+  std::vector<ManagedPointer<AbstractExpression>> checks;
 
   for (int i = 0; i < list_length(root->tableElts); i++) {
     auto *node = static_cast<Node *>(list_nth(root->tableElts, i));
     switch (nodeTag(node)) {
     case T_ColumnDef: {
       auto res = ColumnDefTransform(parse_result, reinterpret_cast<ColumnDef *>(node));
-      if (res.col_->IsPrimaryKey()) {
-        primary_keys.push_back(std::vector<Identifier>{res.col_->GetColumnName()});
-      }
-      columns.emplace_back(std::move(res.col_));
+      const std::vector<Identifier> key{res.col_->GetColumnName()};
+      if (res.is_primary_) { primary_keys.push_back(key); }
+      if (res.is_unique_) { unique_keys.push_back(key); }
+      checks.insert(checks.end(), res.checks_.begin(), res.checks_.end());
       foreign_keys.insert(foreign_keys.end(), std::make_move_iterator(res.fks_.begin()),
                           std::make_move_iterator(res.fks_.end()));
+      columns.emplace_back(std::move(res.col_));
       break;
     }
     case T_Constraint: {
@@ -1270,16 +1284,14 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
         break;
       }
       case CONSTR_FOREIGN: {
-        if (constraint->pk_attrs == nullptr) {
-          throw NOT_IMPLEMENTED_EXCEPTION(
-              "CreateTransform: foreign key must list referenced columns");
-        }
-        auto *ref = constraint->pktable;
-        auto fk = std::make_unique<ColumnDefinition>(
-            IdentifierList(constraint->fk_attrs), IdentifierList(constraint->pk_attrs),
-            ref->relname, OrEmpty(ref->schemaname), CharToActionType(constraint->fk_del_action),
-            CharToActionType(constraint->fk_upd_action), CharToMatchType(constraint->fk_matchtype));
-        foreign_keys.emplace_back(std::move(fk));
+        foreign_keys.emplace_back(
+            ForeignKeyTransform(IdentifierList(constraint->fk_attrs), constraint));
+        break;
+      }
+      case CONSTR_CHECK: {
+        auto expr = ExprTransform(parse_result, constraint->raw_expr, nullptr);
+        checks.emplace_back(ManagedPointer(expr));
+        parse_result->AddExpression(std::move(expr));
         break;
       }
       default: {
@@ -1300,7 +1312,7 @@ std::unique_ptr<SQLStatement> PostgresParser::CreateTransform(ParseResult *parse
 
   return std::make_unique<CreateTableStatement>(
       std::move(table_info), CreateStatement::CreateType::kTable, std::move(columns),
-      std::move(foreign_keys), std::move(primary_keys), std::move(unique_keys),
+      std::move(foreign_keys), std::move(primary_keys), std::move(unique_keys), std::move(checks),
       root->if_not_exists);
 }
 
@@ -1517,11 +1529,9 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
 
   std::vector<std::unique_ptr<ColumnDefinition>> foreign_keys;
 
-  bool is_primary = false;
   bool is_not_null = false;
-  bool is_unique = false;
+  ColumnDefTransResult res;
   auto default_expr = ManagedPointer<AbstractExpression>(nullptr);
-  auto check_expr = ManagedPointer<AbstractExpression>(nullptr);
 
   for (int i = 0; i < list_length(root->constraints); i++) {
     auto *node = static_cast<Node *>(list_nth(root->constraints, i));
@@ -1532,24 +1542,14 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
     auto *constraint = reinterpret_cast<Constraint *>(node);
 
     switch (constraint->contype) {
-    case CONSTR_NULL: // explicit NULL, the default
-      break;
-    case CONSTR_PRIMARY: is_primary = true; break;
+    case CONSTR_NULL: break;
     case CONSTR_NOTNULL: is_not_null = true; break;
-    case CONSTR_UNIQUE: is_unique = true; break;
+    case CONSTR_PRIMARY: res.is_primary_ = true; break;
+    case CONSTR_UNIQUE: res.is_unique_ = true; break;
     case CONSTR_FOREIGN: {
-      if (constraint->pk_attrs == nullptr) {
-        throw NOT_IMPLEMENTED_EXCEPTION("Foreign key columns unspecified");
-      }
-      std::vector<Identifier> fk_sinks{PgStrVal(linitial(constraint->pk_attrs))};
-      std::vector<Identifier> fk_sources{root->colname};
-
-      auto *ref = constraint->pktable;
-      auto coldef = std::make_unique<ColumnDefinition>(
-          std::move(fk_sources), std::move(fk_sinks), ref->relname, OrEmpty(ref->schemaname),
-          CharToActionType(constraint->fk_del_action), CharToActionType(constraint->fk_upd_action),
-          CharToMatchType(constraint->fk_matchtype));
-      foreign_keys.emplace_back(std::move(coldef));
+      std::vector<Identifier> sources;
+      sources.emplace_back(root->colname);
+      res.fks_.emplace_back(ForeignKeyTransform(std::move(sources), constraint));
       break;
     }
     case CONSTR_DEFAULT: {
@@ -1560,7 +1560,7 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
     }
     case CONSTR_CHECK: {
       auto expr = ExprTransform(parse_result, constraint->raw_expr, nullptr);
-      check_expr = ManagedPointer(expr);
+      res.checks_.emplace_back(ManagedPointer(expr));
       parse_result->AddExpression(std::move(expr));
       break;
     }
@@ -1569,11 +1569,9 @@ PostgresParser::ColumnDefTransResult PostgresParser::ColumnDefTransform(ParseRes
     }
   }
 
-  auto result = std::make_unique<ColumnDefinition>(root->colname, datatype, is_primary, is_not_null,
-                                                   is_unique, default_expr, check_expr, varlen,
-                                                   precision, scale);
-
-  return {std::move(result), std::move(foreign_keys)};
+  res.col_ = std::make_unique<ColumnDefinition>(root->colname, datatype, is_not_null, default_expr,
+                                                varlen, precision, scale);
+  return res;
 }
 
 // Postgres.FunctionParameter -> noisepage.FuncParameter

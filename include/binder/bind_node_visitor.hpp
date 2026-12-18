@@ -28,6 +28,7 @@ class SelectStatement;
 class TransactionStatement;
 class UpdateStatement;
 class VariableSetStatement;
+class ForeignKeyDefinition;
 
 // Expressions
 class AggregateExpression;
@@ -116,7 +117,7 @@ public:
   void Visit(ManagedPointer<parser::TableRef> node) override;
 
   void ValidateForeignKey(ManagedPointer<parser::CreateTableStatement> node,
-                          ManagedPointer<parser::ColumnDefinition> fk);
+                          ManagedPointer<parser::ForeignKeyDefinition> fk);
   void Visit(ManagedPointer<parser::CreateTableStatement> node) override;
 
 private:

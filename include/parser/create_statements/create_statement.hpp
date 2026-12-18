@@ -13,6 +13,95 @@
 
 namespace db7::parser {
 
+class ForeignKeyDefinition {
+public:
+  enum class FkType { INVALID, PRIMARY, FOREIGN, MULTIUNIQUE };
+
+private:
+  const FkType type_;
+  const std::vector<Identifier> sources_;
+  const std::vector<Identifier> sinks_;
+  Identifier sink_namespace_; // empty if unqualified, can be set by the binder
+  const Identifier sink_table_;
+
+  const FKConstrActionType delete_action_ = FKConstrActionType::INVALID;
+  const FKConstrActionType update_action_ = FKConstrActionType::INVALID;
+  const FKConstrMatchType match_type_ = FKConstrMatchType::SIMPLE;
+
+public:
+  /**
+   * Foreign key constructor.
+   * @param sources foreign key sources
+   * @param sinks foreign key sinks
+   * @param sink_table_name foreign key sink table name
+   * @param sink_namespace_name foreign key sink namespace name, empty if unqualified
+   * @param delete_action action to take upon deletion
+   * @param update_action action to take upon update
+   * @param match_type type of foreign key match
+   */
+  ForeignKeyDefinition(std::vector<Identifier> sources, std::vector<Identifier> sinks,
+                       Identifier sink_table_name, Identifier sink_namespace_name,
+                       FKConstrActionType delete_action, FKConstrActionType update_action,
+                       FKConstrMatchType match_type)
+      : type_(FkType::FOREIGN), sources_(std::move(sources)), sinks_(std::move(sinks)),
+        sink_namespace_(std::move(sink_namespace_name)), sink_table_(std::move(sink_table_name)),
+        delete_action_(delete_action), update_action_(update_action), match_type_(match_type) {}
+
+  /** @return foreign key sources */
+  const std::vector<Identifier> &GetForeignKeySources() const { return sources_; }
+
+  /** @return foreign key sinks */
+  const std::vector<Identifier> &GetForeignKeySinks() const { return sinks_; }
+
+  /** @return foreign key sink table name */
+  const Identifier &GetForeignKeySinkTableName() const { return sink_table_; }
+
+  /** @return foreign key sink namespace name, empty if unqualified */
+  const Identifier &GetForeignKeySinkNamespaceName() const { return sink_namespace_; }
+
+  /** @return foreign key delete action */
+  FKConstrActionType GetForeignKeyDeleteAction() { return delete_action_; }
+
+  /** @return foreign key update action */
+  FKConstrActionType GetForeignKeyUpdateAction() { return update_action_; }
+
+  /** @return foreign key match type */
+  FKConstrMatchType GetForeignKeyMatchType() { return match_type_; }
+
+  /**
+   * Logical inequality check.
+   * @param rhs other
+   * @return true if the two column definitions are logically not equal
+   */
+  bool operator!=(const ForeignKeyDefinition &rhs) const { return !operator==(rhs); }
+
+  void SetDefaultSinkNamespaceIfEmpty() {
+    if (sink_namespace_.empty()) { sink_namespace_ = DEFAULT_SCHEMA; }
+  }
+
+  hash_t Hash() const {
+    hash_t hash = sink_table_.Hash();
+    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(type_));
+    hash = HashUtil::CombineHashes(hash, sink_namespace_.Hash());
+    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(sources_.size()));
+    for (const auto &src : sources_) hash = HashUtil::CombineHashes(hash, src.Hash());
+    for (const auto &sink : sinks_) hash = HashUtil::CombineHashes(hash, sink.Hash());
+    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(delete_action_));
+    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(update_action_));
+    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(match_type_));
+  }
+
+  bool operator==(const ForeignKeyDefinition &rhs) const {
+    if (sources_ != rhs.sources_) return false;
+    if (sinks_ != rhs.sinks_) return false;
+    if (sink_table_ != rhs.sink_table_) return false;
+    if (sink_namespace_ != rhs.sink_namespace_) return false;
+    if (delete_action_ != rhs.delete_action_) return false;
+    if (update_action_ != rhs.update_action_) return false;
+    return match_type_ == rhs.match_type_;
+  }
+};
+
 /**
  * ColumnDefinition represents the logical description of a table column.
  */
@@ -26,10 +115,6 @@ struct ColumnDefinition {
    */
   enum class DataType {
     INVALID,
-
-    PRIMARY,
-    FOREIGN,
-    MULTIUNIQUE,
 
     CHAR,
     INT,
@@ -51,45 +136,20 @@ struct ColumnDefinition {
   };
 
   /**
-   * Foreign key constructor.
-   * @param fk_sources foreign key sources
-   * @param fk_sinks foreign key sinks
-   * @param fk_sink_table_name foreign key sink table name
-   * @param fk_sink_namespace_name foreign key sink namespace name, empty if unqualified
-   * @param delete_action action to take upon deletion
-   * @param update_action action to take upon update
-   * @param match_type type of foreign key match
-   */
-  ColumnDefinition(std::vector<Identifier> fk_sources, std::vector<Identifier> fk_sinks,
-                   Identifier fk_sink_table_name, Identifier fk_sink_namespace_name,
-                   FKConstrActionType delete_action, FKConstrActionType update_action,
-                   FKConstrMatchType match_type)
-      : type_(DataType::FOREIGN), fk_sources_(std::move(fk_sources)),
-        fk_sinks_(std::move(fk_sinks)), fk_sink_table_name_(std::move(fk_sink_table_name)),
-        fk_sink_namespace_name_(std::move(fk_sink_namespace_name)),
-        fk_delete_action_(delete_action), fk_update_action_(update_action),
-        fk_match_type_(match_type) {}
-
-  /**
    * Table column constructor.
    * @param name column name
    * @param type column type
-   * @param is_primary is primary key
    * @param is_not_null is not nullable
-   * @param is_unique is unique
    * @param default_expr default expression
-   * @param check_expr check expression
    * @param type_modifier max length of varlen, or precision of decimal
    * (atttypmod)
    * @param precision DECIMAL precision (0 for other types)
    * @param scale DECIMAL scale (0 for other types)
    */
-  ColumnDefinition(Identifier name, DataType type, bool is_primary, bool is_not_null,
-                   bool is_unique, ManagedPointer<AbstractExpression> default_expr,
-                   ManagedPointer<AbstractExpression> check_expr, int32_t type_modifier,
+  ColumnDefinition(Identifier name, DataType type, bool is_not_null,
+                   ManagedPointer<AbstractExpression> default_expr, int32_t type_modifier,
                    u8 precision = 0, u8 scale = 0)
-      : name_(std::move(name)), type_(type), is_primary_(is_primary), is_not_null_(is_not_null),
-        is_unique_(is_unique), default_expr_(default_expr), check_expr_(check_expr),
+      : name_(std::move(name)), type_(type), is_not_null_(is_not_null), default_expr_(default_expr),
         type_modifier_(type_modifier), precision_(precision), scale_(scale) {}
 
   /**
@@ -199,9 +259,6 @@ struct ColumnDefinition {
     case DataType::VARBINARY: t.id = SqlTypeId::Varbinary; break;
 
     case DataType::INVALID:
-    case DataType::PRIMARY:
-    case DataType::FOREIGN:
-    case DataType::MULTIUNIQUE: // constraint entries, not columns: stays Invalid
     case DataType::ADDRESS: break;
     }
     return t;
@@ -213,47 +270,14 @@ struct ColumnDefinition {
   /** @return column data type */
   DataType GetColumnType() { return type_; }
 
-  /** @return true if primary key */
-  bool IsPrimaryKey() { return is_primary_; }
-
   /** @return true if column nullable */
-  bool IsNullable() const { return !is_not_null_ && !is_primary_; }
-
-  /** @return true if column should be unique */
-  bool IsUnique() { return is_unique_; }
+  bool IsNullable() const { return !is_not_null_; }
 
   /** @return default expression */
   ManagedPointer<AbstractExpression> GetDefaultExpression() { return default_expr_; }
 
-  /** @return check expression */
-  ManagedPointer<AbstractExpression> GetCheckExpression() { return check_expr_; }
-
   /** @return type modifier, max varlen size or precision for DECIMAL */
   int32_t GetTypeModifier() { return type_modifier_; }
-
-  /** @return foreign key sources */
-  const std::vector<Identifier> &GetForeignKeySources() const { return fk_sources_; }
-
-  /** @return foreign key sinks */
-  const std::vector<Identifier> &GetForeignKeySinks() const { return fk_sinks_; }
-
-  /** @return foreign key sink table name */
-  const Identifier &GetForeignKeySinkTableName() const { return fk_sink_table_name_; }
-
-  /** @return foreign key sink namespace name, empty if unqualified */
-  const Identifier &GetForeignKeySinkNamespaceName() const { return fk_sink_namespace_name_; }
-
-  /** @return foreign key delete action */
-  FKConstrActionType GetForeignKeyDeleteAction() { return fk_delete_action_; }
-
-  /** @return foreign key update action */
-  FKConstrActionType GetForeignKeyUpdateAction() { return fk_update_action_; }
-
-  /** @return foreign key match type */
-  FKConstrMatchType GetForeignKeyMatchType() { return fk_match_type_; }
-
-  /** @param b true if should be primary key, false otherwise */
-  void SetPrimary(bool b) { is_primary_ = b; }
 
   /**
    * Hashes the current column Definition
@@ -261,21 +285,11 @@ struct ColumnDefinition {
   hash_t Hash() const {
     hash_t hash = name_.Hash();
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(type_));
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<char>(is_primary_)));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<char>(is_not_null_)));
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(static_cast<char>(is_unique_)));
     if (default_expr_ != nullptr) hash = HashUtil::CombineHashes(hash, default_expr_->Hash());
-    if (check_expr_ != nullptr) hash = HashUtil::CombineHashes(hash, check_expr_->Hash());
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(type_modifier_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(precision_));
     hash = HashUtil::CombineHashes(hash, HashUtil::Hash(scale_));
-    for (const auto &src : fk_sources_) hash = HashUtil::CombineHashes(hash, src.Hash());
-    for (const auto &sink : fk_sinks_) hash = HashUtil::CombineHashes(hash, sink.Hash());
-    hash = HashUtil::CombineHashes(hash, fk_sink_table_name_.Hash());
-    hash = HashUtil::CombineHashes(hash, fk_sink_namespace_name_.Hash());
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_delete_action_));
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_update_action_));
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(fk_match_type_));
     return hash;
   }
 
@@ -287,24 +301,16 @@ struct ColumnDefinition {
   bool operator==(const ColumnDefinition &rhs) const {
     if (name_ != rhs.name_) return false;
     if (type_ != rhs.type_) return false;
-    if (is_primary_ != rhs.is_primary_) return false;
     if (is_not_null_ != rhs.is_not_null_) return false;
-    if (is_unique_ != rhs.is_unique_) return false;
     if (type_modifier_ != rhs.type_modifier_) return false;
     if (precision_ != rhs.precision_ || scale_ != rhs.scale_) return false;
     if ((!default_expr_ && rhs.default_expr_) ||
         (default_expr_ && default_expr_ != rhs.default_expr_))
       return false;
-    if ((!check_expr_ && rhs.check_expr_) || (check_expr_ && check_expr_ != rhs.check_expr_))
-      return false;
-    if (fk_sources_ != rhs.fk_sources_) return false;
-    if (fk_sinks_ != rhs.fk_sinks_) return false;
-    if (fk_sink_table_name_ != rhs.fk_sink_table_name_) return false;
-    if (fk_sink_namespace_name_ != rhs.fk_sink_namespace_name_) return false;
-    if (fk_delete_action_ != rhs.fk_delete_action_) return false;
-    if (fk_update_action_ != rhs.fk_update_action_) return false;
-    return fk_match_type_ == rhs.fk_match_type_;
+    return true;
   }
+
+  void SetNotNull() { is_not_null_ = true; }
 
   /**
    * Logical inequality check.
@@ -313,32 +319,13 @@ struct ColumnDefinition {
    */
   bool operator!=(const ColumnDefinition &rhs) const { return !operator==(rhs); }
 
-  void SetForeignKeySinkNamespaceName(Identifier ns) { fk_sink_namespace_name_ = std::move(ns); }
-
-  void SetDefaultForeignKeySinkNamespaceNameIfEmpty() {
-    if (fk_sink_namespace_name_.empty()) { fk_sink_namespace_name_ = DEFAULT_SCHEMA; }
-  }
-
 private:
   const Identifier name_;
 
   const DataType type_;
-  bool is_primary_ = false; // not const because of how the parser returns us
-                            // columns and primary key info separately
-  const bool is_not_null_ = false;
-  const bool is_unique_ = false;
+  bool is_not_null_ = false;
   ManagedPointer<AbstractExpression> default_expr_ = nullptr;
-  ManagedPointer<AbstractExpression> check_expr_ = nullptr;
-  const int32_t type_modifier_ = -1;
-
-  const std::vector<Identifier> fk_sources_;
-  const std::vector<Identifier> fk_sinks_;
-  Identifier fk_sink_table_name_;
-  Identifier fk_sink_namespace_name_;
-
-  const FKConstrActionType fk_delete_action_ = FKConstrActionType::INVALID;
-  const FKConstrActionType fk_update_action_ = FKConstrActionType::INVALID;
-  const FKConstrMatchType fk_match_type_ = FKConstrMatchType::SIMPLE;
+  const i32 type_modifier_ = -1;
 
   u8 precision_ = 0; // 0 = not specified
   u8 scale_ = 0;

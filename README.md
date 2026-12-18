@@ -118,6 +118,7 @@ online index creation:
 - // TODO this is the only valid ctor rest should be rfactored as seperate entities like
   // CreateIndexStatement, CreateSchemaStatement ...
   also implement rest of the classes added
+- Default expression type validation should be better (in create table, handle type casting)
 
 - split column definition into fk and regular columns
 

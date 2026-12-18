@@ -188,7 +188,7 @@ int main2() {
           std::vector<Identifier>{"customer_id"},
       },
       std::move(key_info));
-  std::vector<std::unique_ptr<Constraint>> constraints;
+  std::vector<std::unique_ptr<catalog::Constraint>> constraints;
   constraints.push_back(pk2.Copy());
   constraints.push_back(std::move(costraint));
 

@@ -49,6 +49,7 @@ struct UpdateStmt;
 struct VacuumStmt;
 struct VariableSetStmt;
 struct VariableShowStmt;
+struct Constraint;
 
 namespace db7::parser {
 struct FuncParameter;
@@ -221,8 +222,14 @@ private:
   // CREATE helpers
   struct ColumnDefTransResult {
     std::unique_ptr<ColumnDefinition> col_;
-    std::vector<std::unique_ptr<ColumnDefinition>> fks_; // foreign keys
+    std::vector<std::unique_ptr<ForeignKeyDefinition>> fks_;
+    std::vector<ManagedPointer<AbstractExpression>> checks_;
+    bool is_primary_ = false;
+    bool is_unique_ = false;
   };
+
+  static std::unique_ptr<ForeignKeyDefinition> ForeignKeyTransform(std::vector<Identifier> sources,
+                                                                   Constraint *constraint);
 
   static ColumnDefTransResult ColumnDefTransform(ParseResult *parse_result, ColumnDef *root);
 

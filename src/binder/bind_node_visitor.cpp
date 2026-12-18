@@ -710,33 +710,11 @@ static bool IsSameColumnSet(const Key &key, const std::vector<Identifier> &colum
   return true;
 }
 
-/**
- * Collects every key of the table being created.
- *
- *   CREATE TABLE t (
- *     id    INT PRIMARY KEY,          -> key (id)            [column flag]
- *     email TEXT UNIQUE,              -> key (email)         [column flag]
- *     a INT, b INT,
- *     UNIQUE (a, b)                   -> key (a, b)          [GetUniqueKeys()]
- *   );
- *
- * A table-level PRIMARY KEY (a, b) also shows up as column flags, because the
- * parser calls SetPrimary(true) on each of its columns.
- */
 static std::vector<Key> GetKeysOfNewTable(ManagedPointer<parser::CreateTableStatement> node) {
   std::vector<Key> keys;
 
-  // The primary key: all columns flagged as primary, together.
-  Key primary_key;
-  for (const auto col : node->GetColumns()) {
-    if (col->IsPrimaryKey()) { primary_key.push_back(col->GetColumnName()); }
-  }
-  if (!primary_key.empty()) { keys.push_back(primary_key); }
-
-  // Column-level UNIQUE: each one is a key on its own.
-  for (const auto col : node->GetColumns()) {
-    if (col->IsUnique()) { keys.push_back({col->GetColumnName()}); }
-  }
+  // Table-level PRIMARY (a, b): each one is a key.
+  for (const auto &primary_key : node->GetPrimaryKeys()) { keys.push_back(primary_key); }
 
   // Table-level UNIQUE (a, b): each one is a key.
   for (const auto &unique_key : node->GetUniqueKeys()) { keys.push_back(unique_key); }
@@ -758,25 +736,27 @@ ValidateColumnDuplicates(const std::vector<ManagedPointer<parser::ColumnDefiniti
   }
 }
 
+/** Every column in `key` exists, and none is listed twice. `kind` is only used in the message. */
+static void ValidateKeyColumns(const std::vector<ManagedPointer<parser::ColumnDefinition>> &columns,
+                               const Key &key, std::string_view kind) {
+  for (const auto &name : key) {
+    if (FindColumn(columns, name) == nullptr) {
+      throw BINDER_EXCEPTION(
+          fmt::format("column \"{}\" named in key does not exist", name.GetIdentifierName()),
+          ErrorCode::ERRCODE_UNDEFINED_COLUMN);
+    }
+  }
+  if (const auto *dup = FindDuplicate(key)) {
+    throw BINDER_EXCEPTION(
+        fmt::format("column \"{}\" appears twice in {} constraint", dup->GetIdentifierName(), kind),
+        ErrorCode::ERRCODE_DUPLICATE_COLUMN);
+  }
+}
+
 /** Every table-level UNIQUE (a, b) names existing columns, each only once. */
 static void ValidateUniqueKeys(ManagedPointer<parser::CreateTableStatement> node) {
   const auto columns = node->GetColumns();
-
-  for (const auto &unique_key : node->GetUniqueKeys()) {
-    for (const auto &name : unique_key) {
-      if (FindColumn(columns, name) == nullptr) {
-        throw BINDER_EXCEPTION(
-            fmt::format("column \"{}\" named in key does not exist", name.GetIdentifierName()),
-            ErrorCode::ERRCODE_UNDEFINED_COLUMN);
-      }
-    }
-
-    if (const auto *dup = FindDuplicate(unique_key)) {
-      throw BINDER_EXCEPTION(
-          fmt::format("column \"{}\" appears twice in unique constraint", dup->GetIdentifierName()),
-          ErrorCode::ERRCODE_DUPLICATE_COLUMN);
-    }
-  }
+  for (const auto &key : node->GetUniqueKeys()) { ValidateKeyColumns(columns, key, "unique"); }
 }
 
 static std::vector<Key> GetKeysOfExistingTable(const catalog::TableCatalogEntryBase &table) {
@@ -801,11 +781,11 @@ static std::vector<Key> GetKeysOfExistingTable(const catalog::TableCatalogEntryB
  *   7. src[i] and ref[i] have the same type
  */
 void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateTableStatement> node,
-                                         ManagedPointer<parser::ColumnDefinition> fk) {
+                                         ManagedPointer<parser::ForeignKeyDefinition> fk) {
   const auto columns = node->GetColumns();
 
   // An unqualified REFERENCES t(...) means the default schema.
-  fk->SetDefaultForeignKeySinkNamespaceNameIfEmpty();
+  fk->SetDefaultSinkNamespaceIfEmpty();
 
   const auto &ref_namespace = fk->GetForeignKeySinkNamespaceName();
   auto ref_ns = catalog_->GetNamespace(ref_namespace);
@@ -870,8 +850,8 @@ void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateTableState
     const auto parent = catalog_->GetTable(*ref_ns, ref_table);
     if (!parent) {
       throw BINDER_EXCEPTION(
-          fmt::format("relation \"{}\" already exists", node->GetTableName().GetIdentifierName()),
-          ErrorCode::ERRCODE_DUPLICATE_TABLE);
+          fmt::format("relation \"{}\" does not exists", node->GetTableName().GetIdentifierName()),
+          ErrorCode::ERRCODE_UNDEFINED_TABLE);
     }
     for (const auto &name : ref) {
       auto opt_ptr = parent->GetColumns().TryGetColumn(name);
@@ -914,7 +894,7 @@ void BindNodeVisitor::ValidateForeignKey(ManagedPointer<parser::CreateTableState
   }
 }
 
-void BindPrimaryKey(ManagedPointer<parser::CreateTableStatement> node) {
+static void ValidatePrimaryKey(ManagedPointer<parser::CreateTableStatement> node) {
   const auto &primary_keys = node->GetPrimaryKeys();
   if (primary_keys.empty()) { return; } // a primary key is optional
 
@@ -924,23 +904,11 @@ void BindPrimaryKey(ManagedPointer<parser::CreateTableStatement> node) {
                            ErrorCode::ERRCODE_INVALID_TABLE_DEFINITION);
   }
 
-  const auto &columns = node->GetColumns();
-  identifier_set_t seen;
-  for (const auto &name : primary_keys.front()) {
-    auto it = std::find_if(columns.begin(), columns.end(),
-                           [&](const auto &col) { return col->GetColumnName() == name; });
-    if (it == columns.end()) {
-      throw BINDER_EXCEPTION(
-          fmt::format("column \"{}\" named in key does not exist", name.GetIdentifierName()),
-          ErrorCode::ERRCODE_UNDEFINED_COLUMN);
-    }
-    if (!seen.emplace(name).second) {
-      throw BINDER_EXCEPTION(fmt::format("column \"{}\" appears twice in primary key constraint",
-                                         name.GetIdentifierName()),
-                             ErrorCode::ERRCODE_DUPLICATE_COLUMN);
-    }
-    (*it)->SetPrimary(true);
-  }
+  const auto columns = node->GetColumns();
+  const auto &key = primary_keys.front();
+  ValidateKeyColumns(columns, key, "primary key");
+
+  for (const auto &name : key) { FindColumn(columns, name)->SetNotNull(); }
 }
 
 bool BindNodeVisitor::CheckTableDoesntExist(ManagedPointer<parser::CreateTableStatement> node) {
@@ -967,6 +935,67 @@ bool BindNodeVisitor::CheckTableDoesntExist(ManagedPointer<parser::CreateTableSt
   return true;
 }
 
+static void CheckDefaultContents(ManagedPointer<parser::AbstractExpression> expr) {
+  using parser::ExpressionType; // adjust the namespace to yours
+  switch (expr->GetExpressionType()) {
+  case ExpressionType::COLUMN_VALUE:
+    throw BINDER_EXCEPTION("cannot use column reference in DEFAULT expression",
+                           ErrorCode::ERRCODE_INVALID_COLUMN_REFERENCE);
+  case ExpressionType::ROW_SUBQUERY:
+    throw BINDER_EXCEPTION("cannot use subquery in DEFAULT expression",
+                           ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+  case ExpressionType::AGGREGATE_COUNT:
+  case ExpressionType::AGGREGATE_SUM:
+  case ExpressionType::AGGREGATE_MIN:
+  case ExpressionType::AGGREGATE_MAX:
+  case ExpressionType::AGGREGATE_AVG:
+    throw BINDER_EXCEPTION("aggregate functions are not allowed in DEFAULT expressions",
+                           ErrorCode::ERRCODE_GROUPING_ERROR);
+  default: break;
+  }
+  for (const auto &child : expr->GetChildren()) { CheckDefaultContents(child); }
+}
+
+/** @param where "check constraint" or "DEFAULT expression", used in the message */
+static void RejectSubqueriesAndAggregates(ManagedPointer<parser::AbstractExpression> expr,
+                                          std::string_view where) {
+  using parser::ExpressionType;
+  switch (expr->GetExpressionType()) {
+  case ExpressionType::ROW_SUBQUERY:
+    throw BINDER_EXCEPTION(fmt::format("cannot use subquery in {}", where),
+                           ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+  case ExpressionType::AGGREGATE_COUNT:
+  case ExpressionType::AGGREGATE_SUM:
+  case ExpressionType::AGGREGATE_MIN:
+  case ExpressionType::AGGREGATE_MAX:
+  case ExpressionType::AGGREGATE_AVG:
+    throw BINDER_EXCEPTION(fmt::format("aggregate functions are not allowed in {}s", where),
+                           ErrorCode::ERRCODE_GROUPING_ERROR);
+  default: break;
+  }
+  for (const auto &child : expr->GetChildren()) { RejectSubqueriesAndAggregates(child, where); }
+}
+
+static void CheckDefaultType(ManagedPointer<parser::ColumnDefinition> col) {
+  const SqlType want = col->GetValueType();
+  const SqlType have = col->GetDefaultExpression()->GetReturnValueType();
+
+  if (have == want) { return; } // TODO must have matching types for now
+
+  throw BINDER_EXCEPTION(
+      fmt::format("column \"{}\" is of type {} but default expression is of type {}",
+                  col->GetColumnName().GetIdentifierName(), SqlTypeName(want), SqlTypeName(have)),
+      ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+}
+
+static void ValidateCheckType(ManagedPointer<parser::AbstractExpression> check) {
+  const SqlType type = check->GetReturnValueType();
+  if (type.id == SqlTypeId::Boolean) { return; }
+  throw BINDER_EXCEPTION(
+      fmt::format("argument of CHECK must be type boolean, not type {}", SqlTypeName(type)),
+      ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+}
+
 void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   BINDER_LOG_TRACE("Visiting CreateStatement ...");
 
@@ -983,23 +1012,30 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   /** validates that database and namespace exist but table doesn't */
   if (!CheckTableDoesntExist(node)) { return; }
 
-  /** validates if there is correct amount of primary keys and checks if all key names exist */
-  BindPrimaryKey(node);
-
   /** validates no duplicates exist */
   ValidateColumnDuplicates(node->GetColumns());
+
+  /** validates if there is correct amount of primary keys and checks if all key names exist */
+  ValidatePrimaryKey(node);
 
   /** inserts table to context */
   context_->AddNewTable(node->GetTableName(), node->GetColumns());
 
-  /* Validate expressions */
+  /** validate default expressions */
   for (const auto &col : node->GetColumns()) {
-    if (col->GetDefaultExpression() != nullptr)
-      col->GetDefaultExpression()->Accept(
-          ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    if (col->GetCheckExpression() != nullptr)
-      col->GetCheckExpression()->Accept(
-          ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    if (col->GetDefaultExpression() == nullptr) { continue; }
+    CheckDefaultContents(col->GetDefaultExpression());
+    col->GetDefaultExpression()->Accept(
+        ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    CheckDefaultType(col);
+  }
+
+  /** validate check expressions */
+  for (const auto check : node->GetChecks()) {
+    DB7_ASSERT(check != nullptr, "Parser cant generate nullptr for this");
+    RejectSubqueriesAndAggregates(check, "check constraint");
+    check->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    ValidateCheckType(check);
   }
 
   /** validate unique keys */
