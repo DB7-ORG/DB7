@@ -998,8 +998,6 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   BinderContext context(nullptr);
   context_ = ManagedPointer(&context);
 
-  node->SetDefaultNamespaceIfEmpty();
-
   DB7_ASSERT(node->GetCreateType() == parser::CreateStatement::CreateType::kTable, "invalid type");
 
   /** validates that database and namespace exist but table doesn't */

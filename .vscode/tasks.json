@@ -6,9 +6,6 @@
       "type": "shell",
       "command": "make",
       "args": [
-        // "clean",
-        // "&&",
-        // "make",
         "BUILD=debug"
       ],
       "group": {
@@ -22,7 +19,7 @@
     {
       "label": "build-test",
       "type": "shell",
-      "command": "make clean-test && make BUILD=debug build-test",
+      "command": "make BUILD=debug  build-test",
       "problemMatcher": [
         "$gcc"
       ]
@@ -30,7 +27,7 @@
     {
       "label": "build-benchmark",
       "type": "shell",
-      "command": "make clean-bench && make BUILD=release build-bench",
+      "command": "make BUILD=release build-bench",
       "problemMatcher": [
         "$gcc"
       ]

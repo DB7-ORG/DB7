@@ -338,10 +338,7 @@ private:
       }
       if (!flag) { throw CATALOG_EXCEPTION("Out chunk doesnt contain all of in chunks values"); }
     }
-
-    return;
 #endif
-    DB7_UNREACHABLE();
   }
 };
 

@@ -40,10 +40,11 @@
         // "--gtest_filter=ColumnsChunk*"
         // "--gtest_filter=DataTable*"
         // "--gtest_filter=ParserExpression*"
-        // "--gtest_filter=Binder*"
-        "--gtest_filter=*BinderCreateTable*"
+        // "--gtest_filter=BinderTableTest*"
+        // "--gtest_filter=*BinderCreateTable*"
         // "--gtest_filter=PrimaryKeys/BinderCreateTableTest.Binds/MissingColumn"
         // "--gtest_filter=IfNotExists/*"
+        // "--gtest_filter=DataTableScanTest.KeyUpdateMovesRowToNewKey"
       ],
       "cwd": "${workspaceFolder}",
       "MIMode": "gdb",

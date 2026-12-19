@@ -36,7 +36,9 @@ public:
    */
   TableInfo(Identifier table_name, Identifier namespace_name, Identifier database_name)
       : table_name_(std::move(table_name)), namespace_name_(std::move(namespace_name)),
-        database_name_(std::move(database_name)) {}
+        database_name_(std::move(database_name)) {
+    if (namespace_name_.empty()) { namespace_name_ = DEFAULT_SCHEMA; }
+  }
 
   TableInfo() = default;
 
@@ -190,10 +192,6 @@ public:
   virtual const Identifier &GetDatabaseName() const { return table_info_->GetDatabaseName(); }
 
   void SetNamespaceName(const Identifier &name) { table_info_->namespace_name_ = name; }
-
-  void SetDefaultNamespaceIfEmpty() {
-    if (table_info_->namespace_name_.empty()) { table_info_->namespace_name_ = DEFAULT_SCHEMA; }
-  }
 };
 
 } // namespace db7::parser
