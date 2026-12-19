@@ -89,5 +89,10 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::CreateTableStateme
   auto node = LogicalCreateTable::Make(ManagedPointer(info));
   output_expr_ = std::make_unique<OperatorNode>(
       std::move(node), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, &txn_context);
+
+  // TODO this is a hack avoiding a planner for now
+  if (!catalog_->CreateTable(*info)) {
+    throw BINDER_EXCEPTION("Failed to create", ErrorCode::ERRCODE_CONNECTION_EXCEPTION);
+  }
 }
 } // namespace db7::optimizer

@@ -116,6 +116,7 @@ online index creation:
 
 - Default expression type validation should be better (in create table, handle type casting)
 - move impl to utils
+- handle functionality like cascades and default and if not exists... in create table
 
 # Papers
 

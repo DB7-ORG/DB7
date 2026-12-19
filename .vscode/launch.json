@@ -45,6 +45,7 @@
         // "--gtest_filter=PrimaryKeys/BinderCreateTableTest.Binds/MissingColumn"
         // "--gtest_filter=IfNotExists/*"
         // "--gtest_filter=DataTableScanTest.KeyUpdateMovesRowToNewKey"
+        "--gtest_filter=*BinderCreateTableTest.CreatesTable*"
       ],
       "cwd": "${workspaceFolder}",
       "MIMode": "gdb",

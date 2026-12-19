@@ -1,6 +1,7 @@
 #include "catalog/catalog_accessor.hpp"
 #include "catalog/database_catalog.hpp"
 #include "catalog/entries/table_catalog_entry_base.hpp"
+#include "catalog/objects/create_table_info.hpp"
 #include "transaction/transaction_context.hpp"
 
 namespace db7::catalog {
@@ -28,5 +29,17 @@ optional_ptr<TableCatalogEntryBase> CatalogAccessor::GetTable(const Identifier &
   DB7_ASSERT(ns_entry, "This should only be called if we are sure schema exists");
   auto entry = ns_entry->GetEntry(txn_, CatalogType::TABLE_ENTRY, name);
   return entry ? &entry->Cast<TableCatalogEntryBase>() : nullptr;
+}
+
+optional_ptr<TableCatalogEntryBase> CatalogAccessor::CreateTable(SchemaCatalogEntryBase &ns,
+                                                                 CreateTableInfo &info) {
+  auto entry = catalog_->CreateTable(txn_, info, ns);
+  return entry ? &entry->Cast<TableCatalogEntryBase>() : nullptr;
+}
+
+optional_ptr<TableCatalogEntryBase> CatalogAccessor::CreateTable(CreateTableInfo &info) {
+  auto ns_entry = GetNamespace(info.schema);
+  DB7_ASSERT(ns_entry, "This should only be called if we are sure schema exists");
+  return CreateTable(*ns_entry, info);
 }
 } // namespace db7::catalog

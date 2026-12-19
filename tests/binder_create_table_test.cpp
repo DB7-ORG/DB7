@@ -19,9 +19,10 @@
 #include "catalog/constraints/unique_constraint.hpp" // CHECK: real path
 #include "catalog/database_catalog.hpp"
 #include "catalog/entries/schema_catalog_entry.hpp"
-#include "catalog/entries/table_catalog_entry.hpp"
 #include "catalog/objects/column_list.hpp"
 #include "catalog/objects/create_table_info.hpp"
+#include "optimizer/query_to_operator_transformer.hpp"
+#include "parser/create_statements/create_table_statement.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
 #include "parser/parse_result.hpp"
 #include "parser/postgres_parser.hpp"
@@ -44,10 +45,11 @@ namespace {
 // =========================================================================
 
 struct CreateTableCase {
-  const char *name;       // test name: letters, digits and underscores only
-  const char *sql;        // one CREATE TABLE statement
-  bool valid;             // expected to bind?
-  const char *error = ""; // for invalid cases: substring of the error message
+  const char *name;                   // test name: letters, digits and underscores only
+  const char *sql;                    // one CREATE TABLE statement
+  bool valid;                         // expected to bind?
+  const char *error = "";             // for invalid cases: substring of the error message
+  const char *create_error = nullptr; // set: binds, but the transformer must reject it
 };
 
 // Makes gtest print the SQL instead of raw bytes when a case fails.
@@ -99,6 +101,8 @@ protected:
     txn_ = txn_manager_->BeginTransaction();
 
     catalog_ = std::make_unique<catalog::DatabaseCatalog>(*storage_, Identifier("binder_test_db"));
+    ASSERT_EQ(catalog_->GetDefaultSchema().GetIdentifierName(), "main")
+        << "the SQL in this file hardcodes the default schema name";
 
     auto created = catalog_->CreateSchema(*txn_, catalog_->GetDefaultSchema());
     if (created) {
@@ -174,6 +178,21 @@ protected:
     return result;
   }
 
+  /// Binds, then runs the transformer, which creates the table.
+  void BindAndCreate(const std::string &sql) {
+    auto result = Bind(sql);
+    // CHECK: use your own way to get the statement
+    auto stmt = result->GetStatement(0).CastManagedPointerTo<parser::CreateTableStatement>();
+
+    optimizer::QueryToOperatorTransformer transformer(ManagedPointer(accessor_.get()),
+                                                      ManagedPointer(result.get()));
+    transformer.Visit(stmt);
+
+    auto entry = catalog_->GetEntry(*txn_, stmt->GetNamespaceName(),
+                                    {catalog::CatalogType::TABLE_ENTRY, stmt->GetTableName()});
+    EXPECT_TRUE(entry) << "table is not in the catalog: " << sql;
+  }
+
   /// Binding must fail, and the message must contain `needle` (empty: any error).
   void ExpectBindError(const std::string &sql, const std::string &needle) {
     try {
@@ -196,6 +215,21 @@ TEST_P(BinderCreateTableTest, Binds) {
     }
   } else {
     ExpectBindError(c.sql, c.error);
+  }
+}
+
+TEST_P(BinderCreateTableTest, CreatesTable) {
+  const auto &c = GetParam();
+  if (!c.valid) return; // covered by Binds
+  try {
+    BindAndCreate(c.sql);
+    if (c.create_error) ADD_FAILURE() << "expected the transformer to reject: " << c.sql;
+  } catch (const std::exception &e) {
+    if (!c.create_error) {
+      ADD_FAILURE() << "failed to create: " << e.what() << "\nsql: " << c.sql;
+    } else {
+      EXPECT_NE(std::string(e.what()).find(c.create_error), std::string::npos) << e.what();
+    }
   }
 }
 

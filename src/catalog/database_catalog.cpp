@@ -72,7 +72,7 @@ optional_ptr<DependencyManager> DatabaseCatalog::GetDependencyManager() {
 
 optional_ptr<CatalogEntry> DatabaseCatalog::CreateTable(transaction::TransactionContext &context,
                                                         CreateTableInfo &info,
-                                                        SchemaCatalogEntry &schema) {
+                                                        SchemaCatalogEntryBase &schema) {
   return schema.CreateTable(context, info);
 }
 

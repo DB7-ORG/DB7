@@ -67,7 +67,7 @@ public:
   optional_ptr<DependencyManager> GetDependencyManager();
 
   optional_ptr<CatalogEntry> CreateTable(transaction::TransactionContext &context,
-                                         CreateTableInfo &info, SchemaCatalogEntry &schema);
+                                         CreateTableInfo &info, SchemaCatalogEntryBase &schema);
 
   optional_ptr<CatalogEntry> CreateIndex(transaction::TransactionContext &context,
                                          CreateIndexInfo &info, TableCatalogEntry &table);

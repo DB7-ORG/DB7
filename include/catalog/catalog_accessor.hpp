@@ -14,6 +14,7 @@ namespace catalog {
 class DatabaseCatalog;
 class TableCatalogEntryBase;
 class SchemaCatalogEntryBase;
+class CreateTableInfo;
 
 class CatalogAccessor {
 private:
@@ -43,6 +44,11 @@ public:
   optional_ptr<TableCatalogEntryBase> GetTable(SchemaCatalogEntryBase &ns, const Identifier &name);
   /** NOTE: this should only be called if we are sure schema exists */
   optional_ptr<TableCatalogEntryBase> GetTable(const Identifier &ns, const Identifier &name);
+
+  optional_ptr<TableCatalogEntryBase> CreateTable(SchemaCatalogEntryBase &ns,
+                                                  CreateTableInfo &info);
+
+  optional_ptr<TableCatalogEntryBase> CreateTable(CreateTableInfo &info);
 };
 } // namespace catalog
 } // namespace db7
