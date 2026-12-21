@@ -14,7 +14,11 @@
 #include "execution/codegen/codegen.hpp"
 #include "execution/codegen/expression_compiler.hpp"
 #include "execution/execution_context.hpp"
+#include "execution/executor.hpp"
 #include "execution/operators/print_operator.hpp"
+#include "execution/query_context.hpp"
+#include "optimizer/plan_generator.hpp"
+#include "optimizer/query_to_operator_transformer.hpp"
 #include "profile.hpp"
 #include "shared/arena/fixed_bump_arena.hpp"
 #include "shared/arena/object_pool.hpp"
@@ -27,6 +31,7 @@
 #include "common.hpp"
 #include "execution/codegen/runtime/raise.hpp"
 #include "execution/compilers/compiler.hpp"
+#include "parser/create_statements/create_table_statement.hpp"
 #include "parser/postgres_parser.hpp"
 
 #include <atomic>
@@ -508,7 +513,7 @@ static void PrintResult(int64_t bits, const SqlType &t) {
   }
   std::cout << '\n';
 }
-int main() {
+int main9() {
   // Column types and nullability come from the catalog (columns_cust below).
   // Note: if the binder still ignores the schema qualifier, use schema "main" and "FROM t".
   std::string sql = "SELECT a + CAST(b AS DOUBLE PRECISION) FROM schema_default.t";
@@ -726,5 +731,58 @@ int main8() {
 
   auto visitor = binder::BindNodeVisitor(ManagedPointer(&accessor));
   visitor.BindNameToNode(ManagedPointer(result), nullptr, nullptr);
+  return 0;
+}
+
+int main() {
+  std::string sql = "CREATE TABLE t (a INT)";
+
+  storage::StorageManager storage(".data");
+
+  db7::transaction::TimestampManager timestamp_manager;
+
+  db7::shared::ObjectPool<shared::FixedBumpArena> pool(10'000, 2000);
+
+  db7::transaction::TransactionManager txn_manager(&timestamp_manager, &storage.GetBufferPool(),
+                                                   &storage.GetVersionManager(), &pool);
+
+  auto context = txn_manager.BeginTransaction();
+
+  auto catalogName = Identifier("katalog");
+  auto catalog = catalog::DatabaseCatalog(storage, catalogName);
+
+  auto schema_name = Identifier(DEFAULT_SCHEMA);
+  catalog.CreateSchema(*context, schema_name);
+
+  // parser
+  auto result = parser::PostgresParser::BuildParseTree(sql);
+
+  // binder
+  auto obj = catalog::CatalogAccessor(ManagedPointer(&catalog), *context);
+  auto accessor = ManagedPointer(&obj);
+  auto visitor = binder::BindNodeVisitor(accessor);
+  visitor.BindNameToNode(ManagedPointer(result), nullptr, nullptr);
+
+  // optimizer
+  auto opt = optimizer::QueryToOperatorTransformer(accessor, ManagedPointer(result));
+  opt.Visit(result->GetStatement(0).CastManagedPointerTo<parser::CreateTableStatement>());
+  auto node = opt.TakeResult();
+
+  // planner
+  optimizer::PlanGenerator plangen;
+  node->Contents()->Accept(ManagedPointer<optimizer::OperatorVisitor>(&plangen));
+  auto plan = plangen.TakeResult();
+
+  execution::QueryContext cc;
+  execution::parallel::TaskScheduler scheduler;
+  execution::Completion comp;
+  comp.fn = [](void *) { std::puts("query done"); };
+  comp.ctx = nullptr;
+  execution::DDLEXecutor ex(cc, accessor);
+  ex.Execute(ManagedPointer(plan));
+
+  auto info = catalog::EntryLookupInfo(catalog::CatalogType::TABLE_ENTRY, "t");
+  if (!catalog.GetEntry(*context, DEFAULT_SCHEMA, info)) { throw CATALOG_EXCEPTION("WRONG"); }
+
   return 0;
 }

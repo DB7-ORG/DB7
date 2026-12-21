@@ -46,17 +46,6 @@ public:
 
 template <typename T>
 class OperatorNodeContents : public BaseOperatorNodeContents {
-private:
-  /**
-   * Name of the operator
-   */
-  static const char *name_;
-
-  /**
-   * Type of the operator
-   */
-  static const OperatorType type_;
-
 protected:
   void Accept(ManagedPointer<OperatorVisitor> v) const override {
     v->Visit(reinterpret_cast<const T *>(this));
@@ -64,15 +53,15 @@ protected:
 
   BaseOperatorNodeContents *Copy() const override = 0;
 
-  std::string GetName() const override { return std::string(name_); }
+  std::string GetName() const override { return std::string(T::kName); }
 
-  OperatorType GetOpType() const override { return type_; }
+  OperatorType GetOpType() const override { return T::kType; }
 
   parser::ExpressionType GetExpType() const override { return parser::ExpressionType::INVALID; }
 
-  bool IsLogical() const override { return type_ < OperatorType::LOGICALPHYSICALDELIMITER; }
+  bool IsLogical() const override { return T::kType < OperatorType::LOGICALPHYSICALDELIMITER; }
 
-  bool IsPhysical() const override { return type_ > OperatorType::LOGICALPHYSICALDELIMITER; }
+  bool IsPhysical() const override { return T::kType > OperatorType::LOGICALPHYSICALDELIMITER; }
 };
 
 class Operator : public AbstractOptimizerNodeContents {

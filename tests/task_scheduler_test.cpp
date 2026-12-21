@@ -119,7 +119,8 @@ protected:
   void SetUp() override {
     scheduler_ = std::make_unique<TaskScheduler>();
     // No-op completion: Completion::operator() calls fn without a null check.
-    executor_ = std::make_unique<Executor>(query_, *scheduler_, Completion{[](void *) {}, nullptr});
+    executor_ = std::make_unique<Executor>(query_, *scheduler_, Completion{[](void *) {}, nullptr},
+                                           nullptr);
     pipeline_ = std::make_unique<Pipeline>(*executor_, std::make_unique<PipelineContext>());
   }
 

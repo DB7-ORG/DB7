@@ -7,6 +7,10 @@
 namespace db7::optimizer {
 
 class LogicalCreateTable : public OperatorNodeContents<LogicalCreateTable> {
+public:
+  static constexpr std::string_view kName = "LogicalCreateTable";
+  static constexpr OperatorType kType = OperatorType::LOGICALCREATETABLE;
+
 private:
   ManagedPointer<catalog::CreateTableInfo> create_info_;
 
@@ -17,7 +21,7 @@ public:
     return Operator(ManagedPointer<BaseOperatorNodeContents>(op));
   }
 
-  ManagedPointer<catalog::CreateTableInfo> GetCreateInfo() const { return create_info_; }
+  const ManagedPointer<catalog::CreateTableInfo> GetCreateInfo() const { return create_info_; }
 
   /**
    * Copy

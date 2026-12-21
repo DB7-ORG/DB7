@@ -4,7 +4,17 @@
 #include <memory>
 #include <vector>
 
-namespace db7::execution {
+namespace db7 {
+
+namespace planner {
+class AbstractPlanNode;
+}
+
+namespace catalog {
+class CatalogAccessor;
+}
+
+namespace execution {
 class Pipeline;
 class QueryContext;
 namespace parallel {
@@ -41,7 +51,7 @@ private:
 
 public:
   Executor(QueryContext &q, parallel::TaskScheduler &s, Completion on_done,
-           void *physical = nullptr);
+           ManagedPointer<planner::AbstractPlanNode> plan);
   ~Executor(); // defined in .cpp, where Pipeline is a complete type
 
   Executor(const Executor &) = delete;
@@ -51,4 +61,17 @@ public:
   /** Called by the last task of a finished pipeline */
   void OnPipelineFinished() noexcept;
 };
-} // namespace db7::execution
+
+class DDLEXecutor {
+private:
+  QueryContext &query_;
+  ManagedPointer<catalog::CatalogAccessor> catalog_;
+
+public:
+  DDLEXecutor(QueryContext &q, ManagedPointer<catalog::CatalogAccessor> catalog);
+
+  void Execute(ManagedPointer<planner::AbstractPlanNode> plan);
+};
+
+} // namespace execution
+} // namespace db7

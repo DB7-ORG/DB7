@@ -19,6 +19,8 @@ public:
   QueryToOperatorTransformer(ManagedPointer<catalog::CatalogAccessor> catalog,
                              ManagedPointer<parser::ParseResult> parse_result);
 
+  std::unique_ptr<OperatorNode> TakeResult() { return std::move(output_expr_); }
+
   void Visit(ManagedPointer<parser::CreateTableStatement> op);
 };
 } // namespace optimizer

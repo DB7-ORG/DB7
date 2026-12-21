@@ -1,18 +1,21 @@
 #include "execution/executor.hpp"
+#include "catalog/catalog_accessor.hpp"
 #include "execution/parallel/task_scheduler.hpp"
 #include "execution/pipeline.hpp"
 #include "execution/query_context.hpp"
+#include "planner/abstract_plan_node.hpp"
+#include "planner/create_table_plan_node.hpp"
 #include "shared/macro_helper.hpp"
 
 #include <algorithm>
 
 namespace db7::execution {
 
-Executor::Executor(QueryContext &q, parallel::TaskScheduler &s, Completion on_done, void *physical)
+Executor::Executor(QueryContext &q, parallel::TaskScheduler &s, Completion on_done,
+                   ManagedPointer<planner::AbstractPlanNode> plan)
     : query_(q), scheduler_(s), on_done_(on_done) {
   DB7_ASSERT(static_cast<bool>(on_done_), "Completion callback required");
 
-  (void)physical;
   // TODO create pipelines from physical plan
 }
 
@@ -56,6 +59,26 @@ void Executor::SchedulePipeline(Pipeline &pipeline) {
   pipeline.SetNumTasks(n);
   pipeline.SetState(RUNNING);
   scheduler_.ScheduleTasks(tasks);
+}
+
+DDLEXecutor::DDLEXecutor(QueryContext &q, ManagedPointer<catalog::CatalogAccessor> catalog)
+    : query_(q), catalog_(catalog) {
+  (void)query_;
+}
+
+void DDLEXecutor::Execute(ManagedPointer<planner::AbstractPlanNode> plan) {
+
+  switch (plan->GetType()) {
+  case planner::INVALID:
+    throw EXECUTION_EXCEPTION("Invalid operator", ErrorCode::ERRCODE_INTERNAL_ERROR);
+  case planner::CREATE_TABLE: {
+    auto &node = plan->Cast<planner::CreateTablePlanNode>();
+    DB7_MAYBE_UNUSED auto table = catalog_->CreateTable(*node.GetInfo());
+    DB7_ASSERT(table, "Table not created");
+    break;
+  }
+  default: throw EXECUTION_EXCEPTION("Not implemented", ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+  }
 }
 
 } // namespace db7::execution
