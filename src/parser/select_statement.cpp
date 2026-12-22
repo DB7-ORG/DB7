@@ -101,7 +101,6 @@ nlohmann::json SelectStatement::ToJson() const {
   j["group_by"] = group_by_ == nullptr ? nlohmann::json(nullptr) : group_by_->ToJson();
   j["order_by"] = order_by_ == nullptr ? nlohmann::json(nullptr) : order_by_->ToJson();
   j["limit"] = limit_ == nullptr ? nlohmann::json(nullptr) : limit_->ToJson();
-  j["union_select"] = union_select_ == nullptr ? nlohmann::json(nullptr) : union_select_->ToJson();
   return j;
 }
 
@@ -165,14 +164,6 @@ SelectStatement::FromJson(const nlohmann::json &j) {
                  std::make_move_iterator(e1.end()));
   }
 
-  // Deserialize select
-  if (!j.at("union_select").is_null()) {
-    union_select_ = std::make_unique<parser::SelectStatement>();
-    auto e1 = union_select_->FromJson(j.at("union_select"));
-    exprs.insert(exprs.end(), std::make_move_iterator(e1.begin()),
-                 std::make_move_iterator(e1.end()));
-  }
-
   return exprs;
 }
 
@@ -186,25 +177,12 @@ std::unique_ptr<SelectStatement> SelectStatement::Copy() {
       group_by_ == nullptr ? nullptr : group_by_->Copy(),
       order_by_ == nullptr ? nullptr : order_by_->Copy(),
       limit_ == nullptr ? nullptr : limit_->Copy(), std::move(new_with_tables));
-  if (union_select_ != nullptr) {
-    std::vector<std::unique_ptr<TableRef>> union_new_with_tables;
-    for (auto &ref : union_select_->with_table_) { union_new_with_tables.push_back(ref->Copy()); }
-    auto union_copy = std::make_unique<SelectStatement>(
-        union_select_->select_, union_select_->select_distinct_, union_select_->from_->Copy(),
-        union_select_->where_,
-        union_select_->group_by_ == nullptr ? nullptr : union_select_->group_by_->Copy(),
-        union_select_->order_by_ == nullptr ? nullptr : union_select_->order_by_->Copy(),
-        union_select_->limit_ == nullptr ? nullptr : union_select_->limit_->Copy(),
-        std::move(union_new_with_tables));
-    select->SetUnionSelect(std::move(union_copy));
-  }
   return select;
 }
 
 hash_t SelectStatement::Hash() const {
   hash_t hash = HashUtil::Hash(GetType());
   hash = HashUtil::CombineHashes(hash, HashUtil::Hash(select_distinct_));
-  if (union_select_ != nullptr) hash = HashUtil::CombineHashes(hash, union_select_->Hash());
   if (limit_ != nullptr) hash = HashUtil::CombineHashes(hash, limit_->Hash());
   if (order_by_ != nullptr) hash = HashUtil::CombineHashes(hash, order_by_->Hash());
   if (group_by_ != nullptr) hash = HashUtil::CombineHashes(hash, group_by_->Hash());
@@ -243,10 +221,7 @@ bool SelectStatement::operator==(const SelectStatement &rhs) const {
   if (limit_ == nullptr && rhs.limit_ != nullptr) return false;
   if (limit_ != nullptr && rhs.limit_ != nullptr && *(limit_) != *(rhs.limit_)) return false;
 
-  if (union_select_ != nullptr && rhs.union_select_ == nullptr) return false;
-  if (union_select_ == nullptr && rhs.union_select_ != nullptr) return false;
-  if (union_select_ == nullptr && rhs.union_select_ == nullptr) return true;
-  return *(union_select_) == *(rhs.union_select_);
+  return true;
 }
 
 } // namespace db7::parser

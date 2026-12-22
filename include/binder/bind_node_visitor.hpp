@@ -62,6 +62,15 @@ namespace binder {
 class BinderContext;
 class BinderSherpa;
 
+#ifdef DB7_ENABLE_BINDER_TRACE
+#define BINDER_LOG_TRACE(...) ::fmt::print(stderr, "[binder] {}\n", ::fmt::format(__VA_ARGS__))
+#else
+#define BINDER_LOG_TRACE(...)                                                                      \
+  do {                                                                                             \
+    if (false) { (void)::fmt::format(__VA_ARGS__); }                                               \
+  } while (0)
+#endif
+
 class BindNodeVisitor final : public SqlNodeVisitor {
 private:
   const ManagedPointer<catalog::CatalogAccessor> catalog_;

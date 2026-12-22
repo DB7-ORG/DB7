@@ -122,8 +122,8 @@ DEFINE_JSON_HEADER_DECLARATIONS(OrderByDescription);
 class LimitDescription {
 
 private:
-  int64_t limit_;
-  int64_t offset_;
+  i64 limit_;
+  i64 offset_;
 
 public:
   /**
@@ -328,9 +328,6 @@ private:
   // The associated LIMIT, if present
   std::unique_ptr<LimitDescription> limit_;
 
-  // The SELECT statement with which this statement is UNIONed, if present
-  std::unique_ptr<SelectStatement> union_select_;
-
   // The depth of the SELECT statement
   int depth_{-1};
 
@@ -367,7 +364,7 @@ public:
       : SQLStatement(StatementType::SELECT), select_(std::move(select)),
         select_distinct_(select_distinct), from_(std::move(from)), where_(where),
         group_by_(std::move(group_by)), order_by_(std::move(order_by)), limit_(std::move(limit)),
-        union_select_(nullptr), with_table_(std::move(with)) {}
+        with_table_(std::move(with)) {}
 
   /** Default constructor for deserialization. */
   SelectStatement() = default;
@@ -418,22 +415,6 @@ public:
    * Adds a select statement child as a UNION target.
    * @param select_stmt select statement to union with
    */
-  void SetUnionSelect(std::unique_ptr<SelectStatement> select_stmt) {
-    union_select_ = std::move(select_stmt);
-  }
-
-  /**
-   * Gets the select statement this statement is unioned with if at all
-   * @return The select statement this is unioned with if that exists else
-   * nullptr
-   */
-  ManagedPointer<SelectStatement> GetUnionSelect() {
-    return ManagedPointer<SelectStatement>(union_select_);
-  }
-
-  /** @return `true` if this SELECT statement has an associated SELECT with
-   * which it is UNIONed, `false` otherwise */
-  bool HasUnionSelect() const { return static_cast<bool>(union_select_); }
 
   /**
    * @return the hashed value of this select statement

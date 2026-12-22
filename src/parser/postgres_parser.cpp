@@ -871,11 +871,6 @@ std::unique_ptr<SelectStatement> PostgresParser::SelectTransform(ParseResult *pa
                                                std::move(limit_desc), std::move(with));
     break;
   }
-  case SETOP_UNION: {
-    result = SelectTransform(parse_result, root->larg);
-    result->SetUnionSelect(SelectTransform(parse_result, root->rarg));
-    break;
-  }
   default: {
     fmt::print("SelectTransform: set operation {} unsupported\n", static_cast<int>(root->op));
     throw PARSER_EXCEPTION("SelectTransform: unsupported set operation");
@@ -2044,10 +2039,7 @@ std::vector<std::unique_ptr<TableRef>> PostgresParser::WithTransform(ParseResult
 
     // WITH ITERATIVE was a NoisePage grammar extension; Postgres only has
     // WITH and WITH RECURSIVE.
-    const CteType cte_type =
-        root->recursive
-            ? (select->HasUnionSelect() ? CteType::STRUCTURALLY_RECURSIVE : CteType::RECURSIVE)
-            : CteType::SIMPLE;
+    const CteType cte_type = root->recursive ? CteType::RECURSIVE : CteType::SIMPLE;
 
     ctes.push_back(TableRef::CreateCTETableRefBySelect(cte->ctename, std::move(select),
                                                        std::move(colnames), cte_type));
