@@ -3,6 +3,7 @@
 #include "optimizer/abstract_optimizer_node.hpp"
 #include "optimizer/abstract_optimizer_node_contents.hpp"
 #include "optimizer/operator_node_contents.hpp"
+#include "shared/arena/quey_arena.hpp"
 
 namespace db7::optimizer {
 class OperatorNode : public AbstractOptimizerNode {
@@ -15,9 +16,11 @@ public:
                         std::vector<std::unique_ptr<AbstractOptimizerNode>> &&children)
       : contents_(contents), children_(std::move(children)) {}
 
-  explicit OperatorNode(Operator &node,
-                        std::vector<std::unique_ptr<AbstractOptimizerNode>> &&children)
-      : contents_(node.Cast<AbstractOptimizerNodeContents>()), children_(std::move(children)) {}
+  explicit OperatorNode(Operator op, std::vector<std::unique_ptr<AbstractOptimizerNode>> &&children,
+                        QueryArena &arena)
+      : contents_(ManagedPointer<AbstractOptimizerNodeContents>(
+            arena.New<Operator>(std::move(op)).Get())),
+        children_(std::move(children)) {}
 
   ~OperatorNode() override = default;
 

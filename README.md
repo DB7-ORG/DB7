@@ -118,6 +118,11 @@ online index creation:
 - move impl to utils
 - handle functionality like cascades and default and if not exists... in create table
 
+# Optimizer
+
+- // TODO check this in parser
+- std::vector<AnnotatedExpression> predicates_; // TODO can this be local
+
 # Papers
 
 **1. How to structure the compiler (theory of code generation)**

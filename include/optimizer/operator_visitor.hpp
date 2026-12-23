@@ -17,6 +17,8 @@ class LogicalOuterJoin;
 class LogicalSemiJoin;
 class LogicalAggregateAndGroupBy;
 class LogicalLimit;
+class LogicalQueryDerivedGet;
+class LogicalDistinct;
 
 class OperatorVisitor {
 public:
@@ -51,5 +53,9 @@ public:
   virtual void Visit(const LogicalAggregateAndGroupBy *node) {}
 
   virtual void Visit(const LogicalLimit *node) {}
+
+  virtual void Visit(const LogicalQueryDerivedGet *node) {}
+
+  virtual void Visit(const LogicalDistinct *node) {}
 };
 } // namespace db7::optimizer

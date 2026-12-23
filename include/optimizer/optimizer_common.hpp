@@ -3,7 +3,8 @@
 namespace db7::optimizer {
 
 #ifdef DB7_ENABLE_OPTIMIZER_TRACE
-#define OPTIMIZER_LOG_TRACE(...) ::fmt::print(stderr, "[binder] {}\n", ::fmt::format(__VA_ARGS__))
+#define OPTIMIZER_LOG_TRACE(...)                                                                   \
+  ::fmt::print(stderr, "[optimizer] {}\n", ::fmt::format(__VA_ARGS__))
 #else
 #define OPTIMIZER_LOG_TRACE(...)                                                                   \
   do {                                                                                             \

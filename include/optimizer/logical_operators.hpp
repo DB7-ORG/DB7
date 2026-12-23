@@ -375,5 +375,54 @@ public:
   const std::vector<OrderByOrderingType> &GetSortDirections() const { return sort_directions_; }
 };
 
+/** Subquery in FROM: maps each output column name to the expression that produces it. */
+class LogicalQueryDerivedGet final : public OperatorNodeContents<LogicalQueryDerivedGet> {
+public:
+  static constexpr std::string_view kName = "LogicalQueryDerivedGet";
+  static constexpr OperatorType kType = OperatorType::LOGICAL_QUERY_DERIVED_GET;
+
+  using AliasToExprMap =
+      std::unordered_map<parser::AliasType, ManagedPointer<parser::AbstractExpression>>;
+
+private:
+  parser::AliasType table_alias_;
+  AliasToExprMap alias_to_expr_map_;
+
+public:
+  static Operator Make(QueryArena &arena_, parser::AliasType table_alias,
+                       AliasToExprMap &&alias_to_expr_map) {
+    auto get = arena_.New<LogicalQueryDerivedGet>();
+    get->table_alias_ = std::move(table_alias);
+    get->alias_to_expr_map_ = std::move(alias_to_expr_map);
+    return Operator(get->Cast<BaseOperatorNodeContents>());
+  }
+
+  const parser::AliasType &GetTableAlias() const { return table_alias_; }
+
+  const AliasToExprMap &GetAliasToExprMap() const { return alias_to_expr_map_; }
+};
+
+/** Removes duplicate rows. Never computes aggregates, only uses values from its child. */
+class LogicalDistinct final : public OperatorNodeContents<LogicalDistinct> {
+public:
+  static constexpr std::string_view kName = "LogicalDistinct";
+  static constexpr OperatorType kType = OperatorType::LOGICAL_DISTINCT;
+
+private:
+  std::vector<ManagedPointer<parser::AbstractExpression>> columns_;
+
+public:
+  static Operator Make(QueryArena &arena_,
+                       std::vector<ManagedPointer<parser::AbstractExpression>> &&columns) {
+    auto op = arena_.New<LogicalDistinct>();
+    op->columns_ = std::move(columns);
+    return Operator(op->Cast<BaseOperatorNodeContents>());
+  }
+
+  const std::vector<ManagedPointer<parser::AbstractExpression>> &GetColumns() const {
+    return columns_;
+  }
+};
+
 static_assert(std::is_trivially_destructible_v<LogicalCreateTable>);
 } // namespace db7::optimizer

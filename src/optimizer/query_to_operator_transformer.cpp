@@ -7,6 +7,10 @@
 #include "optimizer/optimizer_common.hpp"
 #include "parser/create_statements/create_statement.hpp"
 #include "parser/create_statements/create_table_statement.hpp"
+#include "parser/expression_util.hpp"
+#include "parser/expressions/column_value_expression.hpp"
+
+#include <algorithm>
 
 namespace db7::optimizer {
 
@@ -88,25 +92,224 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::CreateTableStateme
 
   // TODO operator created using make is leaking memory
   auto node = LogicalCreateTable::Make(ManagedPointer(info), arena_);
-  output_expr_ =
-      std::make_unique<OperatorNode>(node, std::vector<std::unique_ptr<AbstractOptimizerNode>>{});
+  output_expr_ = std::make_unique<OperatorNode>(
+      std::move(node), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, arena_);
 }
 
-void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> op) {
+// Makes op the new root, with the current plan as its only child.
+void QueryToOperatorTransformer::Wrap(Operator op) {
+  std::vector<std::unique_ptr<AbstractOptimizerNode>> children;
+  children.push_back(std::move(output_expr_));
+  output_expr_ = std::make_unique<OperatorNode>(std::move(op), std::move(children), arena_);
+}
+
+void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> node) {
 
   OPTIMIZER_LOG_TRACE("Transforming SelectStatement to operators ...");
 
-  if (op->GetSelectTable() != nullptr) {
-    // SELECT with FROM
-    // op->GetSelectTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  // FROM
+  if (node->GetSelectTable() != nullptr) {
+    node->GetSelectTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   } else {
-    // SELECT without FROM
     auto node = LogicalGet::Make(arena_);
-    output_expr_ =
-        std::make_unique<OperatorNode>(node, std::vector<std::unique_ptr<AbstractOptimizerNode>>{});
+    output_expr_ = std::make_unique<OperatorNode>(
+        std::move(node), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, arena_);
   }
 
-  if (op->GetSelectCondition() != nullptr) {}
+  if (node->GetSelectCondition() != nullptr) {
+    OPTIMIZER_LOG_TRACE("Collecting predicates ...");
+    std::vector<AnnotatedExpression> predicates;
+    CollectPredicates(node->GetSelectCondition(), &predicates);
+    DB7_ASSERT(predicates.size() > 0, "Atleast one must exist");
+    Wrap(LogicalFilter::Make(arena_, std::move(predicates)));
+  }
+
+  if (RequireAggregation(node)) {
+    OPTIMIZER_LOG_TRACE("Handling aggregation in SelectStatement ...");
+
+    const auto group_by = node->GetSelectGroupBy();
+
+    std::vector<ManagedPointer<parser::AbstractExpression>> columns; // empty = one big group
+    if (group_by != nullptr) {
+      for (const auto &col : group_by->GetColumns()) columns.emplace_back(col);
+    }
+
+    Wrap(LogicalAggregateAndGroupBy::Make(arena_, std::move(columns)));
+
+    if (group_by != nullptr && group_by->GetHaving() != nullptr) {
+      std::vector<AnnotatedExpression> having;
+      CollectPredicates(group_by->GetHaving(), &having);
+      Wrap(LogicalFilter::Make(arena_, std::move(having)));
+    }
+  }
+  if (node->IsSelectDistinct()) {
+    // SELECT DISTINCT a1 FROM A should be transformed to
+
+    // TODO check this in parser
+    std::vector<ManagedPointer<parser::AbstractExpression>> columns;
+    for (const auto &col : node->GetSelectColumns()) columns.emplace_back(col);
+    Wrap(LogicalDistinct::Make(arena_, std::move(columns)));
+  }
+
+  if (node->GetSelectLimit() != nullptr && node->GetSelectLimit()->GetLimit() != -1) {}
+}
+
+std::unordered_map<parser::AliasType, ManagedPointer<parser::AbstractExpression>>
+QueryToOperatorTransformer::ConstructSelectElementMap(
+    const std::vector<ManagedPointer<parser::AbstractExpression>> &select_list) {
+  std::unordered_map<parser::AliasType, ManagedPointer<parser::AbstractExpression>> res{};
+  for (const auto &expr : select_list) {
+    parser::AliasType alias;
+    if (!expr->GetAlias().Empty()) {
+      alias = expr->GetAlias();
+    } else if (expr->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
+      auto tv_expr = expr.CastManagedPointerTo<parser::ColumnValueExpression>();
+      alias = parser::AliasType(tv_expr->GetColumnName());
+    } else {
+      continue;
+    }
+    res[alias] = ManagedPointer<parser::AbstractExpression>(expr);
+  }
+  return res;
+}
+
+void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
+  OPTIMIZER_LOG_TRACE("Transforming TableRef to operators ...");
+
+  if (node->GetSelect() != nullptr) {
+    // SELECT in the from clause
+    auto alias_to_expr_map = ConstructSelectElementMap(node->GetSelect()->GetSelectColumns());
+
+    // Visit the select first
+    node->GetSelect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+
+    // Build the tree from select output
+    auto child_expr = std::move(output_expr_);
+    auto op = LogicalQueryDerivedGet::Make(arena_, node->GetAlias(), std::move(alias_to_expr_map));
+    output_expr_ = std::make_unique<OperatorNode>(
+        std::move(op), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, arena_);
+    output_expr_->PushChild(std::move(child_expr));
+  } else if (node->GetJoin() != nullptr) {
+    // Visit join predicates
+    node->GetJoin()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  } else if (node->GetList().size() > 1) {
+    // Visit the first table (FROM), and then add others as plain join
+    // building a left deep tree
+    node->GetList().at(0)->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    auto prev_expr = std::move(output_expr_);
+    for (size_t i = 1; i < node->GetList().size(); i++) {
+      auto list_elem = node->GetList().at(i);
+      list_elem->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+      auto op = LogicalInnerJoin::Make(arena_);
+      auto join_expr = std::make_unique<OperatorNode>(
+          std::move(op), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, arena_);
+      join_expr->PushChild(std::move(prev_expr));
+      join_expr->PushChild(std::move(output_expr_));
+      DB7_ASSERT(join_expr->GetChildren().size() == 2,
+                 "The join expr should have exactly 2 elements");
+      prev_expr = std::move(join_expr);
+    }
+  } else {
+    // Signle table case
+    auto op = LogicalGet::Make(arena_, node->GetTableName(), {}, node->GetAlias(), false);
+    output_expr_ = std::make_unique<OperatorNode>(
+        std::move(op), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, arena_);
+  }
+}
+
+void QueryToOperatorTransformer::SplitPredicates(
+    ManagedPointer<parser::AbstractExpression> expr,
+    std::vector<ManagedPointer<parser::AbstractExpression>> *predicates) {
+  if (expr == nullptr) { return; }
+
+  if (expr->GetExpressionType() == parser::ExpressionType::CONJUNCTION_AND) {
+    // Traverse down the expression tree along conjunction
+    for (const auto &child : expr->GetChildren()) {
+      QueryToOperatorTransformer::SplitPredicates(ManagedPointer(child), predicates);
+    }
+  } else {
+    // Find an expression that is the child of conjunction expression
+    predicates->push_back(expr);
+  }
+}
+
+void QueryToOperatorTransformer::CollectPredicates(ManagedPointer<parser::AbstractExpression> expr,
+                                                   std::vector<AnnotatedExpression> *predicates) {
+  // Accept will change the expression, e.g. (a in (select b from test)) into
+  // (a IN test.b), after the rewrite, we can extract the table aliases
+  // information correctly
+  expr->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  QueryToOperatorTransformer::ExtractPredicates(expr, predicates);
+}
+
+void QueryToOperatorTransformer::ExtractPredicates(
+    ManagedPointer<parser::AbstractExpression> expr,
+    std::vector<AnnotatedExpression> *annotated_predicates) {
+  // Split a complex predicate into a set of predicates connected by AND.
+  std::vector<ManagedPointer<parser::AbstractExpression>> predicates;
+  QueryToOperatorTransformer::SplitPredicates(expr, &predicates);
+
+  for (auto predicate : predicates) {
+    std::unordered_set<parser::AliasType> table_alias_set;
+    QueryToOperatorTransformer::GenerateTableAliasSet(predicate, &table_alias_set);
+
+    // Deep copy expression to avoid memory leak
+    annotated_predicates->push_back(AnnotatedExpression(predicate, std::move(table_alias_set)));
+  }
+}
+
+void QueryToOperatorTransformer::GenerateTableAliasSet(
+    const ManagedPointer<parser::AbstractExpression> expr,
+    std::unordered_set<parser::AliasType> *table_alias_set) {
+  if (expr->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
+    table_alias_set->insert(
+        expr.CastManagedPointerTo<const parser::ColumnValueExpression>()->GetTableAlias());
+  } else {
+    for (const auto &child : expr->GetChildren()) {
+      QueryToOperatorTransformer::GenerateTableAliasSet(child, table_alias_set);
+    }
+  }
+}
+
+void QueryToOperatorTransformer::Visit(ManagedPointer<parser::JoinDefinition> node) {
+  OPTIMIZER_LOG_TRACE("Transforming JoinDefinition to operators ...");
+
+  // Get left operator
+  node->GetLeftTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  auto left_expr = std::move(output_expr_);
+
+  // Get right operator
+  node->GetRightTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  auto right_expr = std::move(output_expr_);
+
+  std::vector<AnnotatedExpression> join_predicates;
+  CollectPredicates(node->GetJoinCondition(), &join_predicates);
+
+  auto make_join = [&]() -> Operator {
+    switch (node->GetJoinType()) {
+    case parser::JoinType::INNER: return LogicalInnerJoin::Make(arena_, std::move(join_predicates));
+    case parser::JoinType::LEFT: return LogicalLeftJoin::Make(arena_, std::move(join_predicates));
+    case parser::JoinType::RIGHT: return LogicalRightJoin::Make(arena_, std::move(join_predicates));
+    case parser::JoinType::OUTER: return LogicalOuterJoin::Make(arena_, std::move(join_predicates));
+    case parser::JoinType::SEMI: return LogicalSemiJoin::Make(arena_, std::move(join_predicates));
+    default: throw std::runtime_error("Join type invalid");
+    }
+  };
+
+  std::vector<std::unique_ptr<AbstractOptimizerNode>> children;
+  children.push_back(std::move(left_expr));
+  children.push_back(std::move(right_expr));
+  auto op = make_join();
+  output_expr_ = std::make_unique<OperatorNode>(std::move(op), std::move(children), arena_);
+}
+
+bool QueryToOperatorTransformer::RequireAggregation(ManagedPointer<parser::SelectStatement> op) {
+  if (op->GetSelectGroupBy() != nullptr) { return true; }
+
+  const auto &columns = op->GetSelectColumns();
+  return std::any_of(columns.begin(), columns.end(), [](const auto &expr) {
+    return parser::ExpressionUtil::ContainsAggregate(expr);
+  });
 }
 
 } // namespace db7::optimizer
