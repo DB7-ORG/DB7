@@ -51,76 +51,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
   BinderContext context(context_);
   context_ = ManagedPointer(&context);
 
-  for (auto &ref : node->GetSelectWith()) {
-    // Store CTE table name
-    sherpa_->AddCTETableName(ref->GetAlias().GetName());
-
-    if (!ref->HasSelect()) {
-      ref->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    } else {
-      // Inductive CTEs are iterative/recursive CTEs that have a base
-      // case and inductively build up the table; during this stage
-      // of binding, we care about the inductive structure of the CTE
-      // rather than its status as a syntactically-inductive CTE.
-      const auto inductive = ref->IsStructurallyInductiveCte();
-      // Get the schema for non-inductive CTEs
-      if (!inductive) { ref->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>()); }
-      std::vector<ManagedPointer<parser::AbstractExpression>> sel_cols{};
-      sel_cols = ref->GetSelect()->GetSelectColumns();
-
-      const auto &column_aliases = ref->GetCteColumnAliases(); // Get aliases from TableRef
-      auto columns = sel_cols;                                 // AbstractExpressions in select
-
-      const auto num_aliases = column_aliases.size();
-      const auto num_columns = columns.size();
-
-      if (num_aliases > num_columns) {
-        throw BINDER_EXCEPTION(
-            fmt::format("WITH query {} has {} columns available but {} specified",
-                        ref->GetAlias().GetName().GetIdentifierName(), num_columns, num_aliases),
-            ErrorCode::ERRCODE_INVALID_SCHEMA_DEFINITION);
-      }
-
-      // Go through the SELECT statements inside the CTEs and set the alias for each column to the
-      // desired column name Eg: `WITH cte(x) AS (SELECT 1)`      transforms to `WITH cte AS (SELECT
-      // 1 as x)` Eg: `WITH cte AS (SELECT 1 as x, 2)` transforms to `WITH cte AS (SELECT 1 as x, 2
-      // as ?column?)`
-      std::vector<parser::AliasType> aliases{};
-      for (std::size_t i = 0; i < num_aliases; i++) {
-        const auto serial_no = parser::alias_oid_t(catalog_->GetNewTempOid());
-        // column_aliases[i] is ref->cte_col_aliases_[i]: build the new alias before overwriting it
-        parser::AliasType new_alias(column_aliases[i].GetName(), serial_no);
-        columns[i]->SetAlias(new_alias);
-        aliases.emplace_back(new_alias);
-        ref->cte_col_aliases_[i] = std::move(new_alias);
-      }
-
-      for (std::size_t i = num_aliases; i < num_columns; ++i) {
-        const auto serial_no = parser::alias_oid_t(catalog_->GetNewTempOid());
-        // The derived expression name becomes the column's alias, i.e. a real identifier.
-        auto new_alias = parser::AliasType(Identifier(columns[i]->GetExpressionName()), serial_no);
-        if (new_alias.Empty()) { new_alias = parser::AliasType("?column?", serial_no); }
-        columns[i]->SetAlias(new_alias);
-        aliases.emplace_back(new_alias);
-        ref->cte_col_aliases_.emplace_back(new_alias);
-      }
-
-      if (inductive) {
-        std::size_t i = 0;
-        for (auto &alias : ref->GetCteColumnAliases()) {
-          ref->GetSelect()->GetSelectColumns()[i]->SetAlias(alias);
-          ++i;
-        }
-      }
-
-      // Add the CTE to the nested_table_alias_map
-      context.AddCTETable(ref->GetAlias().GetName(), sel_cols, ref->GetCteColumnAliases());
-
-      // Finally, visit the inductive case
-      ref->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    }
-  }
-
+  // FROM
   if (node->GetSelectTable() != nullptr) {
     node->GetSelectTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   }

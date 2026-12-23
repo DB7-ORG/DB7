@@ -735,8 +735,8 @@ int main8() {
 }
 
 int main() {
-  std::string sql = "CREATE TABLE t (a INT)";
-
+  // std::string sql = "CREATE TABLE t (a INT)";
+  std::string sql = "WITH x AS (SELECT 1 AS a) SELECT a FROM x AS y;";
   storage::StorageManager storage(".data");
 
   db7::transaction::TimestampManager timestamp_manager;
@@ -764,7 +764,8 @@ int main() {
   visitor.BindNameToNode(ManagedPointer(result), nullptr, nullptr);
 
   // optimizer
-  auto opt = optimizer::QueryToOperatorTransformer(accessor, ManagedPointer(result));
+  QueryArena arena;
+  auto opt = optimizer::QueryToOperatorTransformer(arena, accessor, ManagedPointer(result));
   opt.Visit(result->GetStatement(0).CastManagedPointerTo<parser::CreateTableStatement>());
   auto node = opt.TakeResult();
 

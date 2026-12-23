@@ -5,11 +5,10 @@
 
 namespace db7::optimizer {
 class BaseOperatorNodeContents : public AbstractOptimizerNodeContents {
+protected:
+  BaseOperatorNodeContents() = default;
 
 public:
-  BaseOperatorNodeContents() = default;
-  ~BaseOperatorNodeContents() override = default;
-
   virtual BaseOperatorNodeContents *Copy() const = 0;
 
   void Accept(ManagedPointer<OperatorVisitor> v) const override = 0;
@@ -51,7 +50,10 @@ protected:
     v->Visit(reinterpret_cast<const T *>(this));
   }
 
-  BaseOperatorNodeContents *Copy() const override = 0;
+  BaseOperatorNodeContents *Copy() const override {
+    DB7_UNIMPLEMENTED();
+    return nullptr;
+  };
 
   std::string GetName() const override { return std::string(T::kName); }
 
@@ -59,9 +61,9 @@ protected:
 
   parser::ExpressionType GetExpType() const override { return parser::ExpressionType::INVALID; }
 
-  bool IsLogical() const override { return T::kType < OperatorType::LOGICALPHYSICALDELIMITER; }
+  bool IsLogical() const override { return T::kType < OperatorType::LOGICAL_PHYSICAL_DELIMITER; }
 
-  bool IsPhysical() const override { return T::kType > OperatorType::LOGICALPHYSICALDELIMITER; }
+  bool IsPhysical() const override { return T::kType > OperatorType::LOGICAL_PHYSICAL_DELIMITER; }
 };
 
 class Operator : public AbstractOptimizerNodeContents {

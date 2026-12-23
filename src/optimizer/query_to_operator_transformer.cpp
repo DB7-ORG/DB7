@@ -11,9 +11,9 @@
 namespace db7::optimizer {
 
 QueryToOperatorTransformer::QueryToOperatorTransformer(
-    ManagedPointer<catalog::CatalogAccessor> catalog,
+    QueryArena &arena, ManagedPointer<catalog::CatalogAccessor> catalog,
     ManagedPointer<parser::ParseResult> parse_result)
-    : catalog_(catalog), parse_result_(parse_result) {
+    : arena_(arena), catalog_(catalog), parse_result_(parse_result) {
   (void)parse_result_; // TODO remove later
 }
 
@@ -86,8 +86,27 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::CreateTableStateme
   //   info->constraints.push_back(std::move(cons));
   // }
 
-  auto node = LogicalCreateTable::Make(ManagedPointer(info));
-  output_expr_ = std::make_unique<OperatorNode>(
-      std::move(node), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, &txn_context);
+  // TODO operator created using make is leaking memory
+  auto node = LogicalCreateTable::Make(ManagedPointer(info), arena_);
+  output_expr_ =
+      std::make_unique<OperatorNode>(node, std::vector<std::unique_ptr<AbstractOptimizerNode>>{});
 }
+
+void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> op) {
+
+  OPTIMIZER_LOG_TRACE("Transforming SelectStatement to operators ...");
+
+  if (op->GetSelectTable() != nullptr) {
+    // SELECT with FROM
+    // op->GetSelectTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  } else {
+    // SELECT without FROM
+    auto node = LogicalGet::Make(arena_);
+    output_expr_ =
+        std::make_unique<OperatorNode>(node, std::vector<std::unique_ptr<AbstractOptimizerNode>>{});
+  }
+
+  if (op->GetSelectCondition() != nullptr) {}
+}
+
 } // namespace db7::optimizer

@@ -12,21 +12,35 @@ class OperatorVisitor;
 enum class OperatorType {
   UNDEFINED = 0,
   LEAF,
-  LOGICALCREATETABLE,
-  LOGICALPHYSICALDELIMITER,
+  LOGICAL_CREATE_TABLE,
+  LOGICAL_GET,
+  LOGICAL_FILTER,
+  LOGICAL_PROJECTION,
+  LOGICAL_DEPENDENT_JOIN,
+  LOGICAL_MARK_JOIN,
+  LOGICAL_SINGLE_JOIN,
+  LOGICAL_INNER_JOIN,
+  LOGICAL_LEFT_JOIN,
+  LOGICAL_RIGHT_JOIN,
+  LOGICAL_OUTER_JOIN,
+  LOGICAL_SEMI_JOIN,
+  LOGICAL_AGGREGATE_AND_GROUP_BY,
+  LOGICAL_LIMIT,
+  LOGICAL_PHYSICAL_DELIMITER,
 };
 
 class AbstractOptimizerNodeContents {
 protected:
   ManagedPointer<AbstractOptimizerNodeContents> contents_{};
 
+protected:
+  ~AbstractOptimizerNodeContents() = default;
+
 public:
   AbstractOptimizerNodeContents() = default;
 
   explicit AbstractOptimizerNodeContents(ManagedPointer<AbstractOptimizerNodeContents> contents)
       : contents_(contents) {}
-
-  virtual ~AbstractOptimizerNodeContents() = default;
 
 public:
   virtual void Accept(ManagedPointer<OperatorVisitor> v) const = 0;
@@ -58,6 +72,12 @@ public:
       if (typeid(n) == typeid(T)) { return ManagedPointer<T>(dynamic_cast<T *>(contents_.Get())); }
     }
     return nullptr;
+  }
+
+  template <typename T>
+  ManagedPointer<T> Cast() {
+    DB7_ASSERT(dynamic_cast<T *>(this) != nullptr, "Cast to the wrong type");
+    return ManagedPointer<T>(static_cast<T *>(this));
   }
 
   virtual hash_t Hash() const {

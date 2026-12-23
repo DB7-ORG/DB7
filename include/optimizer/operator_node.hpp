@@ -3,25 +3,21 @@
 #include "optimizer/abstract_optimizer_node.hpp"
 #include "optimizer/abstract_optimizer_node_contents.hpp"
 #include "optimizer/operator_node_contents.hpp"
-#include "transaction/transaction_context.hpp"
 
 namespace db7::optimizer {
 class OperatorNode : public AbstractOptimizerNode {
 private:
   ManagedPointer<AbstractOptimizerNodeContents> contents_;
   std::vector<std::unique_ptr<AbstractOptimizerNode>> children_;
-  ManagedPointer<transaction::TransactionContext> txn_;
 
 public:
   explicit OperatorNode(ManagedPointer<AbstractOptimizerNodeContents> contents,
-                        std::vector<std::unique_ptr<AbstractOptimizerNode>> &&children,
-                        transaction::TransactionContext *txn)
-      : contents_(contents), children_(std::move(children)), txn_(ManagedPointer(txn)) {}
+                        std::vector<std::unique_ptr<AbstractOptimizerNode>> &&children)
+      : contents_(contents), children_(std::move(children)) {}
 
-  explicit OperatorNode(Operator op, std::vector<std::unique_ptr<AbstractOptimizerNode>> &&children,
-                        transaction::TransactionContext *txn)
-      : contents_(ManagedPointer<AbstractOptimizerNodeContents>(new Operator(std::move(op)))),
-        children_(std::move(children)), txn_(ManagedPointer(txn)) {}
+  explicit OperatorNode(Operator &node,
+                        std::vector<std::unique_ptr<AbstractOptimizerNode>> &&children)
+      : contents_(node.Cast<AbstractOptimizerNodeContents>()), children_(std::move(children)) {}
 
   ~OperatorNode() override = default;
 
@@ -57,7 +53,7 @@ public:
 
       new_children.emplace_back(op->Copy());
     }
-    auto result = std::make_unique<OperatorNode>(contents_, std::move(new_children), txn_.Get());
+    auto result = std::make_unique<OperatorNode>(contents_, std::move(new_children));
     return std::move(result);
   }
 

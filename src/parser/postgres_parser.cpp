@@ -2012,6 +2012,9 @@ std::vector<std::unique_ptr<TableRef>> PostgresParser::WithTransform(ParseResult
   std::vector<std::unique_ptr<TableRef>> ctes{};
   if (root == nullptr) { return ctes; }
 
+  // For now we ignore the ctes
+  DB7_UNIMPLEMENTED();
+
   for (int i = 0; i < list_length(root->ctes); i++) {
     auto *cte = static_cast<CommonTableExpr *>(list_nth(root->ctes, i));
     if (cte->ctequery == nullptr || nodeTag(cte->ctequery) != T_SelectStmt) {
