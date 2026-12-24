@@ -118,6 +118,9 @@ online index creation:
 - move impl to utils
 - handle functionality like cascades and default and if not exists... in create table
 
+- understand group by check
+- validate agregate nesting
+
 # Optimizer
 
 - distinct should be considered DISTINCT ON (
