@@ -389,6 +389,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TableStarExpression> expr) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::SubqueryExpression> expr) {
   BINDER_LOG_TRACE("Visiting SubqueryExpression ...");
   SqlNodeVisitor::Visit(expr);
+
   expr->GetSubselect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
 }
 
@@ -409,8 +410,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::GroupByDescription> node) {
   SqlNodeVisitor::Visit(node);
   for (auto &col : node->GetColumns())
     col->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-  if (node->GetHaving() != nullptr)
+  if (node->GetHaving() != nullptr) {
     node->GetHaving()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    node->GetHaving()->DeriveDepth();
+    node->GetHaving()->DeriveSubqueryFlag();
+  }
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::JoinDefinition> node) {
@@ -419,7 +423,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::JoinDefinition> node) {
   // The columns in join condition can only bind to the join tables
   node->GetLeftTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   node->GetRightTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-  node->GetJoinCondition()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  if (node->GetJoinCondition() != nullptr) {
+    node->GetJoinCondition()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    node->GetJoinCondition()->DeriveDepth();
+    node->GetJoinCondition()->DeriveSubqueryFlag();
+  }
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::LimitDescription> node) {

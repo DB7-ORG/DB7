@@ -54,6 +54,10 @@ private:
   bool RequireAggregation(ManagedPointer<parser::SelectStatement> op);
 
   void Wrap(Operator op);
+
+  void AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr);
+
+  void AddSubqueryJoin(ManagedPointer<parser::SubqueryExpression> subquery, Operator join);
 };
 } // namespace optimizer
 } // namespace db7

@@ -8,7 +8,9 @@
 #include "parser/create_statements/create_statement.hpp"
 #include "parser/create_statements/create_table_statement.hpp"
 #include "parser/expression_util.hpp"
+#include "parser/expressions//subquery_expression.hpp"
 #include "parser/expressions/column_value_expression.hpp"
+#include "parser/expressions/comparison_expression.hpp"
 
 #include <algorithm>
 
@@ -116,6 +118,7 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
         std::move(node), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, arena_);
   }
 
+  // WHERE
   if (node->GetSelectCondition() != nullptr) {
     OPTIMIZER_LOG_TRACE("Collecting predicates ...");
     std::vector<AnnotatedExpression> predicates;
@@ -124,6 +127,7 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
     Wrap(LogicalFilter::Make(arena_, std::move(predicates)));
   }
 
+  // GROUP BY
   if (RequireAggregation(node)) {
     OPTIMIZER_LOG_TRACE("Handling aggregation in SelectStatement ...");
 
@@ -142,16 +146,28 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
       Wrap(LogicalFilter::Make(arena_, std::move(having)));
     }
   }
-  if (node->IsSelectDistinct()) {
-    // SELECT DISTINCT a1 FROM A should be transformed to
 
-    // TODO check this in parser
+  // SELECT SUBQUERIES
+  for (const auto &col : node->GetSelectColumns()) { AddSubqueryJoins(col); }
+
+  // DISTINCT
+  if (node->IsSelectDistinct()) {
     std::vector<ManagedPointer<parser::AbstractExpression>> columns;
     for (const auto &col : node->GetSelectColumns()) columns.emplace_back(col);
     Wrap(LogicalDistinct::Make(arena_, std::move(columns)));
   }
 
-  if (node->GetSelectLimit() != nullptr && node->GetSelectLimit()->GetLimit() != -1) {}
+  // LIMIT
+  if (node->GetSelectLimit() != nullptr || node->GetSelectWith().size() != 0) {
+    OPTIMIZER_LOG_TRACE("Handling aggregation in SelectStatement ...");
+    throw OPTIMIZER_EXCEPTION("Limit/ With not supported");
+  }
+
+  if (node->GetSelectOrderBy() != nullptr) { throw OPTIMIZER_EXCEPTION("ORDER BY not supported"); }
+
+  std::vector<ManagedPointer<parser::AbstractExpression>> output;
+  for (const auto col : node->GetSelectColumns()) output.emplace_back(col);
+  Wrap(LogicalProjection::Make(arena_, std::move(output)));
 }
 
 std::unordered_map<parser::AliasType, ManagedPointer<parser::AbstractExpression>>
@@ -184,11 +200,7 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
     node->GetSelect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
 
     // Build the tree from select output
-    auto child_expr = std::move(output_expr_);
-    auto op = LogicalQueryDerivedGet::Make(arena_, node->GetAlias(), std::move(alias_to_expr_map));
-    output_expr_ = std::make_unique<OperatorNode>(
-        std::move(op), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, arena_);
-    output_expr_->PushChild(std::move(child_expr));
+    Wrap(LogicalQueryDerivedGet::Make(arena_, node->GetAlias(), std::move(alias_to_expr_map)));
   } else if (node->GetJoin() != nullptr) {
     // Visit join predicates
     node->GetJoin()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
@@ -209,6 +221,7 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
                  "The join expr should have exactly 2 elements");
       prev_expr = std::move(join_expr);
     }
+    output_expr_ = std::move(prev_expr);
   } else {
     // Signle table case
     auto op = LogicalGet::Make(arena_, node->GetTableName(), {}, node->GetAlias(), false);
@@ -233,12 +246,49 @@ void QueryToOperatorTransformer::SplitPredicates(
   }
 }
 
+void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr) {
+  if (!expr->HasSubquery()) return;
+
+  if (parser::ExpressionUtil::IsAggregateExpression(expr->GetExpressionType())) {
+    throw OPTIMIZER_EXCEPTION("Subqueries inside aggregate functions are not supported");
+  }
+
+  switch (expr->GetExpressionType()) {
+  case parser::ExpressionType::OPERATOR_EXISTS: {
+    auto subquery = expr->GetChild(0).CastManagedPointerTo<parser::SubqueryExpression>();
+    AddSubqueryJoin(subquery, LogicalMarkJoin::Make(arena_));
+    return;
+  }
+  case parser::ExpressionType::ROW_SUBQUERY: {
+    auto subquery = expr.CastManagedPointerTo<parser::SubqueryExpression>();
+    AddSubqueryJoin(subquery, LogicalSingleJoin::Make(arena_));
+    return;
+  }
+  case parser::ExpressionType::COMPARE_IN:
+    if (expr->GetChild(1)->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
+      throw std::runtime_error("IN (SELECT ...) is not supported yet");
+    }
+    break;
+  default: break;
+  }
+  for (const auto &child : expr->GetChildren()) AddSubqueryJoins(child);
+}
+
+void QueryToOperatorTransformer::AddSubqueryJoin(
+    ManagedPointer<parser::SubqueryExpression> subquery, Operator join) {
+  if (output_expr_ == nullptr) { throw std::runtime_error("Subqueries in ON are not supported"); }
+
+  std::vector<std::unique_ptr<AbstractOptimizerNode>> children;
+  children.push_back(std::move(output_expr_)); // left: the plan so far
+  subquery->GetSubselect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  children.push_back(std::move(output_expr_)); // right: the subquery
+
+  output_expr_ = std::make_unique<OperatorNode>(std::move(join), std::move(children), arena_);
+}
+
 void QueryToOperatorTransformer::CollectPredicates(ManagedPointer<parser::AbstractExpression> expr,
                                                    std::vector<AnnotatedExpression> *predicates) {
-  // Accept will change the expression, e.g. (a in (select b from test)) into
-  // (a IN test.b), after the rewrite, we can extract the table aliases
-  // information correctly
-  expr->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  AddSubqueryJoins(expr);
   QueryToOperatorTransformer::ExtractPredicates(expr, predicates);
 }
 
@@ -283,7 +333,9 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::JoinDefinition> no
   auto right_expr = std::move(output_expr_);
 
   std::vector<AnnotatedExpression> join_predicates;
-  CollectPredicates(node->GetJoinCondition(), &join_predicates);
+  if (node->GetJoinCondition() != nullptr) {
+    CollectPredicates(node->GetJoinCondition(), &join_predicates);
+  }
 
   auto make_join = [&]() -> Operator {
     switch (node->GetJoinType()) {
