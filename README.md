@@ -120,8 +120,10 @@ online index creation:
 
 # Optimizer
 
-- // TODO check this in parser
-- std::vector<AnnotatedExpression> predicates_; // TODO can this be local
+- distinct should be considered DISTINCT ON (
+  SELECT DISTINCT ON (a) a, b FROM t ORDER BY a, b DESC;   -- b from the first row of each group
+  SELECT a, b FROM t GROUP BY a;                           -- error: which b?
+  )
 
 # Papers
 

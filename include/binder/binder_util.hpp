@@ -2,6 +2,10 @@
 
 #include "parser/expressions/abstract_expression.hpp"
 
+namespace db7::catalog {
+class CatalogAccessor;
+}
+
 namespace db7::binder {
 class BinderUtil {
 public:

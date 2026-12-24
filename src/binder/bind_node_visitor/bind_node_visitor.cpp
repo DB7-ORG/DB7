@@ -2,7 +2,9 @@
 #include "binder/binder_context.hpp"
 #include "binder/binder_sherpa.hpp"
 #include "binder/binder_util.hpp"
+#include "binder/grouping_checker.hpp"
 #include "catalog/catalog_accessor.hpp"
+#include "parser/expression_util.hpp"
 #include "parser/expressions/aggregate_expression.hpp"
 #include "parser/expressions/case_expression.hpp"
 #include "parser/expressions/column_value_expression.hpp"
@@ -20,6 +22,7 @@
 #include "parser/select_statement.hpp"
 #include "parser/table_ref.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <fmt/format.h> // adjust to your vendored fmt path
 
@@ -125,6 +128,8 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
     node->GetSelectOrderBy()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   }
 
+  GroupingChecker::Check(node, context_->GetDepth());
+
   context_ = context_->GetUpperContext();
 }
 
@@ -145,6 +150,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CaseExpression> expr) {
   for (size_t i = 0; i < expr->GetWhenClauseSize(); ++i) {
     expr->GetWhenClauseCondition(i)->Accept(
         ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    expr->GetWhenClauseResult(i)->Accept(
+        ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  }
+  if (expr->GetDefaultClause() != nullptr) {
+    expr->GetDefaultClause()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   }
 }
 
@@ -445,7 +455,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::OrderByDescription> node) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::TableRef> node) {
   BINDER_LOG_TRACE("Visiting TableRef ...");
   SqlNodeVisitor::Visit(node);
-  InitTableRef(node);
+  // InitTableRef(node);
   // ValidateDatabaseName(node->GetDatabaseName());
 
   if (node->GetSelect() != nullptr) {

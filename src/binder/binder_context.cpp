@@ -19,8 +19,20 @@ void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccesso
 void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
                                     const Identifier &namespace_name, const Identifier &table_name,
                                     const Identifier &table_alias) {
-  ManagedPointer<catalog::TableCatalogEntryBase> tbl_entry =
-      ManagedPointer(&*catalog->GetTable(namespace_name, table_name));
+  auto schema = catalog->GetNamespace(namespace_name);
+  if (!schema) {
+    throw BINDER_EXCEPTION(
+        fmt::format("schema \"{}\" does not exist", namespace_name.GetIdentifierName()),
+        ErrorCode::ERRCODE_INVALID_SCHEMA_NAME);
+  }
+
+  auto table = catalog->GetTable(*schema, table_name);
+  if (!table) {
+    throw BINDER_EXCEPTION(
+        fmt::format("relation \"{}\" does not exist", table_name.GetIdentifierName()),
+        ErrorCode::ERRCODE_UNDEFINED_TABLE);
+  }
+  ManagedPointer<catalog::TableCatalogEntryBase> tbl_entry = ManagedPointer(&*table);
 
   if (nested_table_alias_map_.count(table_alias) > 0 ||
       regular_table_alias_map_.count(table_alias) > 0) {

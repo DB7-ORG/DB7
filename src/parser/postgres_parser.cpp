@@ -852,6 +852,10 @@ std::unique_ptr<SelectStatement> PostgresParser::SelectTransform(ParseResult *pa
                                                                  SelectStmt *root) {
   std::unique_ptr<SelectStatement> result{};
 
+  if (root->distinctClause != nullptr && linitial(root->distinctClause) != nullptr) {
+    throw PARSER_EXCEPTION("DISTINCT ON is not supported");
+  }
+
   switch (root->op) {
   case SETOP_NONE: {
     auto target = TargetTransform(parse_result, root->targetList);
@@ -1012,9 +1016,9 @@ std::unique_ptr<JoinDefinition> PostgresParser::JoinTransform(ParseResult *parse
   auto left = FromItemTransform(parse_result, root->larg);
   auto right = FromItemTransform(parse_result, root->rarg);
 
-  // CROSS JOIN and JOIN ... USING (...) have no ON condition
-  if (root->quals == nullptr) {
-    throw PARSER_EXCEPTION("JoinTransform: CROSS JOIN and JOIN ... USING are not supported");
+  // USING has no ON condition either, so don't mistake it for a CROSS JOIN
+  if (root->usingClause != nullptr) {
+    throw PARSER_EXCEPTION("JoinTransform: JOIN ... USING is not supported");
   }
 
   auto expr = ExprTransform(parse_result, root->quals, nullptr);

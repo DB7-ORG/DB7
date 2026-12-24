@@ -1,4 +1,5 @@
 #include "binder/binder_util.hpp"
+#include "parser/expression_util.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/value.hpp"
 #include "parser/parse_util.hpp"
@@ -138,6 +139,11 @@ void BinderUtil::ValidateWhereClause(const ManagedPointer<parser::AbstractExpres
     // breaks stuff downstream
     throw BINDER_EXCEPTION("argument of WHERE must be type boolean",
                            ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  }
+
+  if (parser::ExpressionUtil::ContainsAggregate(value)) {
+    throw BINDER_EXCEPTION("aggregate functions are not allowed in WHERE",
+                           ErrorCode::ERRCODE_GROUPING_ERROR);
   }
 }
 
