@@ -268,6 +268,8 @@ bool BinderContext::GetRegularTableObj(const Identifier &alias,
       expr->SetDepth(current_context->depth_);
       return true;
     }
+    // A subquery with this alias hides the tables of the outer queries.
+    if (current_context->nested_table_alias_map_.count(alias) > 0) return false;
     current_context = current_context->GetUpperContext();
   }
   return false;
@@ -290,7 +292,6 @@ bool BinderContext::CheckNestedTableColumn(const parser::AliasType &alias,
       expr->SetReturnValueType(columns[*position].type);
       expr->SetDepth(current_context->depth_);
       expr->SetColumnName(col_name);
-      expr->SetTableAlias(alias);
       expr->SetColumnOID(NestedColumnOid(*position));
       return true;
     }

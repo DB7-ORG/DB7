@@ -49,6 +49,22 @@ public:
     for (const auto &expr : exprs) checker.CheckExpression(expr, depth);
   }
 
+  // For WHERE, ON and GROUP BY, which can't use aggregates of their own query. The ones that belong
+  // to an outer query are fine there, and the ones written in a subquery can still be ours.
+  static bool ContainsAggregate(const Expr expr, const int depth) {
+    return GroupingChecker(depth).HasAggregate(expr, depth);
+  }
+
+  // The same for a whole FROM, with its subqueries.
+  static bool ContainsAggregate(const ManagedPointer<parser::TableRef> table, const int depth) {
+    const GroupingChecker checker(depth);
+    bool found = false;
+    ForEachExpression(table, depth, [&](const Expr expr, const int level) {
+      found = found || checker.HasAggregate(expr, level);
+    });
+    return found;
+  }
+
 private:
   explicit GroupingChecker(const int depth) : depth_(depth) {}
 

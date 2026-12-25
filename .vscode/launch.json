@@ -48,7 +48,7 @@
         // "--gtest_filter=*BinderCreateTableTest*"
         // "--gtest_filter=*Basic/BinderSelectTest.Binds/MissingTable*"
         // "--gtest_filter=*BinderSelectTest*"
-        "--gtest_filter=*Binder*:*Parser*-Gaps*"
+        "--gtest_filter=*Binder*:*Parser*-Gaps*:*BinderCreateTableTest*"
       ],
       "cwd": "${workspaceFolder}",
       "MIMode": "gdb",
