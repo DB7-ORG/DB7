@@ -173,10 +173,12 @@ std::unique_ptr<SelectStatement> SelectStatement::Copy() {
   std::vector<std::unique_ptr<TableRef>> new_with_tables;
   for (auto &ref : with_table_) { new_with_tables.push_back(ref->Copy()); }
   auto select = std::make_unique<SelectStatement>(
-      select_, select_distinct_, from_->Copy(), where_,
-      group_by_ == nullptr ? nullptr : group_by_->Copy(),
+      select_, select_distinct_,
+      from_ == nullptr ? nullptr : from_->Copy(), // SELECT 1 has no FROM
+      where_, group_by_ == nullptr ? nullptr : group_by_->Copy(),
       order_by_ == nullptr ? nullptr : order_by_->Copy(),
       limit_ == nullptr ? nullptr : limit_->Copy(), std::move(new_with_tables));
+  select->SetDepth(depth_);
   return select;
 }
 

@@ -30,11 +30,7 @@ public:
 
     std::vector<Expr> exprs;
     for (const auto &col : node->GetSelectColumns()) exprs.emplace_back(col);
-    if (node->GetSelectOrderBy() != nullptr) {
-      for (const auto &expr : node->GetSelectOrderBy()->GetOrderByExpressions()) {
-        exprs.emplace_back(expr);
-      }
-    }
+    for (const auto &expr : OrderByWithoutSelectItems(node)) exprs.emplace_back(expr);
 
     const bool grouped =
         group_by != nullptr || std::any_of(exprs.begin(), exprs.end(), [&](const auto &expr) {
@@ -131,6 +127,21 @@ private:
     });
   }
 
+  // ORDER BY 1 points at the select item itself. Walking that twice would double the work for every
+  // level of nested subqueries.
+  static std::vector<Expr>
+  OrderByWithoutSelectItems(const ManagedPointer<parser::SelectStatement> node) {
+    std::vector<Expr> out;
+    if (node->GetSelectOrderBy() == nullptr) return out;
+    const auto &items = node->GetSelectColumns();
+    for (const auto &expr : node->GetSelectOrderBy()->GetOrderByExpressions()) {
+      const bool is_item = std::any_of(items.begin(), items.end(),
+                                       [&](const auto &item) { return item.Get() == expr.Get(); });
+      if (!is_item) out.emplace_back(expr);
+    }
+    return out;
+  }
+
   // Calls fn(child, level) for everything directly inside expr, including CASE and subqueries,
   // which don't keep their parts in GetChildren().
   template <typename F>
@@ -161,9 +172,7 @@ private:
       for (const auto &key : group_by->GetColumns()) fn(key, level);
       if (group_by->GetHaving() != nullptr) fn(group_by->GetHaving(), level);
     }
-    if (node->GetSelectOrderBy() != nullptr) {
-      for (const auto &expr : node->GetSelectOrderBy()->GetOrderByExpressions()) fn(expr, level);
-    }
+    for (const auto &expr : OrderByWithoutSelectItems(node)) fn(expr, level);
   }
 
   template <typename F>

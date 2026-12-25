@@ -760,6 +760,15 @@ const SelectCase kGroupByCases[] = {
     {"CountWithoutArgument", "SELECT count() FROM users", false, ""},
     {"AggregateWithTwoArguments", "SELECT max(age, id) FROM users", false, ""},
     {"HavingInt", "SELECT age FROM users GROUP BY age HAVING age", false, ""},
+    // the parts of a CASE aren't its children, so they need their own depth to equal the key
+    {"ExpressionKeyInWhen", "SELECT CASE WHEN age + 1 > 5 THEN 1 END FROM users GROUP BY age + 1",
+     true},
+    {"ExpressionKeyInThen",
+     "SELECT CASE WHEN count(*) > 1 THEN age + 1 END FROM users GROUP BY age + 1", true},
+    {"ExpressionKeyInElse",
+     "SELECT CASE WHEN count(*) > 1 THEN 0 ELSE age + 1 END FROM users GROUP BY age + 1", true},
+    {"ExpressionKeyInCaseOperand",
+     "SELECT CASE age + 1 WHEN 5 THEN 1 END FROM users GROUP BY age + 1", true},
 };
 INSTANTIATE_TEST_SUITE_P(GroupBy, BinderSelectTest, ::testing::ValuesIn(kGroupByCases), CaseName);
 
@@ -1659,7 +1668,19 @@ const SelectCase kCrashCases[] = {
     {"CopySubquery", "SELECT 1 + (SELECT max(id) FROM users) = 99999999999", true},
     {"CopyCaseWithoutElse", "SELECT id FROM users WHERE CASE WHEN active THEN 1 END = 99999999999",
      true},
+    {"CopyDerivedTableWithoutFrom", "SELECT 1 + (SELECT r.x FROM (SELECT 1 AS x) r) = 99999999999",
+     true},
     // ...and keep everything that can be there
+    {"CopyDerivedTable",
+     "SELECT 1 + (SELECT max(r.id) FROM (SELECT id FROM users) r) = 99999999999", true},
+    {"CopyJoin",
+     "SELECT 1 + (SELECT max(u.id) FROM users u JOIN orders o ON o.user_id = u.id) = 99999999999",
+     true},
+    {"CopyTableList", "SELECT 1 + (SELECT max(u.id) FROM users u, orders o) = 99999999999", true},
+    {"CopyGroupByAndHaving",
+     "SELECT 1 + (SELECT age FROM users GROUP BY age HAVING count(*) > 1) = 99999999999", true},
+    {"CopyOrderByAndLimit",
+     "SELECT 1 + (SELECT age FROM users ORDER BY id DESC LIMIT 1 OFFSET 1) = 99999999999", true},
     {"CopyFullSubquery",
      "SELECT 1 + (SELECT DISTINCT u.age FROM users u JOIN orders o ON o.user_id = u.id, "
      "(SELECT 1 AS x) r WHERE u.id > 1 GROUP BY u.age HAVING count(*) > 1 ORDER BY 1 LIMIT 1 "
@@ -2501,15 +2522,10 @@ const TextCase kFlagCases[] = {
     {"DeepInArithmetic", "age > 1 + 2 * (SELECT max(total) FROM orders)", "1:01"},
     {"RowField", "(id, (SELECT 1)) IN (SELECT user_id, total FROM orders)", "1:11"},
     {"InCast", "age = (SELECT 1)::bigint", "1:01"},
+    {"InCase", "age = CASE WHEN EXISTS (SELECT 1) THEN 1 ELSE 2 END", "1:01"},
+    {"InCaseElse", "age = CASE WHEN active THEN 1 ELSE (SELECT 2) END", "1:01"},
 };
 INSTANTIATE_TEST_SUITE_P(Flags, BinderSubqueryFlagTest, ::testing::ValuesIn(kFlagCases), CaseName);
-
-// DeriveSubqueryFlag only looks at the children, which leave out the parts of a CASE.
-const TextCase kGapFlagCases[] = {
-    {"InCase", "age = CASE WHEN EXISTS (SELECT 1) THEN 1 ELSE 2 END", "1:01"},
-};
-INSTANTIATE_TEST_SUITE_P(GapsFlags, BinderSubqueryFlagTest, ::testing::ValuesIn(kGapFlagCases),
-                         CaseName);
 
 TEST_F(BinderSelectFixture, SubqueryFlagInHaving) {
   const auto result =

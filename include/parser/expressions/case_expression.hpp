@@ -110,6 +110,10 @@ public:
     return Copy();
   }
 
+  /** The parts of a CASE aren't in children_, so the base versions don't reach them. */
+  int DeriveDepth() override;
+  bool DeriveSubqueryFlag() override;
+
   /**
    * @return the number of WhenClauses
    */
@@ -138,11 +142,16 @@ public:
     return ManagedPointer(default_expr_);
   }
 
+  /**
+   * @param index index of the WhenClause to change
+   * @param result new THEN expression
+   */
   void SetWhenClauseResult(size_t index, std::unique_ptr<AbstractExpression> result) {
     assert(index < when_clauses_.size() && "Index must be in bounds.");
     when_clauses_[index].then_ = std::move(result);
   }
 
+  /** @param expr new ELSE expression */
   void SetDefaultClause(std::unique_ptr<AbstractExpression> expr) {
     default_expr_ = std::move(expr);
   }

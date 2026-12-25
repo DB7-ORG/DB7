@@ -65,6 +65,32 @@ std::unique_ptr<AbstractExpression> CaseExpression::Copy() const {
   return expr;
 }
 
+int CaseExpression::DeriveDepth() {
+  const auto add = [&](AbstractExpression &part) {
+    const int depth = part.DeriveDepth();
+    if (depth >= 0 && (depth_ == -1 || depth < depth_)) depth_ = depth;
+  };
+  for (const auto &clause : when_clauses_) {
+    add(*clause.condition_);
+    add(*clause.then_);
+  }
+  if (default_expr_ != nullptr) add(*default_expr_);
+  return depth_;
+}
+
+bool CaseExpression::DeriveSubqueryFlag() {
+  has_subquery_ = false;
+  const auto add = [&](AbstractExpression &part) {
+    if (part.DeriveSubqueryFlag()) has_subquery_ = true;
+  };
+  for (const auto &clause : when_clauses_) {
+    add(*clause.condition_);
+    add(*clause.then_);
+  }
+  if (default_expr_ != nullptr) add(*default_expr_);
+  return has_subquery_;
+}
+
 nlohmann::json CaseExpression::ToJson() const {
   nlohmann::json j = AbstractExpression::ToJson();
   std::vector<nlohmann::json> when_clauses_json;
@@ -72,7 +98,7 @@ nlohmann::json CaseExpression::ToJson() const {
     when_clauses_json.push_back(when_clause.ToJson());
   }
   j["when_clauses"] = when_clauses_json;
-  j["default_expr"] = default_expr_ == nullptr ? nullptr : default_expr_->ToJson();
+  j["default_expr"] = default_expr_ == nullptr ? nlohmann::json(nullptr) : default_expr_->ToJson();
   return j;
 }
 
@@ -81,10 +107,12 @@ std::vector<std::unique_ptr<AbstractExpression>> CaseExpression::FromJson(const 
   auto e1 = AbstractExpression::FromJson(j);
   exprs.insert(exprs.end(), std::make_move_iterator(e1.begin()), std::make_move_iterator(e1.end()));
   when_clauses_ = j.at("when_clauses").get<std::vector<WhenClause>>();
-  auto e2 = DeserializeExpression(j.at("default_expr"));
-  default_expr_ = std::move(e2.result_);
-  exprs.insert(exprs.end(), std::make_move_iterator(e2.non_owned_exprs_.begin()),
-               std::make_move_iterator(e2.non_owned_exprs_.end()));
+  if (!j.at("default_expr").is_null()) {
+    auto e2 = DeserializeExpression(j.at("default_expr"));
+    default_expr_ = std::move(e2.result_);
+    exprs.insert(exprs.end(), std::make_move_iterator(e2.non_owned_exprs_.begin()),
+                 std::make_move_iterator(e2.non_owned_exprs_.end()));
+  }
   return exprs;
 }
 
