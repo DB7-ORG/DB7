@@ -7,8 +7,17 @@
 #include "parser/parse_result.hpp"
 
 #include <fmt/format.h>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace db7::binder {
+
+// Columns of a subquery have no oid in the catalog: they use their position in its SELECT list.
+static catalog::col_oid_t NestedColumnOid(const size_t position) {
+  return catalog::MakeTempOid<catalog::col_oid_t>(position);
+}
 
 void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccessor> catalog,
                                     ManagedPointer<parser::TableRef> table_ref) {
@@ -40,7 +49,7 @@ void BinderContext::AddRegularTable(const ManagedPointer<catalog::CatalogAccesso
                            ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
   regular_table_alias_map_.emplace(table_alias, tbl_entry);
-  regular_table_alias_list_.push_back(table_alias);
+  from_order_.push_back(table_alias);
 }
 
 void BinderContext::AddNestedTable(
@@ -53,25 +62,24 @@ void BinderContext::AddNestedTable(
                            ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
 
-  std::unordered_map<parser::AliasType, SqlType> column_alias_map{};
-  auto cols = col_aliases.size();
+  // Every column is kept, also when it has no name or the same name as another one: SELECT * must
+  // return all of them, in this order.
+  std::vector<NestedColumn> columns;
+  columns.reserve(select_list.size());
   for (size_t i = 0; i < select_list.size(); i++) {
-    auto &expr = select_list[i];
-    parser::AliasType alias;
-    if (i < cols) {
-      alias = col_aliases[i];
+    const auto &expr = select_list[i];
+    Identifier name;
+    if (i < col_aliases.size()) {
+      name = col_aliases[i].GetName();
     } else if (!expr->GetAliasName().empty()) {
-      alias = expr->GetAlias();
+      name = expr->GetAlias().GetName();
     } else if (expr->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
-      auto tv_expr = reinterpret_cast<parser::ColumnValueExpression *>(expr.Get());
-      alias = parser::AliasType(tv_expr->GetColumnName());
-    } else {
-      continue;
+      name = expr.CastManagedPointerTo<parser::ColumnValueExpression>()->GetColumnName();
     }
-
-    column_alias_map[alias] = expr->GetReturnValueType();
+    columns.push_back({name, expr->GetReturnValueType()});
   }
-  nested_table_alias_map_[table_alias] = std::move(column_alias_map);
+  nested_table_alias_map_[table_alias] = std::move(columns);
+  from_order_.push_back(table_alias);
 }
 
 void BinderContext::AddCTETable(
@@ -81,18 +89,23 @@ void BinderContext::AddCTETable(
   if (nested_table_alias_map_.find(table_name) != nested_table_alias_map_.end()) {
     throw BINDER_EXCEPTION("Duplicate CTE table definition", ErrorCode::ERRCODE_DUPLICATE_TABLE);
   }
-  std::unordered_map<parser::AliasType, SqlType> nested_column_mappings{};
+  std::vector<NestedColumn> columns;
+  columns.reserve(col_aliases.size());
   for (std::size_t i = 0; i < col_aliases.size(); i++) {
     DB7_ASSERT(select_list[i]->GetReturnValueType() != SqlType(), "CTE column type not resolved");
-    nested_column_mappings[col_aliases[i]] = select_list[i]->GetReturnValueType();
+    columns.push_back({col_aliases[i].GetName(), select_list[i]->GetReturnValueType()});
   }
 
-  nested_table_alias_map_[table_name] = std::move(nested_column_mappings);
+  // Not in from_order_ yet: WITH only defines the table, AddCTETableAlias puts it in FROM.
+  nested_table_alias_map_[table_name] = std::move(columns);
 }
 
 void BinderContext::AddCTETableAlias(const Identifier &cte_table_name,
                                      const Identifier &table_alias) {
-  if (cte_table_name == table_alias) { return; }
+  if (cte_table_name == table_alias && nested_table_alias_map_.count(table_alias) > 0) {
+    from_order_.push_back(table_alias);
+    return;
+  }
 
   if (regular_table_alias_map_.count(table_alias) > 0 ||
       nested_table_alias_map_.count(table_alias) > 0) {
@@ -105,8 +118,11 @@ void BinderContext::AddCTETableAlias(const Identifier &cte_table_name,
   while (current_context != nullptr) {
     auto iter = current_context->nested_table_alias_map_.find(cte_table_name);
     if (iter != current_context->nested_table_alias_map_.end()) {
-      // Copy schema for CTE table for this alias
-      nested_table_alias_map_[table_alias] = iter->second;
+      // Copy schema for CTE table for this alias. The copy comes first: adding the alias can
+      // rehash the map that iter points into.
+      auto columns = iter->second;
+      nested_table_alias_map_[table_alias] = std::move(columns);
+      from_order_.push_back(table_alias);
       break;
     }
     current_context = current_context->GetUpperContext();
@@ -129,12 +145,12 @@ void BinderContext::AddNewTable(
         ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
 
-  std::unordered_map<parser::AliasType, SqlType> column_alias_map;
-
-  for (auto &col : new_columns) {
-    column_alias_map[parser::AliasType(col->GetColumnName())] = col->GetValueType();
+  std::vector<NestedColumn> columns;
+  columns.reserve(new_columns.size());
+  for (const auto &col : new_columns) {
+    columns.push_back({col->GetColumnName(), col->GetValueType()});
   }
-  nested_table_alias_map_[new_table_name] = std::move(column_alias_map);
+  nested_table_alias_map_[new_table_name] = std::move(columns);
 }
 
 bool BinderContext::ColumnInSchema(const ManagedPointer<catalog::TableCatalogEntryBase> entry,
@@ -177,7 +193,6 @@ bool BinderContext::SetColumnPosTuple(const ManagedPointer<catalog::CatalogAcces
                                       ManagedPointer<parser::ColumnValueExpression> expr) {
   // Identifier compares case-insensitively, so the lookups below need no lower-casing.
   const Identifier &col_name = expr->GetColumnName();
-  const parser::AliasType alias_name(col_name);
 
   bool find_matched = false;
   auto current_context = ManagedPointer(this);
@@ -201,29 +216,18 @@ bool BinderContext::SetColumnPosTuple(const ManagedPointer<catalog::CatalogAcces
       }
     }
     // Check nested table
-    for (auto &entry : current_context->nested_table_alias_map_) {
-      auto iter = entry.second.find(alias_name);
-      bool get_match = iter != entry.second.end();
-      auto matches = std::count_if(entry.second.begin(), entry.second.end(), [=](auto it) {
-        return entry.second.key_eq()(it.first, alias_name);
-      });
-      if (get_match) {
-        // if there is more than one match, then the requested alias name is ambiguous
-        if (!find_matched && (matches == 1)) {
-          // First match
-          find_matched = true;
-          auto &table_name = entry.first;
-          auto table_alias = current_context->GetOrCreateTableAlias(table_name);
-          expr->SetTableAlias(table_alias);
-          expr->SetReturnValueType(entry.second[alias_name]);
-          expr->SetColumnName(col_name);
-          expr->SetColumnOID(catalog::MakeTempOid<catalog::col_oid_t>(iter->first.GetSerialNo()));
-        } else {
-          throw BINDER_EXCEPTION(
-              fmt::format("Ambiguous column name \"{}\"", col_name.GetIdentifierName()),
-              ErrorCode::ERRCODE_AMBIGUOUS_COLUMN);
-        }
+    for (const auto &[table_name, columns] : current_context->nested_table_alias_map_) {
+      const auto position = FindNestedColumn(columns, col_name);
+      if (!position.has_value()) continue;
+      if (find_matched) {
+        throw BINDER_EXCEPTION(
+            fmt::format("Ambiguous column name \"{}\"", col_name.GetIdentifierName()),
+            ErrorCode::ERRCODE_AMBIGUOUS_COLUMN);
       }
+      find_matched = true;
+      expr->SetTableAlias(current_context->GetOrCreateTableAlias(table_name));
+      expr->SetReturnValueType(columns[*position].type);
+      expr->SetColumnOID(NestedColumnOid(*position));
     }
     if (find_matched) {
       expr->SetDepth(current_context->depth_);
@@ -276,17 +280,18 @@ bool BinderContext::CheckNestedTableColumn(const parser::AliasType &alias,
   while (current_context != nullptr) {
     auto iter = current_context->nested_table_alias_map_.find(alias.GetName());
     if (iter != current_context->nested_table_alias_map_.end()) {
-      auto col_iter = iter->second.find(parser::AliasType(col_name));
-      if (col_iter == iter->second.end()) {
+      const auto &columns = iter->second;
+      const auto position = FindNestedColumn(columns, col_name);
+      if (!position.has_value()) {
         throw BINDER_EXCEPTION(
             fmt::format("Cannot find column \"{}\"", col_name.GetIdentifierName()),
             ErrorCode::ERRCODE_UNDEFINED_COLUMN);
       }
-      expr->SetReturnValueType(col_iter->second);
+      expr->SetReturnValueType(columns[*position].type);
       expr->SetDepth(current_context->depth_);
       expr->SetColumnName(col_name);
       expr->SetTableAlias(alias);
-      expr->SetColumnOID(catalog::MakeTempOid<catalog::col_oid_t>(col_iter->first.GetSerialNo()));
+      expr->SetColumnOID(NestedColumnOid(*position));
       return true;
     }
     current_context = current_context->GetUpperContext();
@@ -301,67 +306,47 @@ void BinderContext::GenerateAllColumnExpressions(
     ManagedPointer<std::vector<ManagedPointer<parser::AbstractExpression>>> exprs) {
   const bool target_specified = table_star->IsTargetTableSpecified();
 
+  const auto add_column = [&](std::unique_ptr<parser::ColumnValueExpression> column) {
+    exprs->push_back(ManagedPointer<parser::AbstractExpression>(column.get()));
+    parse_result->AddExpression(std::move(column));
+  };
+
   bool target_found = false;
-  for (auto &entry : regular_table_alias_list_) {
-    // If a target is specified, check that the entry matches the target table
-    if (target_specified && entry != table_star->GetTargetTable()) { continue; }
-
+  for (const auto &name : from_order_) {
+    if (target_specified && name != table_star->GetTargetTable()) continue;
     target_found = true;
-    auto table_data = regular_table_alias_map_.at(entry);
-    auto &columns = table_data->GetColumns();
+    const auto table_alias = GetOrCreateTableAlias(name);
 
-    auto table_alias = GetOrCreateTableAlias(entry);
-    for (const auto &col_obj : columns) {
-      auto tv_expr = new parser::ColumnValueExpression(table_alias, Identifier(col_obj.GetName()));
-      tv_expr->SetReturnValueType(col_obj.GetType());
-      tv_expr->DeriveExpressionName();
-      tv_expr->SetDatabaseOID(catalog->GetDatabaseOid());
-      tv_expr->SetTableOID(table_data->oid);
-      tv_expr->SetColumnOID(col_obj.GetColumnId());
-      tv_expr->SetDepth(depth_);
+    if (const auto regular = regular_table_alias_map_.find(name);
+        regular != regular_table_alias_map_.end()) {
+      const auto table = regular->second;
+      for (const auto &col : table->GetColumns()) {
+        auto column =
+            std::make_unique<parser::ColumnValueExpression>(table_alias, Identifier(col.GetName()));
+        column->SetReturnValueType(col.GetType());
+        column->DeriveExpressionName();
+        column->SetDatabaseOID(catalog->GetDatabaseOid());
+        column->SetTableOID(table->oid);
+        column->SetColumnOID(col.GetColumnId());
+        column->SetDepth(depth_);
+        add_column(std::move(column));
+      }
+      continue;
+    }
 
-      auto unique_tv_expr = std::unique_ptr<parser::AbstractExpression>(
-          reinterpret_cast<parser::AbstractExpression *>(tv_expr));
-      parse_result->AddExpression(std::move(unique_tv_expr));
-      auto new_tv_expr = ManagedPointer(parse_result->GetExpressions().back());
-      exprs->push_back(new_tv_expr);
+    // A subquery. Its columns have no table oid, so that stays invalid.
+    const auto &columns = nested_table_alias_map_.at(name);
+    for (size_t i = 0; i < columns.size(); i++) {
+      auto column = std::make_unique<parser::ColumnValueExpression>(table_alias, columns[i].name);
+      column->SetReturnValueType(columns[i].type);
+      column->DeriveExpressionName();
+      column->SetColumnOID(NestedColumnOid(i));
+      column->SetDepth(depth_);
+      add_column(std::move(column));
     }
   }
 
-  if (!target_specified) {
-    // If a target is not specified, continue generating column value expressions
-    for (const auto &entry : nested_table_alias_map_) {
-      const auto &table_alias_name = entry.first;
-      const auto &cols = entry.second;
-
-      // TODO(tanujnay112) make the nested_table_alias_map hold ordered maps
-      // this is to order the generated columns in the same order that they appear
-      // in the nested table; the serial number of their aliases signifies this ordering
-      std::vector<std::pair<parser::AliasType, SqlType>> cols_vector{cols.begin(), cols.end()};
-      std::sort(cols_vector.begin(), cols_vector.end(),
-                [](const std::pair<parser::AliasType, SqlType> &A,
-                   const std::pair<parser::AliasType, SqlType> &B) {
-                  return A.first.GetSerialNo() < B.first.GetSerialNo();
-                });
-      const auto table_alias = GetOrCreateTableAlias(table_alias_name);
-      for (const auto &col_entry : cols_vector) {
-        auto tv_expr = new parser::ColumnValueExpression{table_alias, col_entry.first.GetName()};
-        tv_expr->SetReturnValueType(col_entry.second);
-        tv_expr->DeriveExpressionName();
-        tv_expr->SetColumnOID(
-            catalog::MakeTempOid<catalog::col_oid_t>(col_entry.first.GetSerialNo()));
-        tv_expr->SetDepth(depth_);
-
-        auto unique_tv_expr = std::unique_ptr<parser::AbstractExpression>(
-            reinterpret_cast<parser::AbstractExpression *>(tv_expr));
-        parse_result->AddExpression(std::move(unique_tv_expr));
-        auto new_tv_expr = ManagedPointer(parse_result->GetExpressions().back());
-        // All derived columns do not have bound oids, thus keep them as INVALID_OIDs
-        exprs->push_back(new_tv_expr);
-      }
-    }
-  } else if (target_specified && !target_found) {
-    // Case where a target is specified but not found
+  if (target_specified && !target_found) {
     throw BINDER_EXCEPTION(
         fmt::format("Invalid table reference {}", table_star->GetTargetTable().GetIdentifierName()),
         ErrorCode::ERRCODE_UNDEFINED_TABLE);
@@ -394,6 +379,21 @@ parser::AliasType BinderContext::FindTableAlias(const Identifier &alias_name) {
     current_context = current_context->GetUpperContext();
   }
   return parser::AliasType(alias_name);
+}
+
+// The position of the column with this name, or nullopt. Throws if there is more than one.
+std::optional<size_t> BinderContext::FindNestedColumn(const std::vector<NestedColumn> &columns,
+                                                      const Identifier &name) {
+  std::optional<size_t> found;
+  for (size_t i = 0; i < columns.size(); i++) {
+    if (columns[i].name != name) continue;
+    if (found.has_value()) {
+      throw BINDER_EXCEPTION(fmt::format("Ambiguous column name \"{}\"", name.GetIdentifierName()),
+                             ErrorCode::ERRCODE_AMBIGUOUS_COLUMN);
+    }
+    found = i;
+  }
+  return found;
 }
 
 } // namespace db7::binder

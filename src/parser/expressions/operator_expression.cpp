@@ -77,7 +77,7 @@ void OperatorExpression::DeriveReturnValueType() {
         return NumericRank(t1->GetReturnValueType().id) < NumericRank(t2->GetReturnValueType().id);
       });
   SqlType type = (*max_type_child)->GetReturnValueType();
-  assert(NumericRank(type.id) >= 0 && "Invalid operand type in Operator Expression.");
+  DB7_ASSERT(NumericRank(type.id) >= 0, "Invalid operand type in Operator Expression.");
 
   this->SetReturnValueType(type);
 }

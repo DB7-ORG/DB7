@@ -277,6 +277,8 @@ public:
    */
   virtual bool operator==(const AbstractExpression &rhs) const;
 
+  bool EqualsIgnoringAlias(const AbstractExpression &rhs) const;
+
   /**
    * Logical inequality check.
    * @param rhs other

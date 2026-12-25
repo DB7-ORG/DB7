@@ -20,6 +20,11 @@ class CatalogAccessor;
 
 namespace binder {
 
+struct NestedColumn {
+  Identifier name; // empty if it has none, e.g. count(*) without an alias
+  SqlType type;
+};
+
 class BinderContext {
 private:
   /**
@@ -28,14 +33,14 @@ private:
   identifier_map_t<ManagedPointer<catalog::TableCatalogEntryBase>> regular_table_alias_map_;
 
   /**
-   * Tracks the order in which table alias's were entered
+   * Tracks the order in which tables were entered
    */
-  std::vector<Identifier> regular_table_alias_list_;
+  std::vector<Identifier> from_order_;
 
   /**
    * Map the table alias to maps which is from table alias to the value type
    */
-  identifier_map_t<std::unordered_map<parser::AliasType, SqlType>> nested_table_alias_map_;
+  std::unordered_map<Identifier, std::vector<NestedColumn>> nested_table_alias_map_;
 
   /**
    * Map the table alias name to table AliasType
@@ -278,6 +283,10 @@ public:
    * @return AliasType corresponding to alias_name
    */
   parser::AliasType FindTableAlias(const Identifier &alias_name);
+
+private:
+  static std::optional<size_t> FindNestedColumn(const std::vector<NestedColumn> &columns,
+                                                const Identifier &name);
 };
 } // namespace binder
 } // namespace db7

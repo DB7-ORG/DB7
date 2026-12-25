@@ -710,6 +710,8 @@ const SelectCase kGroupByCases[] = {
     {"AggregateWithoutArgument", "SELECT max() FROM users", false, ""},
     {"CountWithoutArgument", "SELECT count() FROM users", false, ""},
     {"AggregateWithTwoArguments", "SELECT max(age, id) FROM users", false, ""},
+    {"KeyExpressionWithAlias", "SELECT age + 1 AS x FROM users GROUP BY age + 1", true},
+    {"KeyWithAliasInOrderBy", "SELECT age AS x FROM users GROUP BY age ORDER BY x", true},
 };
 INSTANTIATE_TEST_SUITE_P(GroupBy, BinderSelectTest, ::testing::ValuesIn(kGroupByCases), CaseName);
 

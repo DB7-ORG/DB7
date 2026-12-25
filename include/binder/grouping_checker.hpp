@@ -58,7 +58,7 @@ private:
     // Like Postgres: inside a subquery only plain columns can match a key, not a key like age + 1.
     if (level == depth_ || is_column) {
       for (const auto &key : keys_) {
-        if (*expr == *key) return;
+        if (expr->EqualsIgnoringAlias(*key)) return;
       }
     }
     if (IsOurAggregate(expr, level)) {

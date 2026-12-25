@@ -82,6 +82,14 @@ bool AbstractExpression::operator==(const AbstractExpression &rhs) const {
   return SqlType::SameType(return_value_type_, rhs.return_value_type_);
 }
 
+bool AbstractExpression::EqualsIgnoringAlias(const AbstractExpression &rhs) const {
+  if (expression_type_ != rhs.expression_type_) return false; // cheap check before copying
+  const auto copy = Copy();
+  copy->alias_ = rhs.alias_;
+  copy->expression_name_ = rhs.expression_name_;
+  return *copy == rhs;
+}
+
 std::vector<ManagedPointer<AbstractExpression>> AbstractExpression::GetChildren() const {
   std::vector<ManagedPointer<AbstractExpression>> children;
   children.reserve(children_.size());
@@ -254,10 +262,7 @@ bool AbstractExpression::DeriveSubqueryFlag() {
     has_subquery_ = true;
   } else {
     for (auto &child : children_) {
-      if (child->DeriveSubqueryFlag()) {
-        has_subquery_ = true;
-        break;
-      }
+      if (child->DeriveSubqueryFlag()) { has_subquery_ = true; }
     }
   }
   return has_subquery_;

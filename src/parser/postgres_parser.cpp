@@ -395,19 +395,19 @@ std::unique_ptr<AbstractExpression> PostgresParser::AExprTransform(ParseResult *
     const bool negated = root->kind == AEXPR_NOT_BETWEEN;
     auto *bounds = reinterpret_cast<List *>(root->rexpr);
     auto value = ExprTransform(parse_result, root->lexpr, nullptr);
-    auto compare = [&](ExpressionType type, std::unique_ptr<AbstractExpression> lhs, Node *rhs) {
+    auto compare = [&](ExpressionType type, Node *rhs) {
       std::vector<std::unique_ptr<AbstractExpression>> cmp_children;
-      cmp_children.emplace_back(std::move(lhs));
+      cmp_children.emplace_back(ExprTransform(parse_result, root->lexpr, nullptr));
       cmp_children.emplace_back(ExprTransform(parse_result, rhs, nullptr));
       return std::make_unique<ComparisonExpression>(type, std::move(cmp_children));
     };
     std::vector<std::unique_ptr<AbstractExpression>> parts;
     parts.emplace_back(compare(negated ? ExpressionType::COMPARE_LESS_THAN
                                        : ExpressionType::COMPARE_GREATER_THAN_OR_EQUAL_TO,
-                               value->Copy(), static_cast<Node *>(linitial(bounds))));
+                               static_cast<Node *>(linitial(bounds))));
     parts.emplace_back(compare(negated ? ExpressionType::COMPARE_GREATER_THAN
                                        : ExpressionType::COMPARE_LESS_THAN_OR_EQUAL_TO,
-                               std::move(value), static_cast<Node *>(lsecond(bounds))));
+                               static_cast<Node *>(lsecond(bounds))));
     return std::make_unique<ConjunctionExpression>(negated ? ExpressionType::CONJUNCTION_OR
                                                            : ExpressionType::CONJUNCTION_AND,
                                                    std::move(parts));
@@ -507,26 +507,22 @@ std::unique_ptr<AbstractExpression> PostgresParser::CaseExprTransform(ParseResul
                                                                       CaseExpr *root) {
   if (root == nullptr) { return nullptr; }
 
-  auto arg_expr = ExprTransform(parse_result, reinterpret_cast<Node *>(root->arg), nullptr);
-
   std::vector<CaseExpression::WhenClause> clauses;
   for (int i = 0; i < list_length(root->args); i++) {
     auto *w = static_cast<CaseWhen *>(list_nth(root->args, i));
     auto when_expr = ExprTransform(parse_result, reinterpret_cast<Node *>(w->expr), nullptr);
     auto result_expr = ExprTransform(parse_result, reinterpret_cast<Node *>(w->result), nullptr);
 
-    if (arg_expr == nullptr) {
-      auto when_clause = CaseExpression::WhenClause{std::move(when_expr), std::move(result_expr)};
-      clauses.emplace_back(std::move(when_clause));
-    } else {
+    // CASE x WHEN 1 ... -> CASE WHEN x = 1 ... (x is transformed again for each WHEN)
+    if (root->arg != nullptr) {
       std::vector<std::unique_ptr<AbstractExpression>> children;
-      children.emplace_back(arg_expr->Copy());
+      children.emplace_back(
+          ExprTransform(parse_result, reinterpret_cast<Node *>(root->arg), nullptr));
       children.emplace_back(std::move(when_expr));
-      auto cmp_expr = std::make_unique<ComparisonExpression>(ExpressionType::COMPARE_EQUAL,
-                                                             std::move(children));
-      auto when_clause = CaseExpression::WhenClause{std::move(cmp_expr), std::move(result_expr)};
-      clauses.emplace_back(std::move(when_clause));
+      when_expr = std::make_unique<ComparisonExpression>(ExpressionType::COMPARE_EQUAL,
+                                                         std::move(children));
     }
+    clauses.emplace_back(CaseExpression::WhenClause{std::move(when_expr), std::move(result_expr)});
   }
 
   auto default_expr =

@@ -24,10 +24,12 @@ std::unique_ptr<AbstractExpression> SubqueryExpression::Copy() const {
   std::transform(with.cbegin(), with.cend(), std::back_inserter(with_copy),
                  [](const auto &w) { return w->Copy(); });
 
+  auto table =
+      subselect_->GetSelectTable() == nullptr ? nullptr : subselect_->GetSelectTable()->Copy();
   auto parser_select = std::make_unique<SelectStatement>(
-      std::move(select_columns), subselect_->IsSelectDistinct(),
-      subselect_->GetSelectTable()->Copy(), subselect_->GetSelectCondition(), std::move(group_by),
-      std::move(order_by), std::move(limit), std::move(with_copy));
+      std::move(select_columns), subselect_->IsSelectDistinct(), std::move(table),
+      subselect_->GetSelectCondition(), std::move(group_by), std::move(order_by), std::move(limit),
+      std::move(with_copy));
   auto expr = std::make_unique<SubqueryExpression>(std::move(parser_select));
   expr->SetKind(kind_);
   expr->SetMutableStateForCopy(*this);

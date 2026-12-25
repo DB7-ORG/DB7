@@ -22,9 +22,12 @@
 #include "parser/select_statement.hpp"
 #include "parser/table_ref.hpp"
 
-#include <algorithm>
-#include <cstdio>
 #include <fmt/format.h> // adjust to your vendored fmt path
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace db7::binder {
 BindNodeVisitor::BindNodeVisitor(const ManagedPointer<catalog::CatalogAccessor> catalog)
@@ -71,6 +74,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
   // FROM
   if (node->GetSelectTable() != nullptr) {
     node->GetSelectTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  } else {
   }
 
   // WHERE
@@ -178,10 +182,6 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
   BINDER_LOG_TRACE("Visiting ColumnValueExpression ...");
   SqlNodeVisitor::Visit(expr);
 
-  // Before checking with the schema, cache the desired type that expr should have.
-  auto desired_type =
-      sherpa_->GetDesiredType(expr.CastManagedPointerTo<parser::AbstractExpression>());
-
   // TODO(Ling): consider remove precondition check if the *_oid_ will never be initialized till
   // binder
   //  That is, the object would not be initialized using ColumnValueExpression(database_oid,
@@ -194,12 +194,6 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
     const Identifier &table_alias_name = table_alias.GetName();
     // Identifier compares case-insensitively, so the names need no lower-casing here.
     const Identifier &col_name = expr->GetColumnName();
-    if (table_alias.Empty() && col_name.empty() &&
-        expr->GetColumnOid() != catalog::INVALID_COLUMN_OID) {
-      throw BINDER_EXCEPTION(fmt::format("ORDER BY position \"{}\" is not in select list",
-                                         std::to_string(expr->GetColumnOid())),
-                             ErrorCode::ERRCODE_UNDEFINED_COLUMN);
-    }
 
     // Table name not specified in the expression. Loop through all the table in the binder context.
     if (table_alias.Empty()) {
@@ -235,32 +229,38 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
       }
     }
   }
-
-  // The schema is authoritative on what the type of this ColumnValueExpression should be, UNLESS
-  // some specific type was already requested.
-  desired_type =
-      desired_type.GetTypeId() == SqlTypeId::Invalid ? expr->GetReturnValueType() : desired_type;
-  sherpa_->SetDesiredType(expr.CastManagedPointerTo<parser::AbstractExpression>(), desired_type);
-  sherpa_->CheckDesiredType(expr.CastManagedPointerTo<parser::AbstractExpression>());
 }
 
 bool BindNodeVisitor::NeedsConversion(const SqlType &from, const SqlType &to) {
   if (from.id != to.id) return true;
   return to.id == SqlTypeId::Decimal && (from.precision != to.precision || from.scale != to.scale);
 }
+
 std::optional<SqlType>
 BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, size_t first,
                                size_t last) {
   const auto skip = [](ManagedPointer<parser::AbstractExpression> c) {
     return c->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY;
   };
+  // '18' and a text parameter have no fixed type yet: they take the type of the other operands.
+  const auto is_quoted = [](ManagedPointer<parser::AbstractExpression> c) {
+    return c->GetReturnValueType().id == SqlTypeId::Varchar &&
+           (c->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT ||
+            c->GetExpressionType() == parser::ExpressionType::VALUE_PARAMETER);
+  };
 
-  // 1. Fold the operand types into one target type, ignoring NULLs and subqueries.
+  // 1. Fold the operand types into one target type. NULLs, IN subqueries (both Invalid) and quoted
+  // constants don't take part.
   std::optional<SqlType> target;
+  bool has_quoted = false;
   for (size_t i = first; i < last; ++i) {
     const auto child = expr->GetChild(i);
     const SqlType t = child->GetReturnValueType();
     if (t.id == SqlTypeId::Invalid) continue;
+    if (is_quoted(child)) {
+      has_quoted = true;
+      continue;
+    }
     if (!target.has_value()) {
       target = t;
       continue;
@@ -273,9 +273,13 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
     }
     target = next;
   }
-  if (!target.has_value()) return std::nullopt; // all NULL
+  if (!target.has_value()) {
+    if (!has_quoted) return std::nullopt; // all NULL
+    target = SqlType(SqlTypeId::Varchar);
+  }
 
-  // 2. Convert every operand that isn't already the target type.
+  // 2. Convert every operand that isn't already the target type. Subqueries are left alone: a cast
+  // would copy the whole subquery.
   for (size_t i = first; i < last; ++i) {
     const auto child = expr->GetChild(i);
     if (skip(child)) continue;
@@ -283,18 +287,23 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
     const bool is_null = ct.id == SqlTypeId::Invalid;
     if (!is_null && !NeedsConversion(ct, *target)) continue;
 
-    SqlType to = *target;
-
     if (child->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT) {
       BinderUtil::CheckAndTryPromoteType(
-          child.CastManagedPointerTo<parser::ConstantValueExpression>(), to);
+          child.CastManagedPointerTo<parser::ConstantValueExpression>(), *target);
       continue;
     }
-    if (is_null) continue; // untyped non-constant (e.g. unbound parameter): leave it
+    if (is_quoted(child) ||
+        (is_null && child->GetExpressionType() == parser::ExpressionType::VALUE_PARAMETER)) {
+      // Visiting a parameter converts its value to the desired type.
+      sherpa_->SetDesiredType(child, *target);
+      child->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+      continue;
+    }
+    if (is_null) continue; // no type known, e.g. a CASE that returns columns
 
     std::vector<std::unique_ptr<parser::AbstractExpression>> cast_children;
     cast_children.emplace_back(child->Copy());
-    auto cast = std::make_unique<parser::TypeCastExpression>(to, std::move(cast_children));
+    auto cast = std::make_unique<parser::TypeCastExpression>(*target, std::move(cast_children));
     expr->SetChild(i, ManagedPointer<parser::AbstractExpression>(cast.get()));
   }
   return target;
@@ -329,7 +338,6 @@ void BindNodeVisitor::CheckInSubquery(ManagedPointer<parser::ComparisonExpressio
 void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
   BINDER_LOG_TRACE("Visiting ComparisonExpression ...");
   SqlNodeVisitor::Visit(expr);
-  sherpa_->CheckDesiredType(expr.CastManagedPointerTo<parser::AbstractExpression>());
 
   const auto rhs = expr->GetChild(1);
   if (expr->GetExpressionType() == parser::ExpressionType::COMPARE_IN &&
@@ -340,10 +348,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
     if (expr->GetChild(0)->GetExpressionType() == parser::ExpressionType::OPERATOR_ROW) return;
   }
 
-  sherpa_->SetDesiredTypePair(expr->GetChild(0), expr->GetChild(1));
+  UnifyOperands(expr.CastManagedPointerTo<parser::AbstractExpression>(), 0,
+                expr->GetChildrenSize());
 
-  // If any of the operands are typecasts, the typecast children should have been casted by now.
-  // Pull the children up.
+  // A cast of a constant was already done at bind time, so replace it with the constant. This comes
+  // after UnifyOperands, which must still see that '18'::text is text and not a quoted number.
   for (size_t i = 0; i < expr->GetChildrenSize(); ++i) {
     auto child = expr->GetChild(i);
     if (child->GetExpressionType() == parser::ExpressionType::OPERATOR_CAST &&
@@ -351,15 +360,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
       expr->SetChild(i, child->GetChild(0));
     }
   }
-
-  UnifyOperands(expr.CastManagedPointerTo<parser::AbstractExpression>(), 0,
-                expr->GetChildrenSize());
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::ConjunctionExpression> expr) {
   BINDER_LOG_TRACE("Visiting ConjunctionExpression ...");
   SqlNodeVisitor::Visit(expr);
-  sherpa_->CheckDesiredType(expr.CastManagedPointerTo<parser::AbstractExpression>());
   const char *op =
       expr->GetExpressionType() == parser::ExpressionType::CONJUNCTION_AND ? "AND" : "OR";
   for (const auto child : expr->GetChildren()) CoerceToBoolean(child, op);
@@ -436,9 +441,6 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ParameterValueExpression> exp
 void BindNodeVisitor::Visit(ManagedPointer<parser::StarExpression> expr) {
   BINDER_LOG_TRACE("Visiting StarExpression ...");
   SqlNodeVisitor::Visit(expr);
-  if (context_ == nullptr || !context_->HasTables()) {
-    throw BINDER_EXCEPTION("Invalid [Expression :: STAR].", ErrorCode::ERRCODE_SYNTAX_ERROR);
-  }
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::TableStarExpression> expr) {
@@ -480,13 +482,16 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TypeCastExpression> expr) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::GroupByDescription> node) {
   BINDER_LOG_TRACE("Visiting GroupByDescription ...");
   SqlNodeVisitor::Visit(node);
-  for (auto &col : node->GetColumns())
+  for (auto &col : node->GetColumns()) {
     col->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    col->DeriveDepth();
+    col->DeriveSubqueryFlag();
+  }
   if (node->GetHaving() != nullptr) {
     node->GetHaving()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    CoerceToBoolean(node->GetHaving(), "HAVING");
     node->GetHaving()->DeriveDepth();
     node->GetHaving()->DeriveSubqueryFlag();
-    CoerceToBoolean(node->GetHaving(), "HAVING");
   }
 }
 
@@ -498,9 +503,13 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::JoinDefinition> node) {
   node->GetRightTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   if (node->GetJoinCondition() != nullptr) {
     node->GetJoinCondition()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    CoerceToBoolean(node->GetJoinCondition(), "JOIN/ON");
+    if (parser::ExpressionUtil::ContainsAggregate(node->GetJoinCondition())) {
+      throw BINDER_EXCEPTION("aggregate functions are not allowed in JOIN conditions",
+                             ErrorCode::ERRCODE_GROUPING_ERROR);
+    }
     node->GetJoinCondition()->DeriveDepth();
     node->GetJoinCondition()->DeriveSubqueryFlag();
-    CoerceToBoolean(node->GetJoinCondition(), "JOIN/ON");
   }
 }
 
@@ -512,8 +521,12 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::LimitDescription> node) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::OrderByDescription> node) {
   BINDER_LOG_TRACE("Visiting OrderByDescription ...");
   SqlNodeVisitor::Visit(node);
-  for (auto &expr : node->GetOrderByExpressions())
-    if (expr != nullptr) expr->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  for (auto &expr : node->GetOrderByExpressions()) {
+    if (expr == nullptr) continue;
+    expr->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    expr->DeriveDepth();
+    expr->DeriveSubqueryFlag();
+  }
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::TableRef> node) {
@@ -529,13 +542,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TableRef> node) {
     }
 
     SetUniqueTableAlias(node);
-    // Save the previous context
-    auto pre_context = context_;
     node->GetSelect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-
-    // Restore the previous level context
-    // TODO(WAN): who exactly should save and restore contexts?
-    context_ = pre_context;
 
     if (!node->IsCte()) {
       context_->AddNestedTable(node->GetAlias().GetName(), node->GetSelect()->GetSelectColumns(),

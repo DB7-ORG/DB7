@@ -69,13 +69,13 @@ struct BoolVal : public Val {
  */
 struct Integer : public Val {
   /** The raw integer value. */
-  u64 val_;
+  i64 val_;
 
   /**
    * Construct a non-NULL integer with the given value.
    * @param val The value to set.
    */
-  explicit Integer(u64 val) noexcept : Val(false), val_(val) {}
+  explicit Integer(i64 val) noexcept : Val(false), val_(val) {}
 
   /**
    * @return A NULL integer.
