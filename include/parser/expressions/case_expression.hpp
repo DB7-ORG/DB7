@@ -138,6 +138,15 @@ public:
     return ManagedPointer(default_expr_);
   }
 
+  void SetWhenClauseResult(size_t index, std::unique_ptr<AbstractExpression> result) {
+    assert(index < when_clauses_.size() && "Index must be in bounds.");
+    when_clauses_[index].then_ = std::move(result);
+  }
+
+  void SetDefaultClause(std::unique_ptr<AbstractExpression> expr) {
+    default_expr_ = std::move(expr);
+  }
+
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override;
 
   /** @return expression serialized to json */

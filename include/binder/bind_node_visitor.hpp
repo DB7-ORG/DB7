@@ -2,6 +2,8 @@
 
 #include "binder/sql_node_visitor.hpp"
 #include "shared/types/sql_type_defs.hpp"
+
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -136,6 +138,12 @@ private:
 
   std::optional<SqlType> UnifyOperands(ManagedPointer<parser::AbstractExpression> expr,
                                        size_t first, size_t last);
+
+  // Called with the position of an operand and the cast that replaces it.
+  using ReplaceOperand = std::function<void(size_t, std::unique_ptr<parser::AbstractExpression>)>;
+  std::optional<SqlType>
+  UnifyTypes(const std::vector<ManagedPointer<parser::AbstractExpression>> &operands,
+             const ReplaceOperand &replace);
 
   bool NeedsConversion(const SqlType &from, const SqlType &to);
 

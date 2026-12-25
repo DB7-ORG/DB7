@@ -27,11 +27,11 @@ void OperatorExpression::DeriveReturnValueType() {
   case ExpressionType::OPERATOR_NOT: this->SetReturnValueType(SqlType(SqlTypeId::Boolean)); return;
   case ExpressionType::OPERATOR_IS_NULL:
   case ExpressionType::OPERATOR_IS_NOT_NULL:
-  case ExpressionType::OPERATOR_CONCAT:
-    this->SetReturnValueType(SqlType(SqlTypeId::Varchar));
-    return;
   case ExpressionType::OPERATOR_EXISTS:
     this->SetReturnValueType(SqlType(SqlTypeId::Boolean));
+    return;
+  case ExpressionType::OPERATOR_CONCAT:
+    this->SetReturnValueType(SqlType(SqlTypeId::Varchar));
     return;
   case ExpressionType::OPERATOR_NULL_IF: {
     // NULLIF(a, b) has a's type, and is NULL when a = b

@@ -58,8 +58,9 @@ std::unique_ptr<AbstractExpression> CaseExpression::Copy() const {
   for (const auto &clause : when_clauses_) {
     clauses.emplace_back(WhenClause{clause.condition_->Copy(), clause.then_->Copy()});
   }
-  auto expr = std::make_unique<CaseExpression>(GetReturnValueType(), std::move(clauses),
-                                               default_expr_->Copy());
+  auto expr =
+      std::make_unique<CaseExpression>(GetReturnValueType(), std::move(clauses),
+                                       default_expr_ == nullptr ? nullptr : default_expr_->Copy());
   expr->SetMutableStateForCopy(*this);
   return expr;
 }
@@ -71,7 +72,7 @@ nlohmann::json CaseExpression::ToJson() const {
     when_clauses_json.push_back(when_clause.ToJson());
   }
   j["when_clauses"] = when_clauses_json;
-  j["default_expr"] = default_expr_->ToJson();
+  j["default_expr"] = default_expr_ == nullptr ? nullptr : default_expr_->ToJson();
   return j;
 }
 

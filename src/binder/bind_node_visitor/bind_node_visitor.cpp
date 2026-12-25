@@ -192,16 +192,37 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::AggregateExpression> expr) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::CaseExpression> expr) {
   BINDER_LOG_TRACE("Visiting CaseExpression ...");
   SqlNodeVisitor::Visit(expr);
-  for (size_t i = 0; i < expr->GetWhenClauseSize(); ++i) {
-    expr->GetWhenClauseCondition(i)->Accept(
-        ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    expr->GetWhenClauseResult(i)->Accept(
-        ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  const auto visitor = ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>();
+
+  std::vector<ManagedPointer<parser::AbstractExpression>> results; // every THEN, then ELSE
+  const size_t when_count = expr->GetWhenClauseSize();
+  for (size_t i = 0; i < when_count; ++i) {
+    expr->GetWhenClauseCondition(i)->Accept(visitor);
     CoerceToBoolean(expr->GetWhenClauseCondition(i), "CASE/WHEN");
+    expr->GetWhenClauseResult(i)->Accept(visitor);
+    results.push_back(expr->GetWhenClauseResult(i));
   }
   if (expr->GetDefaultClause() != nullptr) {
-    expr->GetDefaultClause()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    expr->GetDefaultClause()->Accept(visitor);
+    results.push_back(expr->GetDefaultClause());
   }
+
+  auto type = UnifyTypes(results, [&](size_t i, std::unique_ptr<parser::AbstractExpression> cast) {
+    if (i < when_count) {
+      expr->SetWhenClauseResult(i, std::move(cast));
+    } else {
+      expr->SetDefaultClause(std::move(cast));
+    }
+  });
+  if (!type.has_value()) { // every result is NULL: text, like SELECT NULL
+    type = SqlType(SqlTypeId::Varchar);
+    for (const auto &result : results) {
+      if (result->GetExpressionType() != parser::ExpressionType::VALUE_CONSTANT) continue;
+      BinderUtil::CheckAndTryPromoteType(
+          result.CastManagedPointerTo<parser::ConstantValueExpression>(), *type);
+    }
+  }
+  expr->SetReturnValueType(*type);
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) {
@@ -262,9 +283,12 @@ bool BindNodeVisitor::NeedsConversion(const SqlType &from, const SqlType &to) {
   return to.id == SqlTypeId::Decimal && (from.precision != to.precision || from.scale != to.scale);
 }
 
+// Gives all operands one type, or throws if there is none that fits. Constants are converted here;
+// anything else is handed to replace() wrapped in a cast. Returns the type, or nullopt if every
+// operand is NULL.
 std::optional<SqlType>
-BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, size_t first,
-                               size_t last) {
+BindNodeVisitor::UnifyTypes(const std::vector<ManagedPointer<parser::AbstractExpression>> &operands,
+                            const ReplaceOperand &replace) {
   const auto skip = [](ManagedPointer<parser::AbstractExpression> c) {
     return c->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY;
   };
@@ -279,8 +303,8 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
   // constants don't take part.
   std::optional<SqlType> target;
   bool has_quoted = false;
-  for (size_t i = first; i < last; ++i) {
-    const auto child = expr->GetChild(i);
+  for (size_t i = 0; i < operands.size(); ++i) {
+    const auto child = operands[i];
     const SqlType t = child->GetReturnValueType();
     if (t.id == SqlTypeId::Invalid) continue;
     if (is_quoted(child)) {
@@ -306,8 +330,8 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
 
   // 2. Convert every operand that isn't already the target type. Subqueries are left alone: a cast
   // would copy the whole subquery.
-  for (size_t i = first; i < last; ++i) {
-    const auto child = expr->GetChild(i);
+  for (size_t i = 0; i < operands.size(); ++i) {
+    const auto child = operands[i];
     if (skip(child)) continue;
     const SqlType ct = child->GetReturnValueType();
     const bool is_null = ct.id == SqlTypeId::Invalid;
@@ -325,14 +349,23 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
       child->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
       continue;
     }
-    if (is_null) continue; // no type known, e.g. a CASE that returns columns
+    if (is_null) continue; // no type known: nothing to convert from
 
     std::vector<std::unique_ptr<parser::AbstractExpression>> cast_children;
     cast_children.emplace_back(child->Copy());
-    auto cast = std::make_unique<parser::TypeCastExpression>(*target, std::move(cast_children));
-    expr->SetChild(i, ManagedPointer<parser::AbstractExpression>(cast.get()));
+    replace(i, std::make_unique<parser::TypeCastExpression>(*target, std::move(cast_children)));
   }
   return target;
+}
+
+std::optional<SqlType>
+BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, size_t first,
+                               size_t last) {
+  std::vector<ManagedPointer<parser::AbstractExpression>> operands;
+  for (size_t i = first; i < last; ++i) operands.push_back(expr->GetChild(i));
+  return UnifyTypes(operands, [&](size_t i, std::unique_ptr<parser::AbstractExpression> cast) {
+    expr->SetChild(first + i, ManagedPointer<parser::AbstractExpression>(cast.get()));
+  });
 }
 
 void BindNodeVisitor::CheckInSubquery(ManagedPointer<parser::ComparisonExpression> expr) {
