@@ -46,6 +46,7 @@ void OperatorExpression::DeriveReturnValueType() {
   // NOT, IS [NOT] NULL and EXISTS are boolean; IS [NOT] NULL and EXISTS are
   // never NULL themselves
   switch (this->GetExpressionType()) {
+  case ExpressionType::OPERATOR_ROW: return;
   case ExpressionType::OPERATOR_NOT: this->SetReturnValueType(SqlType(SqlTypeId::Boolean)); return;
   case ExpressionType::OPERATOR_IS_NULL:
   case ExpressionType::OPERATOR_IS_NOT_NULL:

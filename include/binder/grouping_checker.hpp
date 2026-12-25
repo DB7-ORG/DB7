@@ -61,7 +61,16 @@ private:
         if (*expr == *key) return;
       }
     }
-    if (IsOurAggregate(expr, level)) return;
+    if (IsOurAggregate(expr, level)) {
+      // handles nested agregates count(count(*)) -> error
+      ForEachChild(expr, level, [&](const Expr child, const int l) {
+        if (HasAggregate(child, l)) {
+          throw BINDER_EXCEPTION("aggregate function calls cannot be nested",
+                                 ErrorCode::ERRCODE_GROUPING_ERROR);
+        }
+      });
+      return;
+    }
 
     if (is_column) {
       if (expr->GetDepth() != depth_) return; // belongs to an outer query or to a subquery

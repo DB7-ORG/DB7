@@ -1,12 +1,23 @@
-// Binder tests for SELECT: columns, WHERE, joins, GROUP BY, ORDER BY and subqueries.
+// Parser and binder tests for SELECT.
 //
-// Each case is one SQL statement and the expected outcome:
+// Most cases are one SQL statement and the expected outcome:
 //   valid = true   -> must bind without error
 //   valid = false  -> must fail, and the error message must contain `error`
 //                     ("" accepts any error, e.g. when the parser rejects it)
 //
-// Expected outcomes follow Postgres. Cases marked GAP follow Postgres but may
-// not be implemented yet, so they fail until you add them.
+// Suites, and what a failure in them means:
+//   Unsupported/   Postgres accepts these, db7 doesn't. They must give an error: accepting the
+//                  query and ignoring part of it would return wrong results. When you implement
+//                  a feature, move its case to one of the normal suites.
+//   Db7Choices/    db7 differs from Postgres on purpose.
+//   Gaps*/         Follows Postgres, but probably not implemented yet. Expected to fail for now.
+//                  When one passes, move it to a normal suite.
+//   *DeathTest     Runs each query in a child process, because these can hit an assert().
+//   the rest       Follows Postgres and should pass.
+//
+// The run without the known gaps:  --gtest_filter=-Gaps*
+//
+// Not covered: WITH (unsupported) and $1 parameters (Bind() below passes none).
 
 #include <gtest/gtest.h>
 
@@ -16,13 +27,20 @@
 #include "catalog/entries/schema_catalog_entry.hpp"
 #include "catalog/objects/column_list.hpp"
 #include "catalog/objects/create_table_info.hpp"
+#include "parser/expressions/case_expression.hpp"
+#include "parser/expressions/column_value_expression.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
+#include "parser/expressions/subquery_expression.hpp"
 #include "parser/parse_result.hpp"
 #include "parser/postgres_parser.hpp"
 #include "parser/select_statement.hpp"
+#include "parser/table_ref.hpp"
 #include "storage/storage_manager.hpp"
 #include "transaction/transaction_manager.hpp"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <ostream>
@@ -45,10 +63,24 @@ struct SelectCase {
   const char *error = ""; // for invalid cases: substring of the error message
 };
 
+// A query (or expression) and a text description of what it should turn into.
+struct TextCase {
+  const char *name;
+  const char *sql;
+  const char *expected;
+};
+
 // Makes gtest print the SQL instead of raw bytes when a case fails.
 void PrintTo(const SelectCase &c, std::ostream *os) { *os << c.sql; }
+void PrintTo(const TextCase &c, std::ostream *os) { *os << c.sql; }
 
-std::string CaseName(const ::testing::TestParamInfo<SelectCase> &info) { return info.param.name; }
+struct CaseNamer {
+  template <typename T>
+  std::string operator()(const ::testing::TestParamInfo<T> &info) const {
+    return info.param.name;
+  }
+};
+constexpr CaseNamer CaseName{};
 
 constexpr const char *kDataDir = ".data_binder_select_test";
 
@@ -59,25 +91,13 @@ constexpr const char *kDataDir = ".data_binder_select_test";
  *   orders (id INT, user_id INT, total INT, note TEXT)
  *
  * Both have a column called id, so an unqualified id is ambiguous in a join.
+ *
+ * The tables are created once per test suite, not once per test: that takes ~300 ms and there are
+ * hundreds of tests.
  */
 class BinderSelectFixture : public ::testing::Test {
-protected:
-  // Declaration order = construction order; destruction runs in reverse,
-  // so everything is destroyed before the storage it uses.
-  std::unique_ptr<storage::StorageManager> storage_;
-  std::unique_ptr<transaction::TimestampManager> timestamps_;
-  std::unique_ptr<shared::ObjectPool<shared::FixedBumpArena>> pool_;
-  std::unique_ptr<transaction::TransactionManager> txn_manager_;
-  std::unique_ptr<transaction::TransactionContext> txn_;
-  std::unique_ptr<catalog::DatabaseCatalog> catalog_;
-  catalog::SchemaCatalogEntry *schema_ = nullptr;
-  std::unique_ptr<catalog::CatalogAccessor> accessor_;
-
-  const SqlType kInt{SqlTypeId::Integer};
-  const SqlType kText{SqlTypeId::Varchar};
-  const SqlType kBool{SqlTypeId::Boolean};
-
-  void SetUp() override {
+public: // TEST_P needs SetUpTestSuite and TearDownTestSuite to be public
+  static void SetUpTestSuite() {
     std::filesystem::remove_all(kDataDir);
     storage_ = std::make_unique<storage::StorageManager>(kDataDir);
     timestamps_ = std::make_unique<transaction::TimestampManager>();
@@ -101,11 +121,14 @@ protected:
 
     accessor_ = std::make_unique<catalog::CatalogAccessor>(ManagedPointer(catalog_.get()), *txn_);
 
+    const SqlType kInt{SqlTypeId::Integer};
+    const SqlType kText{SqlTypeId::Varchar};
+    const SqlType kBool{SqlTypeId::Boolean};
     CreateTable("users", {{"id", kInt}, {"name", kText}, {"age", kInt}, {"active", kBool}});
     CreateTable("orders", {{"id", kInt}, {"user_id", kInt}, {"total", kInt}, {"note", kText}});
   }
 
-  void TearDown() override {
+  static void TearDownTestSuite() {
     accessor_.reset();
     catalog_.reset();
     txn_.reset();
@@ -117,8 +140,22 @@ protected:
     db7::shared::detail::ResetQueueId();
   }
 
-  void CreateTable(const std::string &name,
-                   const std::vector<std::pair<std::string, SqlType>> &columns) {
+protected:
+  void SetUp() override { ASSERT_TRUE(accessor_ != nullptr) << "SetUpTestSuite failed"; }
+
+  // TearDownTestSuite destroys these in reverse order, so everything is destroyed before the
+  // storage it uses.
+  inline static std::unique_ptr<storage::StorageManager> storage_;
+  inline static std::unique_ptr<transaction::TimestampManager> timestamps_;
+  inline static std::unique_ptr<shared::ObjectPool<shared::FixedBumpArena>> pool_;
+  inline static std::unique_ptr<transaction::TransactionManager> txn_manager_;
+  inline static std::unique_ptr<transaction::TransactionContext> txn_;
+  inline static std::unique_ptr<catalog::DatabaseCatalog> catalog_;
+  inline static catalog::SchemaCatalogEntry *schema_ = nullptr;
+  inline static std::unique_ptr<catalog::CatalogAccessor> accessor_;
+
+  static void CreateTable(const std::string &name,
+                          const std::vector<std::pair<std::string, SqlType>> &columns) {
     catalog::ColumnList list;
     for (const auto &[col, type] : columns) { list.AddColumn({Identifier(col), type}); }
 
@@ -128,7 +165,7 @@ protected:
   }
 
   /// Parses and binds one statement. Throws whatever the parser or binder throws.
-  std::unique_ptr<parser::ParseResult> Bind(const std::string &sql) {
+  static std::unique_ptr<parser::ParseResult> Bind(const std::string &sql) {
     auto result = parser::PostgresParser::BuildParseTree(sql);
     std::vector<parser::ConstantValueExpression> *params = nullptr;
     std::vector<SqlType> *param_types = nullptr;
@@ -145,7 +182,7 @@ protected:
   }
 
   /// Binding must fail, and the message must contain `needle` (empty: any error).
-  void ExpectBindError(const std::string &sql, const std::string &needle) {
+  static void ExpectBindError(const std::string &sql, const std::string &needle) {
     try {
       Bind(sql);
       ADD_FAILURE() << "expected an error, but this bound fine: " << sql;
@@ -181,27 +218,133 @@ const SelectCase kBasicCases[] = {
     {"SeveralColumns", "SELECT id, name, age FROM users", true},
     {"Star", "SELECT * FROM users", true},
     {"StarAndColumn", "SELECT *, id FROM users", true},
+    {"ColumnAndStar", "SELECT id, * FROM users", true},
+    {"StarTwice", "SELECT *, * FROM users", true},
     {"TableStar", "SELECT u.* FROM users u", true},
+    {"TableStarWithoutAlias", "SELECT users.* FROM users", true},
+    {"SameColumnTwice", "SELECT id, id FROM users", true},
+    {"SameAliasForTwoColumns", "SELECT id AS x, age AS x FROM users", true},
     {"QualifiedColumn", "SELECT users.id FROM users", true},
     {"QualifiedTable", "SELECT id FROM main.users", true},
+    {"QualifiedTableAndColumn", "SELECT users.id FROM main.users", true},
     {"DifferentCase", "SELECT ID FROM USERS", true},
+    {"AliasInDifferentCase", "SELECT U.Id FROM users u", true},
+    {"QuotedNames", "SELECT \"u\".\"id\" FROM \"users\" \"u\"", true},
     {"ColumnAlias", "SELECT id AS x FROM users", true},
+    {"ColumnAliasWithoutAs", "SELECT id x FROM users", true},
+    {"KeywordAsAlias", "SELECT id AS \"select\" FROM users", true},
     {"TableAlias", "SELECT u.id FROM users u", true},
+    {"TableAliasWithAs", "SELECT u.id FROM users AS u", true},
     {"Arithmetic", "SELECT age + 1 FROM users", true},
     {"Distinct", "SELECT DISTINCT age FROM users", true},
+    {"DistinctStar", "SELECT DISTINCT * FROM users", true},
+    {"SelectAll", "SELECT ALL age FROM users", true},
     {"ConstantWithoutTable", "SELECT 1", true},
     {"NullWithoutTable", "SELECT NULL", true},
+    {"ConstantWithTable", "SELECT 1 FROM users", true},
+    {"WhereWithoutTable", "SELECT 1 WHERE 1 = 1", true},
+    {"TableCommand", "TABLE users", true}, // short for SELECT * FROM users
+    {"TrailingSemicolon", "SELECT id FROM users;", true},
+    {"Comments", "SELECT /* a /* nested */ comment */ id -- another\nFROM users", true},
+    {"OddWhitespace", "\n\tSELECT\n id\t,name\r\nFROM\tusers\n", true},
 
     {"MissingTable", "SELECT id FROM nope", false, "does not exist"},
+    {"MissingSchema", "SELECT id FROM nope.users", false, ""},
     {"MissingColumn", "SELECT nope FROM users", false, "does not exist"},
+    {"MissingSecondColumn", "SELECT id, nope FROM users", false, "does not exist"},
+    {"MissingColumnInExpression", "SELECT 1 + (2 * nope) FROM users", false, "does not exist"},
     {"MissingQualifiedColumn", "SELECT u.nope FROM users u", false, "does not exist"},
     {"UnknownTableAlias", "SELECT x.id FROM users u", false, ""},
+    {"UnknownTableStar", "SELECT x.* FROM users u", false, ""},
     {"TableNameHiddenByAlias", "SELECT users.id FROM users u", false, ""},
+    {"TableStarHiddenByAlias", "SELECT users.* FROM users u", false, ""},
     {"ColumnWithoutTable", "SELECT id", false, "does not exist"},
+    {"QualifiedColumnWithoutTable", "SELECT users.id", false, ""},
     {"StarWithoutTable", "SELECT *", false, "SELECT * with no tables specified is not valid"},
+    {"TableStarWithoutTable", "SELECT users.*", false, ""},
     {"MissingFunction", "SELECT nope(id) FROM users", false, "does not exist"},
+    {"MissingAggregateSchema", "SELECT nope.count(*) FROM users", false, "does not exist"},
+    // an alias isn't visible to the other items of the same SELECT list
+    {"AliasUsedInSameList", "SELECT id AS x, x + 1 FROM users", false, "does not exist"},
 };
 INSTANTIATE_TEST_SUITE_P(Basic, BinderSelectTest, ::testing::ValuesIn(kBasicCases), CaseName);
+
+// Aliases that look like something else.
+const SelectCase kAliasCases[] = {
+    {"AliasEqualsItsColumn", "SELECT id.id FROM users id", true},
+    {"AliasEqualsAnotherColumn", "SELECT name.id FROM users name", true},
+    {"AliasEqualsOwnTable", "SELECT users.id FROM users AS users", true},
+    // orders is really users here, and the other way around
+    {"TablesSwapNames", "SELECT orders.name, users.total FROM users orders, orders users", true},
+    {"TablesSwapNamesWrongColumn", "SELECT orders.total FROM users orders, orders users", false,
+     "does not exist"},
+    {"AliasEqualsOtherTable", "SELECT orders.name FROM users orders", true},
+    {"AliasFreesTheTableName", "SELECT users.id, u.id FROM users u, users", true},
+    {"ColumnAliasEqualsOtherColumn", "SELECT name AS id FROM users WHERE id = 1", true},
+    {"ColumnAliasDoesNotChangeWhere", "SELECT id AS name FROM users WHERE name = 'Ana'", true},
+    // WHERE sees the table's name column (text), not the alias (int)
+    {"ColumnAliasDoesNotChangeWhereType", "SELECT id AS name FROM users WHERE name = age", false,
+     ""},
+    {"DerivedTableNamedLikeATable", "SELECT orders.x FROM (SELECT id AS x FROM users) orders",
+     true},
+    {"DerivedTableHidesARealTable", "SELECT orders.total FROM (SELECT id AS x FROM users) orders",
+     false, ""},
+};
+INSTANTIATE_TEST_SUITE_P(Aliases, BinderSelectTest, ::testing::ValuesIn(kAliasCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Constants and casts
+// -------------------------------------------------------------------------
+
+const SelectCase kConstantCases[] = {
+    {"Negative", "SELECT -5", true},
+    {"DoubleNegative", "SELECT - -5", true},
+    {"IntMax", "SELECT 2147483647", true},
+    {"IntMin", "SELECT -2147483648", true},
+    {"JustAboveInt", "SELECT 2147483648", true},
+    {"BigIntMax", "SELECT 9223372036854775807", true},
+    {"BigIntMin", "SELECT -9223372036854775808", true},
+    {"Decimal", "SELECT 1.5", true},
+    {"DecimalWithoutLeadingDigit", "SELECT .5", true},
+    {"DecimalWithoutTrailingDigit", "SELECT 5.", true},
+    {"Exponent", "SELECT 1e3, 1.5e-3", true},
+    {"Booleans", "SELECT TRUE, FALSE", true},
+    {"EmptyString", "SELECT ''", true},
+    {"StringWithQuote", "SELECT 'it''s'", true},
+    {"EscapeString", "SELECT E'a\\nb'", true},
+    {"DollarString", "SELECT $$it's$$", true},
+    {"AdjacentStrings", "SELECT 'a'\n'b'", true},
+    {"Unicode", "SELECT 'čćžšđ'", true},
+    {"StringLooksLikeSql", "SELECT 'x; DROP TABLE users; --'", true},
+    {"LongString", "SELECT 'aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeeffffffffff'", true},
+
+    {"CastColumn", "SELECT CAST(age AS bigint) FROM users", true},
+    {"CastColonSyntax", "SELECT age::bigint FROM users", true},
+    {"CastTwice", "SELECT age::bigint::int FROM users", true},
+    {"CastStringConstant", "SELECT '5'::int", true},
+    {"CastNegativeString", "SELECT '-5'::int", true},
+    {"CastTextColumn", "SELECT name::int FROM users", true},
+    {"CastIntToText", "SELECT age::text FROM users", true},
+    {"CastNull", "SELECT NULL::int", true},
+    {"CastDecimal", "SELECT 1::decimal(10, 2)", true},
+    {"CastDecimalWithoutScale", "SELECT 1::decimal(10)", true},
+    {"CastBoolean", "SELECT 'true'::boolean", true},
+    {"CastExpression", "SELECT (age + 1)::bigint FROM users", true},
+    {"CastSubquery", "SELECT (SELECT max(age) FROM users)::bigint", true},
+
+    {"CastBadInteger", "SELECT 'abc'::int", false, ""},
+    {"CastEmptyStringToInteger", "SELECT ''::int", false, ""},
+    {"CastDecimalStringToInteger", "SELECT '5.5'::int", false, ""},
+    {"CastTrailingGarbage", "SELECT '5x'::int", false, ""},
+    {"CastTooLargeForInteger", "SELECT '99999999999'::int", false, ""},
+    {"CastBadBoolean", "SELECT 'banana'::boolean", false, ""},
+    {"CastUnknownType", "SELECT 1::nope", false, ""},
+    {"CastMissingColumn", "SELECT nope::int FROM users", false, "does not exist"},
+    {"CastDecimalPrecisionZero", "SELECT 1::decimal(0)", false, "precision"},
+    {"CastDecimalPrecisionNegative", "SELECT 1::decimal(-1)", false, "precision"},
+};
+INSTANTIATE_TEST_SUITE_P(Constants, BinderSelectTest, ::testing::ValuesIn(kConstantCases),
+                         CaseName);
 
 // -------------------------------------------------------------------------
 // WHERE
@@ -209,22 +352,154 @@ INSTANTIATE_TEST_SUITE_P(Basic, BinderSelectTest, ::testing::ValuesIn(kBasicCase
 
 const SelectCase kWhereCases[] = {
     {"Comparison", "SELECT id FROM users WHERE age > 18", true},
+    {"ConstantOnTheLeft", "SELECT id FROM users WHERE 18 < age", true},
+    {"NotEqualBothSpellings", "SELECT id FROM users WHERE age <> 1 AND age != 2", true},
+    {"ColumnWithItself", "SELECT id FROM users WHERE age = age", true},
     {"AndOrNot", "SELECT id FROM users WHERE age > 18 AND (id = 1 OR NOT age = 20)", true},
     {"IsNull", "SELECT id FROM users WHERE name IS NULL", true},
+    {"IsNotNull", "SELECT id FROM users WHERE name IS NOT NULL", true},
+    {"ComparisonIsNull", "SELECT id FROM users WHERE (age > 5) IS NULL", true},
     {"BooleanColumn", "SELECT id FROM users WHERE active", true},
+    {"NotBooleanColumn", "SELECT id FROM users WHERE NOT active", true},
+    {"BooleanConstant", "SELECT id FROM users WHERE TRUE", true},
+    {"NullCondition", "SELECT id FROM users WHERE NULL", true},
+    {"NullInAnd", "SELECT id FROM users WHERE active AND NULL", true},
+    {"CompareBooleans", "SELECT id FROM users WHERE active = (age > 5)", true},
+    {"CompareTwoComparisons", "SELECT id FROM users WHERE (age > 5) = (id > 5)", true},
     {"Text", "SELECT id FROM users WHERE name = 'Ana'", true},
-    {"InList", "SELECT id FROM users WHERE id IN (1, 2, 3)", true},
-    {"Between", "SELECT id FROM users WHERE age BETWEEN 18 AND 30", true},
+    {"TextOrdering", "SELECT id FROM users WHERE name < 'M'", true},
+    {"EqualsNull", "SELECT id FROM users WHERE id = NULL", true},
+    {"NullEqualsNull", "SELECT id FROM users WHERE NULL = NULL", true},
     {"UnselectedColumn", "SELECT id FROM users WHERE name = 'Ana'", true},
+    {"IntWithDecimal", "SELECT id FROM users WHERE age > 17.5", true},
+    {"IntWithBigInt", "SELECT id FROM users WHERE age < 99999999999", true},
+
+    // a quoted constant takes the type of the other side
+    {"IntWithQuotedInt", "SELECT id FROM users WHERE age = '18'", true},
+    {"QuotedIntOnTheLeft", "SELECT id FROM users WHERE '18' = age", true},
+    {"BooleanWithQuotedBoolean", "SELECT id FROM users WHERE active = 'true'", true},
+    {"IntWithQuotedText", "SELECT id FROM users WHERE age = 'abc'", false, ""},
+    {"BooleanWithQuotedText", "SELECT id FROM users WHERE active = 'banana'", false, ""},
+
+    {"InList", "SELECT id FROM users WHERE id IN (1, 2, 3)", true},
+    {"InListOfOne", "SELECT id FROM users WHERE id IN (1)", true},
+    {"NotInList", "SELECT id FROM users WHERE id NOT IN (1, 2)", true},
+    {"InListWithNull", "SELECT id FROM users WHERE id IN (1, NULL)", true},
+    {"InListWithNullFirst", "SELECT id FROM users WHERE id IN (NULL, 1)", true},
+    {"InListOfColumns", "SELECT id FROM users WHERE 5 IN (id, age)", true},
+    {"InListOfExpressions", "SELECT id FROM users WHERE id IN (age, age + 1, 2 * 3)", true},
+    {"InListMixedNumbers", "SELECT id FROM users WHERE id IN (1, 2.5, 99999999999)", true},
+    {"InListText", "SELECT id FROM users WHERE name IN ('Ana', 'Marko')", true},
+    {"InListLastItemWrongType", "SELECT id FROM users WHERE id IN (1, 2, 'x')", false, ""},
+    {"InListTextWithInts", "SELECT id FROM users WHERE name IN (1, 2)", false, ""},
+    {"InListColumnOfWrongType", "SELECT id FROM users WHERE id IN (1, name)", false, ""},
+    {"InListMissingColumn", "SELECT id FROM users WHERE id IN (1, nope)", false, "does not exist"},
+
+    {"Between", "SELECT id FROM users WHERE age BETWEEN 18 AND 30", true},
+    {"NotBetween", "SELECT id FROM users WHERE age NOT BETWEEN 18 AND 30", true},
+    {"BetweenThenAnd", "SELECT id FROM users WHERE age BETWEEN 18 AND 30 AND active", true},
+    {"BetweenColumns", "SELECT id FROM users WHERE 5 BETWEEN id AND age", true},
+    {"BetweenExpression", "SELECT id FROM users WHERE age + 1 BETWEEN 1 AND id * 2", true},
+    {"BetweenQuotedInts", "SELECT id FROM users WHERE age BETWEEN '1' AND '5'", true},
+    {"BetweenText", "SELECT id FROM users WHERE name BETWEEN 'A' AND 'M'", true},
+    {"BetweenLowerWrongType", "SELECT id FROM users WHERE age BETWEEN 'x' AND 5", false, ""},
+    {"BetweenUpperWrongType", "SELECT id FROM users WHERE age BETWEEN 1 AND 'x'", false, ""},
+    {"BetweenTextAndInts", "SELECT id FROM users WHERE name BETWEEN 1 AND 2", false, ""},
+
+    {"Like", "SELECT id FROM users WHERE name LIKE 'A%'", true},
+    {"NotLike", "SELECT id FROM users WHERE name NOT LIKE '%a'", true},
+    {"LikeColumn", "SELECT id FROM users WHERE name LIKE name", true},
+    {"LikeNull", "SELECT id FROM users WHERE name LIKE NULL", true},
+    {"IntLike", "SELECT id FROM users WHERE age LIKE '1%'", false, ""},
+
+    {"IsDistinctFrom", "SELECT id FROM users WHERE age IS DISTINCT FROM id", true},
+    {"IsDistinctFromNull", "SELECT id FROM users WHERE age IS DISTINCT FROM NULL", true},
+    {"IsNotDistinctFrom", "SELECT id FROM users WHERE age IS NOT DISTINCT FROM id", true},
+    {"IsDistinctFromWrongType", "SELECT id FROM users WHERE age IS DISTINCT FROM name", false, ""},
 
     {"MissingColumn", "SELECT id FROM users WHERE nope = 1", false, "does not exist"},
+    {"MissingColumnDeep", "SELECT id FROM users WHERE id = 1 OR (id = 2 AND NOT (nope IS NULL))",
+     false, "does not exist"},
     // WHERE runs before SELECT, so it can't see a column alias
     {"SelectAlias", "SELECT id AS x FROM users WHERE x = 1", false, "does not exist"},
     {"IntIsNotACondition", "SELECT id FROM users WHERE age", false, ""},
+    {"IntConstantIsNotACondition", "SELECT id FROM users WHERE 1", false, ""},
+    {"TextIsNotACondition", "SELECT id FROM users WHERE name", false, ""},
+    {"ArithmeticIsNotACondition", "SELECT id FROM users WHERE age + 1", false, ""},
+    {"IntInAnd", "SELECT id FROM users WHERE active AND age", false, ""},
+    {"TextInOr", "SELECT id FROM users WHERE name OR active", false, ""},
     {"Aggregate", "SELECT id FROM users WHERE count(*) > 1", false, ""},
+    {"AggregateDeep", "SELECT id FROM users WHERE active OR (id = 1 AND age + max(age) > 5)", false,
+     ""},
+    {"AggregateWithGroupBy", "SELECT age FROM users WHERE count(*) > 1 GROUP BY age", false, ""},
     {"TextComparedToInt", "SELECT id FROM users WHERE name = age", false, ""},
+    {"TextComparedToIntConstant", "SELECT id FROM users WHERE name = 5", false, ""},
+    {"BooleanComparedToInt", "SELECT id FROM users WHERE active = 1", false, ""},
+    {"ComparisonComparedToInt", "SELECT id FROM users WHERE (age > 5) > 5", false, ""},
+    {"TextCastFixesTheType", "SELECT id FROM users WHERE name = age::text", true},
 };
 INSTANTIATE_TEST_SUITE_P(Where, BinderSelectTest, ::testing::ValuesIn(kWhereCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Operators, COALESCE, NULLIF and CASE
+// -------------------------------------------------------------------------
+
+const SelectCase kExpressionCases[] = {
+    {"AllArithmetic", "SELECT age + 1, age - 1, age * 2, age / 2, age % 2 FROM users", true},
+    {"IntAndDecimal", "SELECT age + 1.5 FROM users", true},
+    {"IntAndNull", "SELECT age + NULL FROM users", true},
+    {"NullAndInt", "SELECT NULL + age FROM users", true},
+    {"UnaryMinus", "SELECT -age, -(age + 1), - -age FROM users", true},
+    {"UnaryPlus", "SELECT +age FROM users", true},
+    {"DivideByZeroStillBinds", "SELECT age / 0 FROM users", true},
+    {"NestedParentheses", "SELECT ((((age)))) + ((1)) FROM users", true},
+    {"QualifiedOperator", "SELECT age OPERATOR(pg_catalog.+) 1 FROM users", true},
+    {"BooleanResult", "SELECT age > 18, active AND age = 1, NOT active FROM users", true},
+    {"IntPlusQuotedText", "SELECT age + 'x' FROM users", false, ""},
+    {"IntPlusText", "SELECT age + name FROM users", false, ""},
+
+    {"Coalesce", "SELECT COALESCE(name, 'none') FROM users", true},
+    {"CoalesceMany", "SELECT COALESCE(NULL, age, id, 0) FROM users", true},
+    {"CoalesceOne", "SELECT COALESCE(age) FROM users", true},
+    {"CoalesceAllNull", "SELECT COALESCE(NULL, NULL)", true},
+    {"CoalesceIntAndDecimal", "SELECT COALESCE(age, 1.5) FROM users", true},
+    {"CoalesceNested", "SELECT COALESCE(COALESCE(age, id), 0) + 1 FROM users", true},
+    {"CoalesceWrongType", "SELECT COALESCE(name, 5) FROM users", false, ""},
+    {"CoalesceLastWrongType", "SELECT COALESCE(age, id, name) FROM users", false, ""},
+
+    {"NullIf", "SELECT NULLIF(age, 0) FROM users", true},
+    {"NullIfText", "SELECT NULLIF(name, '') FROM users", true},
+    {"NullIfInArithmetic", "SELECT 10 / NULLIF(age, 0) FROM users", true},
+    {"NullIfWrongType", "SELECT NULLIF(name, 1) FROM users", false, ""},
+
+    {"Case", "SELECT CASE WHEN age > 18 THEN 'adult' ELSE 'child' END FROM users", true},
+    {"CaseWithoutElse", "SELECT CASE WHEN active THEN age END FROM users", true},
+    {"CaseWithSeveralBranches",
+     "SELECT CASE WHEN age < 1 THEN 1 WHEN age < 2 THEN 2 ELSE 3 END FROM users", true},
+    {"CaseWithValue", "SELECT CASE age WHEN 1 THEN 'a' WHEN 2 THEN 'b' ELSE 'c' END FROM users",
+     true},
+    {"CaseThenNull", "SELECT CASE WHEN active THEN NULL ELSE 1 END FROM users", true},
+    {"CaseWhenNull", "SELECT CASE WHEN NULL THEN 1 END", true},
+    {"CaseNested",
+     "SELECT CASE WHEN active THEN CASE WHEN age > 1 THEN 1 ELSE 2 END ELSE 3 END FROM users",
+     true},
+    {"CaseAsCondition", "SELECT id FROM users WHERE CASE WHEN active THEN TRUE ELSE FALSE END",
+     true},
+    {"CaseCompared", "SELECT id FROM users WHERE CASE WHEN active THEN 1 ELSE 2 END = 1", true},
+    {"CaseMissingColumnInWhen", "SELECT CASE WHEN nope THEN 1 END FROM users", false,
+     "does not exist"},
+    {"CaseMissingColumnInThen", "SELECT CASE WHEN active THEN nope END FROM users", false,
+     "does not exist"},
+    {"CaseMissingColumnInElse", "SELECT CASE WHEN active THEN 1 ELSE nope END FROM users", false,
+     "does not exist"},
+    {"CaseMissingValueColumn", "SELECT CASE nope WHEN 1 THEN 1 END FROM users", false,
+     "does not exist"},
+    {"CaseValueWrongType", "SELECT CASE age WHEN 'x' THEN 1 END FROM users", false, ""},
+    {"CaseSecondValueWrongType", "SELECT CASE name WHEN 'a' THEN 1 WHEN 2 THEN 2 END FROM users",
+     false, ""},
+};
+INSTANTIATE_TEST_SUITE_P(Expressions, BinderSelectTest, ::testing::ValuesIn(kExpressionCases),
+                         CaseName);
 
 // -------------------------------------------------------------------------
 // Joins
@@ -232,25 +507,76 @@ INSTANTIATE_TEST_SUITE_P(Where, BinderSelectTest, ::testing::ValuesIn(kWhereCase
 
 const SelectCase kJoinCases[] = {
     {"Inner", "SELECT u.name, o.total FROM users u JOIN orders o ON o.user_id = u.id", true},
+    {"InnerKeyword", "SELECT 1 FROM users u INNER JOIN orders o ON o.user_id = u.id", true},
     {"Left", "SELECT u.name, o.total FROM users u LEFT JOIN orders o ON o.user_id = u.id", true},
+    {"LeftOuter", "SELECT 1 FROM users u LEFT OUTER JOIN orders o ON o.user_id = u.id", true},
     {"Right", "SELECT u.name, o.total FROM users u RIGHT JOIN orders o ON o.user_id = u.id", true},
     {"Full", "SELECT u.name, o.total FROM users u FULL JOIN orders o ON o.user_id = u.id", true},
     {"CommaList", "SELECT u.name, o.total FROM users u, orders o WHERE o.user_id = u.id", true},
     {"ThreeTables",
      "SELECT a.name FROM users a JOIN orders o ON o.user_id = a.id JOIN users b ON b.id = o.id",
      true},
+    {"FiveTables",
+     "SELECT a.id, e.id FROM users a JOIN users b ON a.id = b.id JOIN users c ON b.id = c.id "
+     "LEFT JOIN orders d ON d.user_id = c.id JOIN orders e ON e.id = d.id",
+     true},
     {"SelfJoin", "SELECT a.name, b.name FROM users a JOIN users b ON a.id = b.id", true},
+    {"SelfJoinOneAlias", "SELECT users.id, b.id FROM users JOIN users b ON users.id = b.id", true},
     {"UniqueNameNeedsNoTable", "SELECT name, total FROM users u JOIN orders o ON user_id = u.id",
      true},
     {"Cross", "SELECT u.name, o.total FROM users u CROSS JOIN orders o", true},
+    {"CrossThenInner",
+     "SELECT 1 FROM users u CROSS JOIN orders o JOIN users b ON b.id = o.user_id AND b.id = u.id",
+     true},
+    {"CommaAndJoin", "SELECT 1 FROM users a, users u JOIN orders o ON o.user_id = u.id", true},
+    {"JoinInParentheses",
+     "SELECT u.id FROM users u JOIN (orders o JOIN users b ON b.id = o.user_id) ON o.id = u.id",
+     true},
+    {"OnConstant", "SELECT 1 FROM users u JOIN orders o ON TRUE", true},
+    {"OnNull", "SELECT 1 FROM users u JOIN orders o ON NULL", true},
+    {"OnSeveralConditions",
+     "SELECT 1 FROM users u JOIN orders o ON o.user_id = u.id AND (o.total > 5 OR u.active)", true},
+    {"OnOneTableOnly", "SELECT 1 FROM users u LEFT JOIN orders o ON u.active", true},
+    {"OnSubquery",
+     "SELECT 1 FROM users u JOIN orders o ON o.total = (SELECT max(total) FROM orders)", true},
+    {"OnCorrelatedSubquery",
+     "SELECT 1 FROM users u JOIN orders o "
+     "ON EXISTS (SELECT 1 FROM orders p WHERE p.user_id = u.id AND p.id = o.id)",
+     true},
+    {"OnInSubquery", "SELECT 1 FROM users u JOIN orders o ON u.id IN (SELECT user_id FROM orders)",
+     true},
+    {"StarOfOneSide", "SELECT o.* FROM users u JOIN orders o ON o.user_id = u.id", true},
+    {"AmbiguousColumnIsFineInStar", "SELECT * FROM users u JOIN orders o ON o.user_id = u.id",
+     true},
 
     {"AmbiguousColumn", "SELECT id FROM users u JOIN orders o ON o.user_id = u.id", false, ""},
+    {"AmbiguousInWhere", "SELECT 1 FROM users u, orders o WHERE id = 1", false, ""},
+    {"AmbiguousInOn", "SELECT 1 FROM users u JOIN orders o ON user_id = id", false, ""},
+    {"AmbiguousInGroupBy", "SELECT count(*) FROM users u, orders o GROUP BY id", false, ""},
+    {"AmbiguousInHaving", "SELECT count(*) FROM users u, orders o HAVING max(id) > 1", false, ""},
+    {"AmbiguousInOrderBy", "SELECT u.name FROM users u, orders o ORDER BY id", false, ""},
+    {"AmbiguousInAggregate", "SELECT max(id) FROM users u, orders o", false, ""},
+    {"AmbiguousInCase", "SELECT CASE WHEN id = 1 THEN 1 END FROM users, orders", false, ""},
+    {"AmbiguousInSelfJoin", "SELECT name FROM users a JOIN users b ON a.id = b.id", false, ""},
     {"SameAliasTwice", "SELECT 1 FROM users x, orders x", false, ""},
+    {"SameTableTwice", "SELECT 1 FROM users, users", false, ""},
+    {"SameTableTwiceInJoin", "SELECT 1 FROM users JOIN users ON TRUE", false, ""},
+    {"SameAliasFarApart",
+     "SELECT 1 FROM users x JOIN orders o ON o.user_id = x.id JOIN users x ON TRUE", false, ""},
+    {"AliasEqualsOtherTableName", "SELECT 1 FROM users orders, orders", false, ""},
     {"MissingColumnInOn", "SELECT 1 FROM users u JOIN orders o ON o.nope = u.id", false,
      "does not exist"},
+    {"MissingRightTable", "SELECT 1 FROM users u JOIN nope n ON n.id = u.id", false,
+     "does not exist"},
+    {"MissingLeftTable", "SELECT 1 FROM nope n JOIN users u ON n.id = u.id", false,
+     "does not exist"},
+    {"MissingTableInList", "SELECT 1 FROM users, orders, nope", false, "does not exist"},
+    {"OnWrongType", "SELECT 1 FROM users u JOIN orders o ON o.note = u.id", false, ""},
     // ON only sees the two tables it joins, not a later one
     {"OnReadsLaterTable", "SELECT 1 FROM users u JOIN orders o ON o.user_id = x.id, users x", false,
      ""},
+    {"OnReadsLaterJoin",
+     "SELECT 1 FROM users u JOIN orders o ON o.user_id = x.id JOIN users x ON TRUE", false, ""},
 };
 INSTANTIATE_TEST_SUITE_P(Joins, BinderSelectTest, ::testing::ValuesIn(kJoinCases), CaseName);
 
@@ -260,30 +586,207 @@ INSTANTIATE_TEST_SUITE_P(Joins, BinderSelectTest, ::testing::ValuesIn(kJoinCases
 
 const SelectCase kGroupByCases[] = {
     {"CountStar", "SELECT count(*) FROM users", true},
+    {"CountUppercase", "SELECT COUNT(*) FROM users", true},
+    {"CountQualified", "SELECT pg_catalog.count(*) FROM users", true},
+    {"CountConstant", "SELECT count(1), count(NULL) FROM users", true},
+    {"CountText", "SELECT count(name), count(active) FROM users", true},
+    {"CountWithoutTable", "SELECT count(*)", true},
     {"SeveralAggregates", "SELECT count(*), max(age), min(age), sum(age), avg(age) FROM users",
      true},
+    {"MaxOfText", "SELECT max(name), min(name) FROM users", true},
     {"AggregateInExpression", "SELECT max(age) + 1 FROM users", true},
+    {"AggregateOfExpression", "SELECT sum(age * 2 + id) FROM users", true},
+    {"AggregateOfCase", "SELECT sum(CASE WHEN active THEN 1 ELSE 0 END) FROM users", true},
+    {"AggregateInCase", "SELECT CASE WHEN count(*) > 0 THEN sum(age) ELSE 0 END FROM users", true},
+    {"AggregateInCoalesce", "SELECT COALESCE(sum(age), 0) FROM users", true},
+    {"TwoAggregatesInExpression", "SELECT sum(age) / count(*) FROM users", true},
     {"CountDistinct", "SELECT count(DISTINCT age) FROM users", true},
+    {"DistinctOfAggregate", "SELECT DISTINCT count(*) FROM users GROUP BY age", true},
     {"ConstantNextToAggregate", "SELECT 1, count(*) FROM users", true},
     {"GroupBy", "SELECT age, count(*) FROM users GROUP BY age", true},
     {"GroupByTwoColumns", "SELECT age, name, count(*) FROM users GROUP BY age, name", true},
+    {"GroupBySameColumnTwice", "SELECT age FROM users GROUP BY age, age", true},
     {"GroupByUnselectedColumn", "SELECT count(*) FROM users GROUP BY age", true},
+    {"GroupByWithoutAggregate", "SELECT age FROM users GROUP BY age", true},
+    {"GroupByEverythingThenStar", "SELECT * FROM users GROUP BY id, name, age, active", true},
+    {"KeyInsideAggregate", "SELECT age, sum(age) FROM users GROUP BY age", true},
+    {"KeyInExpression", "SELECT age * 2 + count(*) FROM users GROUP BY age", true},
+    {"KeyInCase", "SELECT CASE WHEN age > 1 THEN 'a' ELSE 'b' END FROM users GROUP BY age", true},
+
+    // the same column written in different ways is the same key
+    {"KeyQualifiedInSelect", "SELECT users.age FROM users GROUP BY age", true},
+    {"KeyQualifiedInGroupBy", "SELECT age FROM users GROUP BY users.age", true},
+    {"KeyInDifferentCase", "SELECT AGE FROM users GROUP BY age", true},
+    {"KeyWithAlias", "SELECT age AS x FROM users GROUP BY age", true},
+
+    {"GroupByExpression", "SELECT age + 1 FROM users GROUP BY age + 1", true},
+    {"GroupByExpressionInsideLargerOne", "SELECT (age + 1) * 2 FROM users GROUP BY age + 1", true},
+    {"GroupByCase",
+     "SELECT CASE WHEN age > 1 THEN 1 ELSE 2 END FROM users "
+     "GROUP BY CASE WHEN age > 1 THEN 1 ELSE 2 END",
+     true},
+    {"GroupByCast", "SELECT age::bigint FROM users GROUP BY age::bigint", true},
+    {"GroupByConstantExpression", "SELECT count(*) FROM users GROUP BY 1 + 1", true},
+
     {"Having", "SELECT age FROM users GROUP BY age HAVING count(*) > 1", true},
+    {"HavingKey", "SELECT age FROM users GROUP BY age HAVING age > 1", true},
+    {"HavingUnselectedAggregate", "SELECT age FROM users GROUP BY age HAVING max(name) = 'x'",
+     true},
     {"HavingWithoutGroupBy", "SELECT count(*) FROM users HAVING count(*) > 1", true},
+    {"HavingWithoutAggregate", "SELECT 1 FROM users HAVING TRUE", true},
+    {"WhereAndHaving",
+     "SELECT age, count(*) FROM users WHERE active GROUP BY age HAVING count(*) > 1 AND age > 5",
+     true},
+    {"GroupByInJoin",
+     "SELECT u.name, sum(o.total) FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.name",
+     true},
 
     {"MissingColumnInGroupBy", "SELECT count(*) FROM users GROUP BY nope", false, "does not exist"},
     {"MissingColumnInHaving", "SELECT age FROM users GROUP BY age HAVING nope > 1", false,
      "does not exist"},
-    // GAP: the binder doesn't check grouping yet
+    {"MissingColumnInAggregate", "SELECT max(nope) FROM users", false, "does not exist"},
+    // HAVING runs before SELECT too
+    {"SelectAliasInHaving", "SELECT count(*) AS n FROM users HAVING n > 1", false,
+     "does not exist"},
+
     {"UngroupedColumn", "SELECT name, count(*) FROM users", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedColumnAfterAggregate", "SELECT count(*), name FROM users", false,
      "must appear in the GROUP BY clause"},
     {"UngroupedColumnWithGroupBy", "SELECT name, count(*) FROM users GROUP BY age", false,
      "must appear in the GROUP BY clause"},
     {"UngroupedColumnInHaving", "SELECT count(*) FROM users HAVING age > 1", false,
      "must appear in the GROUP BY clause"},
+    {"UngroupedBecauseOfHaving", "SELECT age FROM users HAVING count(*) > 1", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedBecauseOfHavingTrue", "SELECT age FROM users HAVING TRUE", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedBecauseOfOrderBy", "SELECT age FROM users ORDER BY count(*)", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedInOrderBy", "SELECT age FROM users GROUP BY age ORDER BY id", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedInOrderByOfAggregate", "SELECT count(*) FROM users ORDER BY age", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedStar", "SELECT *, count(*) FROM users", false, "must appear in the GROUP BY clause"},
+    {"UngroupedStarWithGroupBy", "SELECT * FROM users GROUP BY id", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedInExpressionWithAggregate", "SELECT age + count(*) FROM users", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedNextToKeyInExpression", "SELECT age + id FROM users GROUP BY age", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedInCaseWhen", "SELECT CASE WHEN id > 1 THEN count(*) END FROM users", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedInCaseThen", "SELECT CASE WHEN count(*) > 1 THEN id END FROM users", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedInCaseElse", "SELECT CASE WHEN count(*) > 1 THEN 1 ELSE id END FROM users", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedInCast", "SELECT id::bigint, count(*) FROM users", false,
+     "must appear in the GROUP BY clause"},
+    {"UngroupedInInList", "SELECT count(*) FROM users HAVING 1 IN (2, age)", false,
+     "must appear in the GROUP BY clause"},
+    // grouping by an expression doesn't group its column
+    {"PartOfAKey", "SELECT age FROM users GROUP BY age + 1", false,
+     "must appear in the GROUP BY clause"},
+    {"KeyWithSwappedOperands", "SELECT 1 + age FROM users GROUP BY age + 1", false,
+     "must appear in the GROUP BY clause"},
+    {"KeyWithOtherConstant", "SELECT age + 2 FROM users GROUP BY age + 1", false,
+     "must appear in the GROUP BY clause"},
+    {"SameColumnNameOfAnotherTable",
+     "SELECT o.id FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.id", false,
+     "must appear in the GROUP BY clause"},
+    {"SameColumnOfAnotherAlias",
+     "SELECT b.age FROM users a JOIN users b ON a.id = b.id GROUP BY a.age", false,
+     "must appear in the GROUP BY clause"},
+
     {"NestedAggregate", "SELECT sum(count(*)) FROM users", false, "cannot be nested"},
+    {"NestedAggregateDeep", "SELECT sum(1 + 2 * max(age)) FROM users", false, "cannot be nested"},
+    {"NestedAggregateInCase", "SELECT sum(CASE WHEN active THEN max(age) END) FROM users", false,
+     "cannot be nested"},
+    {"NestedAggregateInHaving", "SELECT 1 FROM users HAVING max(min(age)) > 1", false,
+     "cannot be nested"},
+    {"NestedAggregateInOrderBy", "SELECT age FROM users GROUP BY age ORDER BY sum(max(id))", false,
+     "cannot be nested"},
+
+    {"AggregateWithoutArgument", "SELECT max() FROM users", false, ""},
+    {"CountWithoutArgument", "SELECT count() FROM users", false, ""},
+    {"AggregateWithTwoArguments", "SELECT max(age, id) FROM users", false, ""},
 };
 INSTANTIATE_TEST_SUITE_P(GroupBy, BinderSelectTest, ::testing::ValuesIn(kGroupByCases), CaseName);
+
+// An aggregate belongs to the query its deepest column comes from, not the one it's written in.
+const SelectCase kAggregateOwnerCases[] = {
+    {"SubqueryNextToColumn", "SELECT name, (SELECT count(*) FROM orders) FROM users", true},
+    {"CorrelatedSubqueryNextToColumn",
+     "SELECT u.name, (SELECT sum(o.total) FROM orders o WHERE o.user_id = u.id) FROM users u",
+     true},
+    // sum(u.age) belongs to the outer query and groups it
+    {"OuterAggregateInSubquery", "SELECT (SELECT sum(u.age)) FROM users u", true},
+    {"OuterAggregateGroupsOuterQuery", "SELECT u.name, (SELECT sum(u.age)) FROM users u", false,
+     "must appear in the GROUP BY clause"},
+    {"OuterAggregateWithGroupBy", "SELECT u.name, (SELECT sum(u.age)) FROM users u GROUP BY u.name",
+     true},
+    {"OuterAggregateWithInnerTable", "SELECT (SELECT max(u.age) FROM orders LIMIT 1) FROM users u",
+     true},
+    // one inner column is enough to make it an inner aggregate
+    {"MixedColumnsBelongInside",
+     "SELECT u.name, (SELECT sum(o.total + u.age) FROM orders o) FROM users u", true},
+    {"CountStarBelongsInside", "SELECT u.name, (SELECT count(*)) FROM users u", true},
+    {"CountConstantBelongsInside", "SELECT u.name, (SELECT count(1)) FROM users u", true},
+    {"TwoLevelsUp", "SELECT (SELECT (SELECT sum(u.age))) FROM users u", true},
+    {"TwoLevelsUpGroupsOuterQuery", "SELECT u.name, (SELECT (SELECT sum(u.age))) FROM users u",
+     false, "must appear in the GROUP BY clause"},
+
+    {"SubqueryUsesKey",
+     "SELECT u.age, (SELECT max(o.total) FROM orders o WHERE o.user_id = u.age) FROM users u "
+     "GROUP BY u.age",
+     true},
+    {"SubqueryUsesUngrouped",
+     "SELECT u.age, (SELECT max(o.total) FROM orders o WHERE o.user_id = u.id) FROM users u "
+     "GROUP BY u.age",
+     false, "subquery uses ungrouped column"},
+    {"SubqueryUsesUngroupedInSelect", "SELECT count(*), (SELECT u.age) FROM users u", false,
+     "subquery uses ungrouped column"},
+    {"SubqueryUsesUngroupedTwoLevelsDeep",
+     "SELECT count(*), (SELECT 1 WHERE EXISTS (SELECT 1 WHERE u.age = 1)) FROM users u", false,
+     "subquery uses ungrouped column"},
+    {"SubqueryUsesUngroupedInInnerAggregate",
+     "SELECT count(*), (SELECT sum(o.total + u.age) FROM orders o) FROM users u", false,
+     "subquery uses ungrouped column"},
+    {"SubqueryUsesUngroupedInFrom",
+     "SELECT count(*), (SELECT max(r.x) FROM (SELECT o.total + u.age AS x FROM orders o) r) "
+     "FROM users u",
+     false, "subquery uses ungrouped column"},
+    {"SubqueryUsesUngroupedInOn",
+     "SELECT count(*), (SELECT 1 FROM orders a JOIN orders b ON a.id = u.id LIMIT 1) FROM users u",
+     false, "subquery uses ungrouped column"},
+    {"HavingSubqueryUsesUngrouped",
+     "SELECT u.age FROM users u GROUP BY u.age "
+     "HAVING EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)",
+     false, "subquery uses ungrouped column"},
+    {"HavingSubqueryUsesKey",
+     "SELECT u.age FROM users u GROUP BY u.age "
+     "HAVING EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.age)",
+     true},
+    // a key that is an expression only matches outside subqueries
+    {"ExpressionKeyInsideSubquery", "SELECT (SELECT u.age + 1) FROM users u GROUP BY u.age + 1",
+     false, "subquery uses ungrouped column"},
+
+    {"AggregateOfSubquery", "SELECT sum((SELECT max(o.total) FROM orders o)) FROM users", true},
+    {"AggregateOfCorrelatedSubquery",
+     "SELECT sum((SELECT max(o.total) FROM orders o WHERE o.user_id = u.id)) FROM users u", true},
+    // both belong to the outer query, so they are nested
+    {"NestedThroughSubquery", "SELECT sum((SELECT sum(u.age))) FROM users u", false,
+     "cannot be nested"},
+    {"InnerQueryChecksItself",
+     "SELECT id FROM users WHERE EXISTS (SELECT note, count(*) FROM orders)", false,
+     "must appear in the GROUP BY clause"},
+    {"InnerQueryChecksItselfInFrom", "SELECT 1 FROM (SELECT note, count(*) FROM orders) r", false,
+     "must appear in the GROUP BY clause"},
+    {"OuterColumnIsAConstantInside",
+     "SELECT id FROM users u WHERE EXISTS (SELECT u.name, count(*) FROM orders)", true},
+};
+INSTANTIATE_TEST_SUITE_P(AggregateOwner, BinderSelectTest,
+                         ::testing::ValuesIn(kAggregateOwnerCases), CaseName);
 
 // -------------------------------------------------------------------------
 // ORDER BY, LIMIT and OFFSET
@@ -292,19 +795,53 @@ INSTANTIATE_TEST_SUITE_P(GroupBy, BinderSelectTest, ::testing::ValuesIn(kGroupBy
 const SelectCase kOrderByCases[] = {
     {"Column", "SELECT id, age FROM users ORDER BY age", true},
     {"Descending", "SELECT id FROM users ORDER BY id DESC", true},
+    {"SeveralColumns", "SELECT id FROM users ORDER BY age DESC, name ASC, id", true},
+    {"Qualified", "SELECT id FROM users ORDER BY users.id", true},
     {"Alias", "SELECT id AS x FROM users ORDER BY x", true},
+    {"AliasOfExpression", "SELECT age + 1 AS x FROM users ORDER BY x", true},
+    {"Expression", "SELECT id FROM users ORDER BY age * 2 + id", true},
+    {"Case", "SELECT id FROM users ORDER BY CASE WHEN active THEN 0 ELSE 1 END", true},
     {"Position", "SELECT id, age FROM users ORDER BY 2", true},
+    {"PositionOfStarColumn", "SELECT * FROM users ORDER BY 4", true},
+    {"PositionOfConstant", "SELECT 5 FROM users ORDER BY 1", true},
+    {"PositionTwice", "SELECT id FROM users ORDER BY 1, 1 DESC", true},
+    {"ConstantExpressionIsNotAPosition", "SELECT id FROM users ORDER BY 1 + 100", true},
     {"UnselectedColumn", "SELECT id FROM users ORDER BY age", true},
     {"Aggregate", "SELECT age FROM users GROUP BY age ORDER BY count(*)", true},
+    {"PositionOfAggregate", "SELECT age, count(*) FROM users GROUP BY age ORDER BY 2", true},
+    {"Subquery",
+     "SELECT id FROM users u ORDER BY (SELECT max(total) FROM orders o "
+     "WHERE o.user_id = u.id)",
+     true},
+    {"AliasInJoin", "SELECT u.id FROM users u JOIN orders o ON o.user_id = u.id ORDER BY id", true},
+    {"DistinctSelectedColumn", "SELECT DISTINCT age FROM users ORDER BY age", true},
+    {"DistinctPosition", "SELECT DISTINCT age, name FROM users ORDER BY 2", true},
+
     {"Limit", "SELECT id FROM users ORDER BY id LIMIT 5", true},
     {"LimitAndOffset", "SELECT id FROM users ORDER BY id LIMIT 5 OFFSET 2", true},
+    {"OffsetBeforeLimit", "SELECT id FROM users OFFSET 2 LIMIT 5", true},
     {"OffsetOnly", "SELECT id FROM users ORDER BY id OFFSET 2", true},
+    {"LimitZero", "SELECT id FROM users LIMIT 0", true},
+    {"LimitAll", "SELECT id FROM users LIMIT ALL", true},
+    {"LimitNull", "SELECT id FROM users LIMIT NULL OFFSET NULL", true},
+    {"LimitAboveInt", "SELECT id FROM users LIMIT 9999999999", true},
+    {"FetchFirst", "SELECT id FROM users FETCH FIRST 5 ROWS ONLY", true},
 
     {"MissingColumn", "SELECT id FROM users ORDER BY nope", false, "does not exist"},
+    {"MissingQualifiedColumn", "SELECT id FROM users ORDER BY users.nope", false, "does not exist"},
+    // a bare alias works, an expression with an alias doesn't
+    {"AliasInExpression", "SELECT id AS x FROM users ORDER BY x + 1", false, "does not exist"},
     {"PositionTooLarge", "SELECT id FROM users ORDER BY 2", false, "is not in select list"},
     {"PositionZero", "SELECT id FROM users ORDER BY 0", false, "is not in select list"},
+    {"PositionNegative", "SELECT id FROM users ORDER BY -1", false, "is not in select list"},
+    {"SecondPositionTooLarge", "SELECT id FROM users ORDER BY 1, 2", false,
+     "is not in select list"},
     {"PositionNotAnInteger", "SELECT id FROM users ORDER BY 1.5", false,
      "non-integer constant in ORDER BY"},
+    {"PositionIsText", "SELECT id FROM users ORDER BY 'id'", false,
+     "non-integer constant in ORDER BY"},
+    {"LimitText", "SELECT id FROM users LIMIT 'x'", false, ""},
+    {"LimitColumn", "SELECT id FROM users LIMIT age", false, ""},
 };
 INSTANTIATE_TEST_SUITE_P(OrderBy, BinderSelectTest, ::testing::ValuesIn(kOrderByCases), CaseName);
 
@@ -314,24 +851,112 @@ INSTANTIATE_TEST_SUITE_P(OrderBy, BinderSelectTest, ::testing::ValuesIn(kOrderBy
 
 const SelectCase kFromSubqueryCases[] = {
     {"Simple", "SELECT r.id FROM (SELECT id FROM users) r", true},
+    {"AliasWithAs", "SELECT r.id FROM (SELECT id FROM users) AS r", true},
+    {"UnqualifiedColumn", "SELECT id FROM (SELECT id FROM users) r", true},
     {"Star", "SELECT * FROM (SELECT id, age FROM users) r", true},
+    {"TableStar", "SELECT r.* FROM (SELECT * FROM users) r", true},
+    {"InnerTableStar", "SELECT r.name FROM (SELECT u.* FROM users u) r", true},
     {"ColumnAlias", "SELECT r.x FROM (SELECT id AS x FROM users) r", true},
+    {"ColumnAliasInDifferentCase", "SELECT R.X FROM (SELECT id AS x FROM users) r", true},
+    {"ExpressionColumn", "SELECT x FROM (SELECT age + 1 AS x FROM users) r WHERE x > 5", true},
+    {"ConstantColumn", "SELECT r.x FROM (SELECT 1 AS x) r", true},
+    {"NullColumn", "SELECT r.x FROM (SELECT NULL AS x) r", true},
     {"Aggregate", "SELECT r.n FROM (SELECT count(*) AS n FROM users) r", true},
+    {"AggregateOfAggregate",
+     "SELECT max(r.n) FROM (SELECT count(*) AS n FROM orders GROUP BY user_id) r", true},
+    {"GroupByDerivedColumn",
+     "SELECT r.n, count(*) FROM (SELECT count(*) AS n FROM orders GROUP BY user_id) r GROUP BY r.n",
+     true},
     {"Nested", "SELECT b.id FROM (SELECT a.id FROM (SELECT id FROM users) a) b", true},
+    {"NestedSameAlias", "SELECT r.id FROM (SELECT r.id FROM (SELECT id FROM users) r) r", true},
+    {"FourLevels",
+     "SELECT * FROM (SELECT * FROM (SELECT * FROM (SELECT * FROM users) a) b) c WHERE c.age > 1",
+     true},
     {"JoinedWithTable",
      "SELECT u.name, r.n FROM users u "
      "JOIN (SELECT user_id, count(*) AS n FROM orders GROUP BY user_id) r ON r.user_id = u.id",
      true},
+    {"TwoSubqueries",
+     "SELECT a.id, b.total FROM (SELECT id FROM users) a "
+     "JOIN (SELECT user_id, total FROM orders) b ON a.id = b.user_id",
+     true},
+    {"JoinInside",
+     "SELECT r.name, r.total FROM (SELECT u.name, o.total FROM users u "
+     "JOIN orders o ON o.user_id = u.id) r",
+     true},
+    {"OrderByAndLimitInside", "SELECT r.id FROM (SELECT id FROM users ORDER BY age LIMIT 1) r",
+     true},
+    {"DistinctInside", "SELECT r.age FROM (SELECT DISTINCT age FROM users) r", true},
+    {"SubqueryInParentheses", "SELECT r.id FROM ((SELECT id FROM users)) r", true},
+    // two columns called id are fine as long as nobody asks for r.id
+    {"DuplicateColumnNotUsed",
+     "SELECT r.total FROM (SELECT u.id, o.id, o.total FROM users u, orders o) r", true},
 
     {"NoAlias", "SELECT nope FROM (SELECT id FROM users)", false, ""},
     {"ColumnNotInSubquery", "SELECT r.age FROM (SELECT id FROM users) r", false, ""},
+    {"UnqualifiedColumnNotInSubquery", "SELECT age FROM (SELECT id FROM users) r", false,
+     "does not exist"},
     {"RenamedColumn", "SELECT r.id FROM (SELECT id AS x FROM users) r", false, ""},
-    // GAP: only a LATERAL subquery may read the tables before it
-    {"ReadsTableNextToIt",
-     "SELECT 1 FROM users u, (SELECT total FROM orders o WHERE o.user_id = u.id) r", false, ""},
+    {"InnerTableIsHidden", "SELECT users.id FROM (SELECT id FROM users) r", false, ""},
+    {"InnerAliasIsHidden", "SELECT u.id FROM (SELECT u.id FROM users u) r", false, ""},
+    {"MiddleLevelHidesColumn",
+     "SELECT b.age FROM (SELECT a.id FROM (SELECT id, age FROM users) a) b", false, ""},
+    {"MissingInnerColumn", "SELECT r.id FROM (SELECT id, nope FROM users) r", false,
+     "does not exist"},
+    {"MissingInnerTable", "SELECT r.id FROM (SELECT id FROM nope) r", false, "does not exist"},
+    {"AmbiguousBetweenSubqueries",
+     "SELECT id FROM (SELECT id FROM users) a, (SELECT id FROM orders) b", false, ""},
+    {"AmbiguousWithTable", "SELECT id FROM users, (SELECT id FROM orders) r", false, ""},
+    {"SameAliasAsTable", "SELECT 1 FROM users r, (SELECT 1 AS x) r", false, ""},
+    {"SameAliasTwice", "SELECT 1 FROM (SELECT 1 AS x) r, (SELECT 2 AS x) r", false, ""},
+    {"TypeComesFromSubquery", "SELECT 1 FROM (SELECT name AS x FROM users) r WHERE r.x = 5", false,
+     ""},
+    {"UngroupedDerivedColumn", "SELECT r.x, count(*) FROM (SELECT id AS x FROM users) r", false,
+     "must appear in the GROUP BY clause"},
 };
 INSTANTIATE_TEST_SUITE_P(FromSubquery, BinderSelectTest, ::testing::ValuesIn(kFromSubqueryCases),
                          CaseName);
+
+// A subquery in FROM that reads the tables before it.
+const SelectCase kLateralCases[] = {
+    {"Lateral",
+     "SELECT 1 FROM users u, LATERAL (SELECT total FROM orders o WHERE o.user_id = u.id) r", true},
+    {"JoinLateral",
+     "SELECT 1 FROM users u JOIN LATERAL (SELECT total FROM orders o WHERE o.user_id = u.id) r "
+     "ON TRUE",
+     true},
+    {"LeftJoinLateral",
+     "SELECT 1 FROM users u LEFT JOIN LATERAL "
+     "(SELECT total FROM orders o WHERE o.user_id = u.id ORDER BY total LIMIT 3) r ON TRUE",
+     true},
+    {"CrossJoinLateral", "SELECT r.x FROM users u CROSS JOIN LATERAL (SELECT u.age + 1 AS x) r",
+     true},
+    {"Chain",
+     "SELECT b.y FROM users u, LATERAL (SELECT u.age + 1 AS x) a, LATERAL (SELECT a.x + 1 AS y) b",
+     true},
+    {"UnqualifiedOuterColumn", "SELECT r.x FROM users, LATERAL (SELECT age + 1 AS x) r", true},
+    {"NestedLateral",
+     "SELECT 1 FROM users u, LATERAL (SELECT q.x FROM (SELECT o.id AS x FROM orders o "
+     "WHERE o.user_id = u.id) q) r",
+     true},
+    // u isn't next to r here, it comes from the query around both, so no LATERAL is needed
+    {"ReadsQueryAroundIt",
+     "SELECT id FROM users u WHERE EXISTS "
+     "(SELECT 1 FROM (SELECT total FROM orders o WHERE o.user_id = u.id) r)",
+     true},
+
+    {"ReadsLaterTable",
+     "SELECT 1 FROM LATERAL (SELECT total FROM orders o WHERE o.user_id = u.id) r, users u", false,
+     ""},
+    {"ReadsLaterJoin",
+     "SELECT 1 FROM LATERAL (SELECT total FROM orders o WHERE o.user_id = u.id) r "
+     "JOIN users u ON TRUE",
+     false, ""},
+    {"ReadsItself", "SELECT 1 FROM LATERAL (SELECT r.x AS x) r", false, ""},
+    {"MissingOuterColumn", "SELECT 1 FROM users u, LATERAL (SELECT u.nope) r", false,
+     "does not exist"},
+};
+INSTANTIATE_TEST_SUITE_P(Lateral, BinderSelectTest, ::testing::ValuesIn(kLateralCases), CaseName);
 
 // -------------------------------------------------------------------------
 // Subqueries in expressions
@@ -345,17 +970,88 @@ const SelectCase kSubqueryCases[] = {
      true},
     {"ExistsWithSeveralColumns", "SELECT id FROM users WHERE EXISTS (SELECT id, total FROM orders)",
      true},
+    {"ExistsStar", "SELECT id FROM users WHERE EXISTS (SELECT * FROM orders)", true},
+    {"ExistsNull", "SELECT id FROM users WHERE EXISTS (SELECT NULL)", true},
+    {"ExistsInSelectList", "SELECT EXISTS (SELECT 1 FROM orders) FROM users", true},
+    {"ExistsInOr",
+     "SELECT id FROM users u WHERE active OR EXISTS (SELECT 1 FROM orders o WHERE o.id = u.id)",
+     true},
+    {"ExistsCompared", "SELECT id FROM users WHERE EXISTS (SELECT 1 FROM orders) = active", true},
+
     {"In", "SELECT id FROM users WHERE id IN (SELECT user_id FROM orders)", true},
     {"NotIn", "SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM orders)", true},
+    {"NotAroundIn", "SELECT id FROM users WHERE NOT id IN (SELECT user_id FROM orders)", true},
+    {"EqualsAny", "SELECT id FROM users WHERE id = ANY (SELECT user_id FROM orders)", true},
+    {"EqualsSome", "SELECT id FROM users WHERE id = SOME (SELECT user_id FROM orders)", true},
+    {"InDoubleParentheses", "SELECT id FROM users WHERE id IN ((SELECT user_id FROM orders))",
+     true},
+    {"InInSelectList", "SELECT id IN (SELECT user_id FROM orders) FROM users", true},
+    {"InExpression", "SELECT id FROM users WHERE id + 1 IN (SELECT user_id * 2 FROM orders)", true},
+    {"InText", "SELECT id FROM users WHERE name IN (SELECT note FROM orders)", true},
+    {"InConstantLeft", "SELECT id FROM users WHERE 5 IN (SELECT user_id FROM orders)", true},
+    {"InNullLeft", "SELECT id FROM users WHERE NULL IN (SELECT user_id FROM orders)", true},
+    {"InCorrelated",
+     "SELECT id FROM users u WHERE id IN (SELECT user_id FROM orders o WHERE o.total > u.age)",
+     true},
+    {"InAggregate", "SELECT id FROM users WHERE id IN (SELECT max(user_id) FROM orders)", true},
+    {"InIntAndBigInt", "SELECT id FROM users WHERE id IN (SELECT total::bigint FROM orders)", true},
+    {"InStarOfOneColumn",
+     "SELECT id FROM users WHERE id IN (SELECT * FROM (SELECT user_id FROM orders) r)", true},
+    {"InInsideIn",
+     "SELECT id FROM users WHERE id IN (SELECT user_id FROM orders WHERE total IN "
+     "(SELECT age FROM users))",
+     true},
+    {"TwoInSubqueries",
+     "SELECT id FROM users WHERE id IN (SELECT user_id FROM orders) "
+     "AND age NOT IN (SELECT total FROM orders)",
+     true},
+    {"InListWithSubqueryItem", "SELECT id FROM users WHERE id IN ((SELECT 1), 2)", true},
+    {"InListWithTwoSubqueryItems",
+     "SELECT id FROM users WHERE id IN ((SELECT max(total) FROM orders), "
+     "(SELECT min(total) FROM orders))",
+     true},
+    // binding a subquery twice breaks this: ORDER BY 1 turns into ORDER BY 5, then "position 5"
+    {"InOrderByPositionOfConstant",
+     "SELECT id FROM users WHERE id IN (SELECT 5 FROM orders ORDER BY 1)", true},
+    {"InAndOrderByPositionOfConstant",
+     "SELECT id FROM users WHERE active AND age = (SELECT 5 FROM orders ORDER BY 1 LIMIT 1)", true},
+
     {"Scalar", "SELECT id FROM users WHERE age > (SELECT max(total) FROM orders)", true},
+    {"ScalarOnTheLeft", "SELECT id FROM users WHERE (SELECT max(total) FROM orders) > age", true},
     {"ScalarBothSides",
      "SELECT id FROM users WHERE (SELECT max(total) FROM orders) > (SELECT min(total) FROM orders)",
      true},
     {"ScalarInArithmetic", "SELECT id FROM users WHERE age > 2 * (SELECT max(total) FROM orders)",
      true},
+    {"ScalarNegated", "SELECT -(SELECT max(total) FROM orders)", true},
+    {"ScalarAsCondition", "SELECT id FROM users WHERE (SELECT active FROM users LIMIT 1)", true},
+    {"ScalarIsNull", "SELECT id FROM users WHERE (SELECT max(note) FROM orders) IS NULL", true},
+    {"ScalarBetween",
+     "SELECT id FROM users WHERE age BETWEEN (SELECT min(total) FROM orders) "
+     "AND (SELECT max(total) FROM orders)",
+     true},
+    {"ScalarInCoalesce",
+     "SELECT COALESCE((SELECT max(total) FROM orders o WHERE o.user_id = u.id), 0) FROM users u",
+     true},
+    {"ScalarInCase",
+     "SELECT CASE WHEN active THEN (SELECT max(total) FROM orders) ELSE 0 END FROM users", true},
+    {"ScalarInAggregate", "SELECT max(age + (SELECT max(total) FROM orders)) FROM users", true},
+    {"ScalarLeftOfIn",
+     "SELECT id FROM users WHERE (SELECT max(id) FROM users) IN (SELECT user_id FROM orders)",
+     true},
+    {"ScalarStarOfOneColumn", "SELECT (SELECT * FROM (SELECT 1 AS x) r)", true},
+    {"ScalarWithoutTable", "SELECT (SELECT 1) + (SELECT 2)", true},
+    {"ScalarNested", "SELECT (SELECT (SELECT (SELECT 1)))", true},
+    {"ScalarQuotedConstant", "SELECT id FROM users WHERE (SELECT max(total) FROM orders) = '5'",
+     true},
     {"InSelectList", "SELECT id, (SELECT max(total) FROM orders) AS m FROM users", true},
     {"InHaving",
      "SELECT age FROM users GROUP BY age HAVING count(*) > (SELECT count(*) FROM orders)", true},
+    {"InGroupBy",
+     "SELECT count(*) FROM users u GROUP BY (SELECT max(total) FROM orders o "
+     "WHERE o.user_id = u.id)",
+     true},
+
     {"TwoLevelsDeep",
      "SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE EXISTS "
      "(SELECT 1 FROM orders p WHERE p.user_id = u.id AND p.total > o.total))",
@@ -366,63 +1062,1191 @@ const SelectCase kSubqueryCases[] = {
     // both tables have an id: the inner one wins, so this isn't ambiguous
     {"InnerColumnHidesOuter",
      "SELECT id FROM users WHERE EXISTS (SELECT 1 FROM orders WHERE id = 1)", true},
+    {"InnerAliasHidesOuter",
+     "SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders u WHERE u.total = 1)", true},
+    // u is orders inside, and orders has no name
+    {"InnerAliasHidesOuterColumn",
+     "SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders u WHERE u.name = 'x')", false,
+     "does not exist"},
+    {"SameTableInsideAndOutside", "SELECT id FROM users WHERE age = (SELECT max(age) FROM users)",
+     true},
+    // a famous trap: users has no user_id, so the inner one is orders.user_id from outside
+    {"ForgottenColumnBindsOutside",
+     "SELECT user_id FROM orders WHERE user_id IN (SELECT user_id FROM users)", true},
+    {"SubqueryDoesNotLeakIntoNextOne",
+     "SELECT id FROM users WHERE EXISTS (SELECT 1 FROM orders o) "
+     "AND EXISTS (SELECT 1 FROM users v WHERE o.id = 1)",
+     false, ""},
 
     {"MissingInnerColumn", "SELECT id FROM users WHERE EXISTS (SELECT nope FROM orders)", false,
+     "does not exist"},
+    {"MissingInnerTable", "SELECT id FROM users WHERE EXISTS (SELECT 1 FROM nope)", false,
      "does not exist"},
     {"InnerTableUsedOutside",
      "SELECT o.id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)", false,
      ""},
-    // GAP: the binder doesn't check the number of columns yet
+    {"AmbiguousInside",
+     "SELECT id FROM users WHERE EXISTS (SELECT 1 FROM orders a, orders b WHERE total = 1)", false,
+     ""},
+    {"AmbiguousOutside",
+     "SELECT 1 FROM users a, users b WHERE EXISTS (SELECT 1 FROM orders WHERE age = 1)", false, ""},
+    {"StarWithoutTableInside", "SELECT id FROM users WHERE EXISTS (SELECT *)", false,
+     "SELECT * with no tables specified is not valid"},
+
     {"ScalarWithTwoColumns", "SELECT id FROM users WHERE age > (SELECT id, total FROM orders)",
      false, "must return only one column"},
+    {"ScalarWithTwoColumnsInSelectList", "SELECT (SELECT id, total FROM orders) FROM users", false,
+     "must return only one column"},
+    // * is one item before binding and four columns after it
+    {"ScalarStar", "SELECT id FROM users WHERE age = (SELECT * FROM orders)", false,
+     "must return only one column"},
+    {"ScalarWithTwoColumnsInInList",
+     "SELECT id FROM users WHERE id IN (1, (SELECT id, total FROM orders))", false,
+     "must return only one column"},
+    {"ScalarWithTwoColumnsLeftOfIn",
+     "SELECT id FROM users WHERE (SELECT id, total FROM orders) IN (SELECT id FROM orders)", false,
+     "must return only one column"},
+    {"ScalarWithTwoColumnsBothSides",
+     "SELECT id FROM users WHERE (SELECT id, total FROM orders) IN (SELECT id, total FROM orders)",
+     false, "must return only one column"},
+    {"ScalarWithTwoColumnsInCase",
+     "SELECT CASE WHEN active THEN (SELECT id, total FROM orders) END FROM users", false,
+     "must return only one column"},
     {"InWithTwoColumns", "SELECT id FROM users WHERE id IN (SELECT id, total FROM orders)", false,
      "too many columns"},
+    {"InStar", "SELECT id FROM users WHERE id IN (SELECT * FROM orders)", false,
+     "too many columns"},
+    {"NotInWithTwoColumns", "SELECT id FROM users WHERE id NOT IN (SELECT id, total FROM orders)",
+     false, "too many columns"},
+
+    {"InWrongType", "SELECT id FROM users WHERE id IN (SELECT note FROM orders)", false,
+     "cannot compare"},
+    {"NotInWrongType", "SELECT id FROM users WHERE id NOT IN (SELECT note FROM orders)", false,
+     "cannot compare"},
+    // IN binds tighter than >, so this is id > (1 IN (...)): an int and a boolean
+    {"InBeforeComparison", "SELECT id FROM users WHERE id > 1 IN (SELECT total FROM orders)", false,
+     ""},
+    {"ScalarWrongType", "SELECT id FROM users WHERE age = (SELECT max(note) FROM orders)", false,
+     ""},
+    {"ScalarWrongTypeOnTheLeft", "SELECT id FROM users WHERE (SELECT max(note) FROM orders) = age",
+     false, ""},
+    {"ScalarWrongTypeInArithmetic", "SELECT 1 + (SELECT max(note) FROM orders)", false, ""},
+    {"ScalarWrongTypeInCoalesce", "SELECT COALESCE(age, (SELECT max(note) FROM orders)) FROM users",
+     false, ""},
+    {"ScalarIntAsCondition", "SELECT id FROM users WHERE (SELECT max(total) FROM orders)", false,
+     ""},
 };
 INSTANTIATE_TEST_SUITE_P(Subqueries, BinderSelectTest, ::testing::ValuesIn(kSubqueryCases),
                          CaseName);
 
+// (a, b) IN (SELECT ...)
+const SelectCase kRowCases[] = {
+    {"Row", "SELECT id FROM users WHERE (id, age) IN (SELECT user_id, total FROM orders)", true},
+    {"RowKeyword", "SELECT id FROM users WHERE ROW(id, age) IN (SELECT user_id, total FROM orders)",
+     true},
+    {"RowOfOne", "SELECT id FROM users WHERE ROW(id) IN (SELECT user_id FROM orders)", true},
+    {"ParenthesesAreNotARow", "SELECT id FROM users WHERE (id) IN (SELECT user_id FROM orders)",
+     true},
+    {"NotIn", "SELECT id FROM users WHERE (id, age) NOT IN (SELECT user_id, total FROM orders)",
+     true},
+    {"EqualsAny", "SELECT id FROM users WHERE (id, age) = ANY (SELECT user_id, total FROM orders)",
+     true},
+    // the fields of a row don't need one common type
+    {"MixedTypes", "SELECT id FROM users WHERE (id, name) IN (SELECT user_id, note FROM orders)",
+     true},
+    {"MixedTypesWithBoolean",
+     "SELECT 1 FROM users WHERE (id, name, active) IN (SELECT id, name, active FROM users)", true},
+    {"IntAndBigInt",
+     "SELECT id FROM users WHERE (id, age) IN (SELECT user_id::bigint, total FROM orders)", true},
+    {"NullField", "SELECT id FROM users WHERE (id, NULL) IN (SELECT user_id, total FROM orders)",
+     true},
+    {"ConstantField", "SELECT id FROM users WHERE (id, 5) IN (SELECT user_id, total FROM orders)",
+     true},
+    {"ExpressionFields",
+     "SELECT id FROM users WHERE (id + 1, age * 2) IN (SELECT user_id, total FROM orders)", true},
+    {"SubqueryField",
+     "SELECT id FROM users WHERE (id, (SELECT max(total) FROM orders)) IN "
+     "(SELECT user_id, total FROM orders)",
+     true},
+    {"Star",
+     "SELECT id FROM users WHERE (id, age) IN (SELECT * FROM (SELECT user_id, total FROM orders) "
+     "r)",
+     true},
+    {"Correlated",
+     "SELECT id FROM users u WHERE (id, age) IN "
+     "(SELECT user_id, total FROM orders o WHERE o.note = u.name)",
+     true},
+    {"InSelectList", "SELECT (id, age) IN (SELECT user_id, total FROM orders) FROM users", true},
+    {"InAnd",
+     "SELECT id FROM users WHERE active AND (id, name) IN (SELECT user_id, note FROM orders)",
+     true},
+    {"InOn",
+     "SELECT 1 FROM users u JOIN orders o ON (u.id, o.total) IN (SELECT user_id, total FROM "
+     "orders)",
+     true},
+    {"InHaving",
+     "SELECT age FROM users GROUP BY age "
+     "HAVING (age, count(*)) IN (SELECT user_id, total FROM orders)",
+     true},
+
+    {"TooFew", "SELECT id FROM users WHERE (id, age) IN (SELECT user_id FROM orders)", false,
+     "too few columns"},
+    {"TooMany", "SELECT id FROM users WHERE (id, age) IN (SELECT id, user_id, total FROM orders)",
+     false, "too many columns"},
+    {"StarTooMany", "SELECT id FROM users WHERE (id, age) IN (SELECT * FROM orders)", false,
+     "too many columns"},
+    {"RowOfOneTooMany", "SELECT id FROM users WHERE ROW(id) IN (SELECT user_id, total FROM orders)",
+     false, "too many columns"},
+    {"FirstFieldWrongType",
+     "SELECT id FROM users WHERE (name, age) IN (SELECT user_id, total FROM orders)", false,
+     "cannot compare"},
+    {"LastFieldWrongType",
+     "SELECT id FROM users WHERE (id, name) IN (SELECT user_id, total FROM orders)", false,
+     "cannot compare"},
+    {"FieldsInWrongOrder",
+     "SELECT id FROM users WHERE (id, name) IN (SELECT note, user_id FROM orders)", false,
+     "cannot compare"},
+    {"MissingColumnInRow",
+     "SELECT id FROM users WHERE (id, nope) IN (SELECT user_id, total FROM orders)", false,
+     "does not exist"},
+    {"UngroupedColumnInRow",
+     "SELECT age FROM users GROUP BY age HAVING (age, id) IN (SELECT user_id, total FROM orders)",
+     false, "must appear in the GROUP BY clause"},
+    {"SubqueryFieldWithTwoColumns",
+     "SELECT id FROM users WHERE (id, (SELECT id, total FROM orders)) IN "
+     "(SELECT user_id, total FROM orders)",
+     false, "must return only one column"},
+};
+INSTANTIATE_TEST_SUITE_P(Rows, BinderSelectTest, ::testing::ValuesIn(kRowCases), CaseName);
+
 // -------------------------------------------------------------------------
-// What the binder fills in
+// Unsupported: valid in Postgres, must be an error here
 // -------------------------------------------------------------------------
 
-TEST_F(BinderSelectFixture, StarBecomesOneColumnEach) {
-  const auto result = Bind("SELECT * FROM users");
-  const auto &columns = GetSelect(result)->GetSelectColumns();
-  ASSERT_EQ(columns.size(), 4u);
-  EXPECT_EQ(columns[0]->GetReturnValueType().GetTypeId(), SqlTypeId::Integer);
-  EXPECT_EQ(columns[1]->GetReturnValueType().GetTypeId(), SqlTypeId::Varchar);
-  EXPECT_EQ(columns[2]->GetReturnValueType().GetTypeId(), SqlTypeId::Integer);
-  EXPECT_EQ(columns[3]->GetReturnValueType().GetTypeId(), SqlTypeId::Boolean);
+const SelectCase kUnsupportedCases[] = {
+    {"Union", "SELECT id FROM users UNION SELECT id FROM orders", false,
+     "unsupported set operation"},
+    {"UnionAll", "SELECT id FROM users UNION ALL SELECT id FROM orders", false,
+     "unsupported set operation"},
+    {"Intersect", "SELECT id FROM users INTERSECT SELECT id FROM orders", false,
+     "unsupported set operation"},
+    {"Except", "SELECT id FROM users EXCEPT SELECT id FROM orders", false,
+     "unsupported set operation"},
+    {"UnionInSubquery",
+     "SELECT id FROM users WHERE id IN (SELECT id FROM users UNION SELECT id FROM orders)", false,
+     "unsupported set operation"},
+    {"UnionInFrom", "SELECT * FROM (SELECT id FROM users UNION SELECT id FROM orders) r", false,
+     "unsupported set operation"},
+    {"Values", "VALUES (1, 2), (3, 4)", false, ""},
+    {"ValuesInFrom", "SELECT * FROM (VALUES (1, 2), (3, 4)) r", false, ""},
+    {"InValues", "SELECT id FROM users WHERE id IN (VALUES (1), (2))", false, ""},
+    {"NoColumns", "SELECT FROM users", false, ""},
+    {"ExistsNoColumns", "SELECT id FROM users WHERE EXISTS (SELECT FROM orders)", false, ""},
+    {"DistinctOn", "SELECT DISTINCT ON (age) id FROM users", false, "DISTINCT ON is not supported"},
+
+    {"NaturalJoin", "SELECT 1 FROM users NATURAL JOIN orders", false,
+     "NATURAL JOIN is not supported"},
+    {"JoinUsing", "SELECT 1 FROM users JOIN orders USING (id)", false, "USING is not supported"},
+    {"FunctionInFrom", "SELECT * FROM generate_series(1, 3)", false, "FROM item type"},
+    {"TableSample", "SELECT id FROM users TABLESAMPLE SYSTEM (10)", false, "FROM item type"},
+    {"JoinAlias", "SELECT j.total FROM (users u JOIN orders o ON TRUE) AS j", false, ""},
+
+    {"GreaterThanAny", "SELECT id FROM users WHERE id > ANY (SELECT total FROM orders)", false,
+     "only IN and = ANY are supported"},
+    {"NotEqualAny", "SELECT id FROM users WHERE id <> ANY (SELECT total FROM orders)", false,
+     "only IN and = ANY are supported"},
+    {"EqualsAll", "SELECT id FROM users WHERE id = ALL (SELECT total FROM orders)", false,
+     "unsupported sublink type"},
+    {"NotEqualAll", "SELECT id FROM users WHERE id <> ALL (SELECT total FROM orders)", false,
+     "unsupported sublink type"},
+    {"ArraySubquery", "SELECT ARRAY(SELECT id FROM users)", false, "unsupported sublink type"},
+    {"AnyArray", "SELECT id FROM users WHERE id = ANY ('{1,2}')", false, "A_Expr kind"},
+
+    // rows anywhere except left of IN (SELECT ...)
+    {"RowInList", "SELECT id FROM users WHERE (id, age) IN ((1, 2), (3, 4))", false, ""},
+    {"RowEquals", "SELECT id FROM users WHERE (id, age) = (1, 2)", false, ""},
+    {"RowLess", "SELECT id FROM users WHERE (id, age) < (1, 2)", false, ""},
+    {"RowEqualsSubquery",
+     "SELECT id FROM users WHERE (id, age) = (SELECT user_id, total FROM orders)", false, ""},
+    {"RowIsNull", "SELECT id FROM users WHERE (id, age) IS NULL", false, ""},
+    {"RowInSelectList", "SELECT (id, age) FROM users", false, ""},
+    {"RowInCount", "SELECT count(DISTINCT (id, age)) FROM users", false, ""},
+    {"RowInGroupBy", "SELECT id, age FROM users GROUP BY (id, age)", false, ""},
+    {"RowInOrderBy", "SELECT id FROM users ORDER BY (id, age)", false, ""},
+    {"WholeTableAsRow", "SELECT users FROM users", false, ""},
+
+    {"GroupingSets", "SELECT age FROM users GROUP BY GROUPING SETS ((age), ())", false, ""},
+    {"Rollup", "SELECT age FROM users GROUP BY ROLLUP (age)", false, ""},
+    {"Cube", "SELECT age FROM users GROUP BY CUBE (age)", false, ""},
+    {"EmptyGroupBy", "SELECT count(*) FROM users GROUP BY ()", false, ""},
+
+    {"LimitExpression", "SELECT id FROM users LIMIT 1 + 1", false,
+     "LIMIT/OFFSET must be an integer constant"},
+    {"LimitSubquery", "SELECT id FROM users LIMIT (SELECT 1)", false,
+     "LIMIT/OFFSET must be an integer constant"},
+    {"OrderByUsing", "SELECT id FROM users ORDER BY id USING <", false, "sort direction"},
+
+    {"IsTrue", "SELECT id FROM users WHERE active IS TRUE", false, ""},
+    {"IsNotFalse", "SELECT id FROM users WHERE active IS NOT FALSE", false, ""},
+    {"IsUnknown", "SELECT id FROM users WHERE active IS UNKNOWN", false, ""},
+    {"ILike", "SELECT id FROM users WHERE name ILIKE 'a%'", false, "A_Expr kind"},
+    {"SimilarTo", "SELECT id FROM users WHERE name SIMILAR TO 'a%'", false, "A_Expr kind"},
+    {"LikeEscape", "SELECT id FROM users WHERE name LIKE 'a!%' ESCAPE '!'", false, ""},
+    {"BetweenSymmetric", "SELECT id FROM users WHERE age BETWEEN SYMMETRIC 5 AND 1", false,
+     "A_Expr kind"},
+    {"Power", "SELECT age ^ 2 FROM users", false, ""},
+    {"BitwiseAnd", "SELECT age & 1 FROM users", false, ""},
+    {"PrefixAbsolute", "SELECT @ age FROM users", false, "prefix operator"},
+    {"RegexMatch", "SELECT id FROM users WHERE name ~ '^A'", false, ""},
+    {"Greatest", "SELECT GREATEST(id, age) FROM users", false, ""},
+    {"Array", "SELECT ARRAY[1, 2]", false, ""},
+    {"Subscript", "SELECT (ARRAY[1, 2])[1]", false, ""},
+    {"Collate", "SELECT name COLLATE \"C\" FROM users", false, ""},
+    {"CurrentDate", "SELECT CURRENT_DATE", false, ""},
+    {"BuiltInFunction", "SELECT lower(name) FROM users", false, "does not exist"},
+    {"WindowFunction", "SELECT row_number() OVER () FROM users", false, ""},
+    // schema.table.column: must not be read as table.column
+    {"ThreePartColumn", "SELECT main.users.id FROM main.users", false, ""},
+};
+INSTANTIATE_TEST_SUITE_P(Unsupported, BinderSelectTest, ::testing::ValuesIn(kUnsupportedCases),
+                         CaseName);
+
+// -------------------------------------------------------------------------
+// Different from Postgres on purpose
+// -------------------------------------------------------------------------
+
+const SelectCase kDb7ChoicesCases[] = {
+    // a subquery in FROM sees the tables before it even without LATERAL
+    {"ReadsTableNextToIt",
+     "SELECT 1 FROM users u, (SELECT total FROM orders o WHERE o.user_id = u.id) r", true},
+    {"JoinedSubqueryReadsLeftSide",
+     "SELECT 1 FROM users u JOIN (SELECT total FROM orders o WHERE o.user_id = u.id) r ON TRUE",
+     true},
+    // Postgres made the alias optional in version 16
+    {"DerivedTableNeedsAlias", "SELECT id FROM (SELECT id FROM users)", false, "Alias not found"},
+    // names ignore case even in quotes
+    {"QuotedColumnIgnoresCase", "SELECT \"ID\" FROM users", true},
+    {"QuotedTableIgnoresCase", "SELECT id FROM \"USERS\"", true},
+    // DECIMAL is limited to 38 digits
+    {"DecimalPrecisionAbove38", "SELECT 1::decimal(39)", false, "precision"},
+    {"DecimalScaleAbovePrecision", "SELECT 1::decimal(5, 10)", false, "precision"},
+};
+INSTANTIATE_TEST_SUITE_P(Db7Choices, BinderSelectTest, ::testing::ValuesIn(kDb7ChoicesCases),
+                         CaseName);
+
+// -------------------------------------------------------------------------
+// Gaps: follows Postgres, probably not implemented yet
+// -------------------------------------------------------------------------
+
+// These belong in Unsupported/, but PostgresParser ignores the unusual part instead of throwing, so
+// the query runs and means something else.
+const SelectCase kIgnoredCases[] = {
+    {"WindowOverAggregate", "SELECT sum(age) OVER (PARTITION BY name) FROM users", false, ""},
+    {"AggregateFilter", "SELECT count(*) FILTER (WHERE age > 1) FROM users", false, ""},
+    {"NullsFirst", "SELECT id FROM users ORDER BY age NULLS FIRST", false, ""},
+    {"FetchWithTies", "SELECT id FROM users ORDER BY id FETCH FIRST 5 ROWS WITH TIES", false, ""},
+    {"ForUpdate", "SELECT id FROM users FOR UPDATE", false, ""},
+    {"SelectInto", "SELECT id INTO new_table FROM users", false, ""},
+    {"ArrayType", "SELECT NULL::int[]", false, ""},
+};
+INSTANTIATE_TEST_SUITE_P(GapsIgnored, BinderSelectTest, ::testing::ValuesIn(kIgnoredCases),
+                         CaseName);
+
+const SelectCase kGapCases[] = {
+    // r(x) renames the columns, so r.x exists and r.id doesn't
+    {"TableColumnAliases", "SELECT u.a, u.b FROM users AS u(a, b)", true},
+    {"TableColumnAliasesHideNames", "SELECT u.id FROM users AS u(a)", false, ""},
+    {"SubqueryColumnAliases", "SELECT r.x FROM (SELECT id FROM users) AS r(x)", true},
+    {"SubqueryColumnAliasesHideNames", "SELECT r.id FROM (SELECT id FROM users) AS r(x)", false,
+     ""},
+    // j hides u and o
+    {"JoinAliasHidesTables", "SELECT u.name FROM (users u JOIN orders o ON TRUE) AS j", false, ""},
+    // Postgres only checks this when the query runs, but the value is already known here
+    {"LimitNegative", "SELECT id FROM users LIMIT -1", false, ""},
+    {"OffsetNegative", "SELECT id FROM users OFFSET -1", false, ""},
+    // ValueTransform: std::stoll throws out_of_range; Postgres makes this a numeric
+    {"IntegerAboveBigInt", "SELECT 9223372036854775808", true},
+    // ColumnDefinition only looks at the last part of nope.int4
+    {"CastTypeInMissingSchema", "SELECT 1::nope.int4", false, ""},
+
+    // conditions that aren't boolean, outside WHERE
+    {"HavingInt", "SELECT age FROM users GROUP BY age HAVING age", false, ""},
+    {"OnInt", "SELECT 1 FROM users u JOIN orders o ON o.id", false, ""},
+    {"NotInt", "SELECT NOT age FROM users", false, ""},
+    {"CaseWhenInt", "SELECT CASE WHEN age THEN 1 END FROM users", false, ""},
+    {"ArithmeticInAnd", "SELECT id FROM users WHERE active AND age + 1", false, ""},
+    {"SubqueryIntInAnd", "SELECT id FROM users WHERE active AND (SELECT max(id) FROM users)", false,
+     ""},
+
+    // the results of a CASE need one common type
+    {"CaseThenAndElseTypes", "SELECT CASE WHEN active THEN age ELSE name END FROM users", false,
+     ""},
+    {"CaseTwoThenTypes", "SELECT CASE WHEN active THEN 1 WHEN age > 1 THEN 'x' END FROM users",
+     false, ""},
+    {"CaseTypeUsedOutside",
+     "SELECT id FROM users WHERE CASE WHEN active THEN name ELSE 'x' END = age", false, ""},
+
+    // aggregates where there are no groups yet
+    {"AggregateInOn", "SELECT 1 FROM users u JOIN orders o ON count(*) > 1", false, ""},
+    {"AggregateInGroupBy", "SELECT 1 FROM users GROUP BY count(*)", false, ""},
+    {"AggregateInCaseInWhere",
+     "SELECT id FROM users WHERE CASE WHEN count(*) > 1 THEN TRUE ELSE FALSE END", false, ""},
+    // max(u.age) belongs to the outer query, so it is an aggregate in the outer WHERE or FROM
+    {"OuterAggregateInWhere", "SELECT id FROM users u WHERE age > (SELECT max(u.age))", false, ""},
+    {"OuterAggregateInFrom", "SELECT 1 FROM users u, LATERAL (SELECT sum(u.age) AS x) r", false,
+     ""},
+    // the same aggregate is fine when the outer query is in its HAVING or SELECT, even though it
+    // is written in the WHERE of the inner one
+    {"OuterAggregateInInnerWhereOfHaving",
+     "SELECT u.name FROM users u GROUP BY u.name "
+     "HAVING EXISTS (SELECT 1 FROM orders o WHERE o.total < sum(u.age))",
+     true},
+    {"OuterAggregateInInnerWhereOfSelect",
+     "SELECT (SELECT max(o.id) FROM orders o WHERE o.total < sum(u.age)) FROM users u", true},
+
+    // GROUP BY understands positions and aliases, like ORDER BY
+    {"GroupByPosition", "SELECT age, count(*) FROM users GROUP BY 1", true},
+    {"GroupByPositionTooLarge", "SELECT age FROM users GROUP BY 2", false, "not in select list"},
+    {"GroupByAlias", "SELECT age + 1 AS x, count(*) FROM users GROUP BY x", true},
+    // unlike ORDER BY, a table column wins over an alias, so this groups by users.name
+    {"GroupByColumnWinsOverAlias", "SELECT age AS name FROM users GROUP BY name", false,
+     "must appear in the GROUP BY clause"},
+
+    {"OrderByAmbiguousAlias", "SELECT id AS x, age AS x FROM users ORDER BY x", false, ""},
+    {"OrderByAmbiguousName", "SELECT u.id, o.id FROM users u, orders o ORDER BY id", false, ""},
+    // after DISTINCT there is no single id left to sort by
+    {"DistinctOrderByOther", "SELECT DISTINCT age FROM users ORDER BY id", false, ""},
+
+    // ON sees only the two sides of its own join
+    {"OnReadsEarlierListItem", "SELECT 1 FROM users x, users u JOIN orders o ON o.user_id = x.id",
+     false, ""},
+    {"OnInParenthesesReadsOutside",
+     "SELECT 1 FROM users u JOIN (orders o JOIN users b ON b.id = u.id) ON TRUE", false, ""},
+    // the right side must give rows even without a u, so it can't depend on u
+    {"RightJoinLateral", "SELECT 1 FROM users u RIGHT JOIN LATERAL (SELECT u.id AS x) r ON TRUE",
+     false, ""},
+    {"FullJoinLateral", "SELECT 1 FROM users u FULL JOIN LATERAL (SELECT u.id AS x) r ON TRUE",
+     false, ""},
+    {"DuplicateColumnInSubquery", "SELECT r.id FROM (SELECT u.id, o.id FROM users u, orders o) r",
+     false, ""},
+
+    // a quoted constant takes the type of the others; UnifyOperands treats it as VARCHAR
+    {"IntPlusQuotedInt", "SELECT age + '1' FROM users", true},
+    {"InListQuotedInts", "SELECT id FROM users WHERE id IN ('1', '2')", true},
+    {"CoalesceQuotedInt", "SELECT COALESCE(age, '0') FROM users", true},
+    {"NullIfQuotedInt", "SELECT NULLIF(age, '0') FROM users", true},
+    {"InQuotedInt", "SELECT id FROM users WHERE '5' IN (SELECT total FROM orders)", true},
+    {"InQuotedText", "SELECT id FROM users WHERE 'x' IN (SELECT total FROM orders)", false, ""},
+    {"RowQuotedInt", "SELECT id FROM users WHERE (id, '5') IN (SELECT user_id, total FROM orders)",
+     true},
+
+    {"UnaryPlusText", "SELECT +name FROM users", false, ""},
+    // columns without an alias are named after the function
+    {"DerivedColumnNamedAfterFunction", "SELECT r.count FROM (SELECT count(*) FROM users) r", true},
+};
+INSTANTIATE_TEST_SUITE_P(Gaps, BinderSelectTest, ::testing::ValuesIn(kGapCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Queries that can hit an assert
+// -------------------------------------------------------------------------
+
+// OperatorExpression::DeriveReturnValueType asserts that operands are numbers, but UnifyOperands
+// only checks that they are the same type. A failed assert would end the whole test run (and the
+// server), so each query runs in a child process: exit code 0 = bound, 1 = threw, else = crashed.
+class BinderDeathTest : public BinderSelectTest {
+protected:
+  static void BindAndExit(const char *sql) {
+    try {
+      Bind(sql);
+    } catch (const std::exception &e) {
+      std::fprintf(stderr, "%s\n", e.what());
+      std::_Exit(1);
+    }
+    std::_Exit(0);
+  }
+};
+
+TEST_P(BinderDeathTest, DoesNotCrash) {
+  const auto &c = GetParam();
+  EXPECT_EXIT(BindAndExit(c.sql), ::testing::ExitedWithCode(c.valid ? 0 : 1), c.error);
 }
 
-TEST_F(BinderSelectFixture, StarOfAJoinHasTheColumnsOfBothTables) {
-  const auto result = Bind("SELECT * FROM users u JOIN orders o ON o.user_id = u.id");
-  EXPECT_EQ(GetSelect(result)->GetSelectColumns().size(), 8u);
+const SelectCase kCrashCases[] = {
+    {"Concat", "SELECT name || 'x' FROM users", true},
+    {"ConcatColumns", "SELECT name || name FROM users", true},
+    {"ConcatConstants", "SELECT 'a' || 'b'", true},
+    {"ConcatInWhere", "SELECT id FROM users WHERE name || 'x' = 'ax'", true},
+    {"TextPlusText", "SELECT name + name FROM users", false},
+    {"QuotedPlusQuoted", "SELECT 'a' + 'b'", false},
+    {"TextMinusQuoted", "SELECT name - 'x' FROM users", false},
+    {"BooleanPlusBoolean", "SELECT active + active FROM users", false},
+    {"BooleanPlusInt", "SELECT active + 1 FROM users", false},
+    {"BooleanTimesComparison", "SELECT active * (age > 1) FROM users", false},
+    {"NullPlusNull", "SELECT NULL + NULL", false},
+    {"MinusText", "SELECT -name FROM users", false},
+    {"MinusBoolean", "SELECT -active FROM users", false},
+    {"MinusNull", "SELECT -NULL", false},
+    {"MinusQuoted", "SELECT -'x'", false},
+    {"MinusTextSubquery", "SELECT -(SELECT max(name) FROM users)", false},
+    {"MinusCase", "SELECT -(CASE WHEN active THEN age END) FROM users", true},
+    {"CasePlusCase",
+     "SELECT CASE WHEN active THEN age END + CASE WHEN active THEN id END FROM users", true},
+    {"ConcatInGroupBy", "SELECT name || 'x' FROM users GROUP BY name || 'x'", true},
+    {"SumOfText", "SELECT sum(name) FROM users", false},
+    {"SumOfBoolean", "SELECT sum(active) FROM users", false},
+    {"SumOfNull", "SELECT sum(NULL) FROM users", false},
+    {"AvgOfText", "SELECT avg(name) FROM users", false},
+    {"MaxOfBoolean", "SELECT max(active) FROM users", false},
+    {"SumOfCaseColumn", "SELECT sum(CASE WHEN active THEN age END) FROM users", true},
+    // only count can take a star
+    {"SumStar", "SELECT sum(*) FROM users", false},
+    {"MaxStar", "SELECT max(*) FROM users", false},
+};
+INSTANTIATE_TEST_SUITE_P(Crash, BinderDeathTest, ::testing::ValuesIn(kCrashCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Syntax errors: the parser must throw, not crash or return half a tree
+// -------------------------------------------------------------------------
+
+class ParserErrorTest : public ::testing::TestWithParam<SelectCase> {};
+
+TEST_P(ParserErrorTest, Throws) {
+  EXPECT_THROW(parser::PostgresParser::BuildParseTree(GetParam().sql), std::exception)
+      << GetParam().sql;
 }
+
+const SelectCase kSyntaxErrorCases[] = {
+    {"Misspelled", "SELEC id FROM users", false},
+    {"OnlyAWord", "hello", false},
+    {"TrailingComma", "SELECT id, FROM users", false},
+    {"LeadingComma", "SELECT , id FROM users", false},
+    {"MissingTableName", "SELECT id FROM", false},
+    {"MissingFrom", "SELECT id WHERE id = 1 FROM users", false},
+    {"MissingCondition", "SELECT id FROM users WHERE", false},
+    {"MissingOperand", "SELECT id FROM users WHERE id =", false},
+    {"MissingLeftOperand", "SELECT id FROM users WHERE = 1", false},
+    {"DanglingAnd", "SELECT id FROM users WHERE id = 1 AND", false},
+    {"DoubleWhere", "SELECT id FROM users WHERE id = 1 WHERE id = 2", false},
+    {"UnclosedParenthesis", "SELECT (id FROM users", false},
+    {"ExtraParenthesis", "SELECT id) FROM users", false},
+    {"EmptyParentheses", "SELECT () FROM users", false},
+    {"UnclosedString", "SELECT 'abc", false},
+    {"UnclosedQuotedName", "SELECT \"id FROM users", false},
+    {"EmptyQuotedName", "SELECT \"\" FROM users", false},
+    {"UnclosedComment", "SELECT id /* comment FROM users", false},
+    {"UnclosedDollarString", "SELECT $$abc", false},
+    {"NumberThenLetters", "SELECT 1abc", false},
+    {"KeywordAsColumn", "SELECT select FROM users", false},
+    {"KeywordAsTable", "SELECT id FROM where", false},
+    {"GroupWithoutBy", "SELECT id FROM users GROUP id", false},
+    {"OrderByNothing", "SELECT id FROM users ORDER BY", false},
+    {"OrderByBeforeGroupBy", "SELECT age FROM users ORDER BY age GROUP BY age", false},
+    {"HavingBeforeGroupBy", "SELECT age FROM users HAVING age > 1 GROUP BY age", false},
+    {"WhereAfterGroupBy", "SELECT age FROM users GROUP BY age WHERE age > 1", false},
+    {"LimitTwice", "SELECT id FROM users LIMIT 1 LIMIT 2", false},
+    {"JoinWithoutOn", "SELECT 1 FROM users u JOIN orders o", false},
+    {"LeftJoinWithoutOn", "SELECT 1 FROM users u LEFT JOIN orders o WHERE TRUE", false},
+    {"CrossJoinWithOn", "SELECT 1 FROM users u CROSS JOIN orders o ON TRUE", false},
+    {"OnWithoutJoin", "SELECT 1 FROM users u ON u.id = 1", false},
+    {"EmptyInList", "SELECT id FROM users WHERE id IN ()", false},
+    {"InWithoutParentheses", "SELECT id FROM users WHERE id IN 1", false},
+    {"BetweenWithoutAnd", "SELECT id FROM users WHERE id BETWEEN 1", false},
+    {"ChainedComparison", "SELECT id FROM users WHERE 1 < id < 5", false},
+    {"DoubleEqualsNot", "SELECT id FROM users WHERE id IS = 1", false},
+    {"CaseWithoutEnd", "SELECT CASE WHEN active THEN 1 FROM users", false},
+    {"CaseWithoutWhen", "SELECT CASE ELSE 1 END", false},
+    {"CountDistinctStar", "SELECT count(DISTINCT *) FROM users", false},
+    {"StarInExpression", "SELECT * + 1 FROM users", false},
+    {"StarWithAlias", "SELECT * AS x FROM users", false},
+    {"SubqueryWithoutParentheses", "SELECT id FROM users WHERE id = SELECT 1", false},
+    {"ExistsWithoutSubquery", "SELECT id FROM users WHERE EXISTS (id)", false},
+    {"CastWithoutType", "SELECT CAST(id AS) FROM users", false},
+    {"SecondStatementBroken", "SELECT 1; SELECT FROM WHERE", false},
+};
+INSTANTIATE_TEST_SUITE_P(Syntax, ParserErrorTest, ::testing::ValuesIn(kSyntaxErrorCases), CaseName);
+
+TEST(ParserTest, EmptyInputHasNoStatements) {
+  for (const char *sql : {"", " \n\t", ";", ";;;", "-- comment", "/* comment */"}) {
+    EXPECT_EQ(parser::PostgresParser::BuildParseTree(sql)->GetStatements().size(), 0u)
+        << "sql: '" << sql << "'";
+  }
+}
+
+TEST(ParserTest, SeveralStatements) {
+  const auto result = parser::PostgresParser::BuildParseTree("SELECT 1; ; SELECT ';'; SELECT 3");
+  EXPECT_EQ(result->GetStatements().size(), 3u);
+}
+
+// The parser allocates in a Postgres memory context: an error must not break the next query.
+TEST(ParserTest, WorksAfterAnError) {
+  for (int i = 0; i < 100; i++) {
+    EXPECT_THROW(parser::PostgresParser::BuildParseTree("SELECT FROM WHERE"), std::exception);
+    EXPECT_THROW(parser::PostgresParser::BuildParseTree("SELECT id FROM a UNION SELECT id FROM b"),
+                 std::exception);
+    EXPECT_EQ(parser::PostgresParser::BuildParseTree("SELECT 1")->GetStatements().size(), 1u);
+  }
+}
+
+// =========================================================================
+// WHAT THE PARSER AND BINDER BUILD
+// =========================================================================
+
+using Expr = ManagedPointer<parser::AbstractExpression>;
+using Select = ManagedPointer<parser::SelectStatement>;
+
+const char *TypeText(const SqlType &type) {
+  switch (type.GetTypeId()) {
+  case SqlTypeId::Invalid: return "invalid";
+  case SqlTypeId::Boolean: return "bool";
+  case SqlTypeId::TinyInt: return "tinyint";
+  case SqlTypeId::SmallInt: return "smallint";
+  case SqlTypeId::Integer: return "int";
+  case SqlTypeId::BigInt: return "bigint";
+  case SqlTypeId::Decimal: return "decimal";
+  case SqlTypeId::Double: return "double";
+  case SqlTypeId::Varchar: return "text";
+  default: return "other";
+  }
+}
+
+const char *OperatorText(const parser::ExpressionType type) {
+  switch (type) {
+  case parser::ExpressionType::OPERATOR_UNARY_MINUS: return "neg";
+  case parser::ExpressionType::OPERATOR_PLUS: return "+";
+  case parser::ExpressionType::OPERATOR_MINUS: return "-";
+  case parser::ExpressionType::OPERATOR_MULTIPLY: return "*";
+  case parser::ExpressionType::OPERATOR_DIVIDE: return "/";
+  case parser::ExpressionType::OPERATOR_MOD: return "%";
+  case parser::ExpressionType::OPERATOR_CONCAT: return "||";
+  case parser::ExpressionType::OPERATOR_NOT: return "not";
+  case parser::ExpressionType::OPERATOR_IS_NULL: return "isnull";
+  case parser::ExpressionType::OPERATOR_IS_NOT_NULL: return "notnull";
+  case parser::ExpressionType::OPERATOR_EXISTS: return "exists";
+  case parser::ExpressionType::OPERATOR_NULL_IF: return "nullif";
+  case parser::ExpressionType::OPERATOR_COALESCE: return "coalesce";
+  case parser::ExpressionType::OPERATOR_ROW: return "row";
+  case parser::ExpressionType::COMPARE_EQUAL: return "=";
+  case parser::ExpressionType::COMPARE_NOT_EQUAL: return "<>";
+  case parser::ExpressionType::COMPARE_LESS_THAN: return "<";
+  case parser::ExpressionType::COMPARE_GREATER_THAN: return ">";
+  case parser::ExpressionType::COMPARE_LESS_THAN_OR_EQUAL_TO: return "<=";
+  case parser::ExpressionType::COMPARE_GREATER_THAN_OR_EQUAL_TO: return ">=";
+  case parser::ExpressionType::COMPARE_LIKE: return "like";
+  case parser::ExpressionType::COMPARE_NOT_LIKE: return "notlike";
+  case parser::ExpressionType::COMPARE_IN: return "in";
+  case parser::ExpressionType::COMPARE_IS_DISTINCT_FROM: return "distinct";
+  case parser::ExpressionType::CONJUNCTION_AND: return "and";
+  case parser::ExpressionType::CONJUNCTION_OR: return "or";
+  case parser::ExpressionType::AGGREGATE_COUNT: return "count";
+  case parser::ExpressionType::AGGREGATE_SUM: return "sum";
+  case parser::ExpressionType::AGGREGATE_MIN: return "min";
+  case parser::ExpressionType::AGGREGATE_MAX: return "max";
+  case parser::ExpressionType::AGGREGATE_AVG: return "avg";
+  default: return "?";
+  }
+}
+
+/**
+ * An expression as text, operator first: 1 + a * 2 is (+ 1 (* a 2)).
+ *
+ * Integers are printed by value, other constants by type: 'x' is text, 1.5 is double. A subquery
+ * is <scalar ...>, <in ...> or <exists ...> with its select list.
+ */
+std::string Shape(const Expr expr) {
+  if (expr == nullptr) return "nullptr";
+  switch (expr->GetExpressionType()) {
+  case parser::ExpressionType::COLUMN_VALUE:
+    return std::string(expr.CastManagedPointerTo<parser::ColumnValueExpression>()
+                           ->GetColumnName()
+                           .GetIdentifierName());
+  case parser::ExpressionType::STAR:
+  case parser::ExpressionType::TABLE_STAR: return "*";
+  case parser::ExpressionType::VALUE_CONSTANT: {
+    const auto constant = expr.CastManagedPointerTo<parser::ConstantValueExpression>();
+    if (constant->IsNull()) return "null";
+    switch (constant->GetReturnValueType().GetTypeId()) {
+    case SqlTypeId::TinyInt:
+    case SqlTypeId::SmallInt:
+    case SqlTypeId::Integer:
+    case SqlTypeId::BigInt: return std::to_string(constant->GetInteger().val_);
+    default: return TypeText(constant->GetReturnValueType());
+    }
+  }
+  case parser::ExpressionType::ROW_SUBQUERY: {
+    const auto subquery = expr.CastManagedPointerTo<parser::SubqueryExpression>();
+    std::string out = subquery->GetKind() == parser::SubqueryKind::Scalar ? "<scalar"
+                      : subquery->GetKind() == parser::SubqueryKind::In   ? "<in"
+                                                                          : "<exists";
+    for (const auto &column : subquery->GetSubselect()->GetSelectColumns()) {
+      out += " " + Shape(column);
+    }
+    return out + ">";
+  }
+  case parser::ExpressionType::OPERATOR_CASE_EXPR: {
+    const auto case_expr = expr.CastManagedPointerTo<parser::CaseExpression>();
+    std::string out = "(case";
+    for (size_t i = 0; i < case_expr->GetWhenClauseSize(); i++) {
+      out += " " + Shape(case_expr->GetWhenClauseCondition(i));
+      out += " " + Shape(case_expr->GetWhenClauseResult(i));
+    }
+    if (case_expr->GetDefaultClause() != nullptr) {
+      out += " else " + Shape(case_expr->GetDefaultClause());
+    }
+    return out + ")";
+  }
+  default: break;
+  }
+  std::string out = "(";
+  if (expr->GetExpressionType() == parser::ExpressionType::OPERATOR_CAST) {
+    out += std::string("cast ") + TypeText(expr->GetReturnValueType());
+  } else {
+    out += OperatorText(expr->GetExpressionType());
+  }
+  for (const auto &child : expr->GetChildren()) out += " " + Shape(child);
+  return out + ")";
+}
+
+// -------------------------------------------------------------------------
+// Parser: precedence and rewrites
+// -------------------------------------------------------------------------
+
+class ParserShapeTest : public ::testing::TestWithParam<TextCase> {};
+
+// Parses "SELECT <expression> FROM t" and checks the tree. Nothing is bound.
+TEST_P(ParserShapeTest, HasShape) {
+  const std::string sql = std::string("SELECT ") + GetParam().sql + " FROM t";
+  const auto result = parser::PostgresParser::BuildParseTree(sql);
+  const auto select = result->GetStatement(0).CastManagedPointerTo<parser::SelectStatement>();
+  ASSERT_EQ(select->GetSelectColumns().size(), 1u);
+  EXPECT_EQ(Shape(select->GetSelectColumns()[0]), GetParam().expected) << sql;
+}
+
+// a, b, c are ints and p, q, r booleans; s is text
+const TextCase kShapeCases[] = {
+    {"MultiplyFirst", "a + b * c", "(+ a (* b c))"},
+    {"ParenthesesFirst", "(a + b) * c", "(* (+ a b) c)"},
+    {"MinusFromTheLeft", "a - b - c", "(- (- a b) c)"},
+    {"DivideFromTheLeft", "a / b * c", "(* (/ a b) c)"},
+    {"ModLikeMultiply", "a + b % c", "(+ a (% b c))"},
+    {"NegateFirst", "-a * b", "(* (neg a) b)"},
+    {"NegateParentheses", "-(a + b)", "(neg (+ a b))"},
+    {"NegativeConstantIsFolded", "a - -3", "(- a -3)"},
+    {"NegativeConstantInProduct", "-2 * a", "(* -2 a)"},
+    {"DoubleNegativeConstant", "- -5", "5"},
+    {"UnaryPlusDisappears", "+a", "a"},
+    {"IntMin", "-2147483648", "-2147483648"},
+    {"BigIntMin", "-9223372036854775808", "-9223372036854775808"},
+    {"LeadingZeros", "007", "7"},
+
+    {"ArithmeticBeforeComparison", "a + 1 > b * 2", "(> (+ a 1) (* b 2))"},
+    {"NotEqual", "a != b", "(<> a b)"},
+    {"AndBeforeOr", "p OR q AND r", "(or p (and q r))"},
+    {"AndBeforeOrLeft", "p AND q OR r", "(or (and p q) r)"},
+    {"OrInParentheses", "(p OR q) AND r", "(and (or p q) r)"},
+    {"NotBeforeAnd", "NOT p AND q", "(and (not p) q)"},
+    {"NotAroundParentheses", "NOT (p AND q)", "(not (and p q))"},
+    {"NotAfterComparison", "NOT a = b", "(not (= a b))"},
+    {"DoubleNot", "NOT NOT p", "(not (not p))"},
+    {"AndChainIsFlat", "p AND q AND r", "(and p q r)"},
+    {"OrChainIsFlat", "p OR q OR r", "(or p q r)"},
+    {"IsNullAfterComparison", "a = b IS NULL", "(isnull (= a b))"},
+    {"IsNullAfterArithmetic", "a + b IS NOT NULL", "(notnull (+ a b))"},
+    {"NotIsNull", "NOT a IS NULL", "(not (isnull a))"},
+
+    {"Between", "a BETWEEN 1 AND 5", "(and (>= a 1) (<= a 5))"},
+    {"NotBetween", "a NOT BETWEEN 1 AND 5", "(or (< a 1) (> a 5))"},
+    {"BetweenExpression", "a + 1 BETWEEN b AND c", "(and (>= (+ a 1) b) (<= (+ a 1) c))"},
+    {"BetweenKeepsItsAnd", "a BETWEEN 1 AND 5 AND p", "(and (and (>= a 1) (<= a 5)) p)"},
+    {"NotAroundBetween", "NOT a BETWEEN 1 AND 5", "(not (and (>= a 1) (<= a 5)))"},
+    {"InList", "a IN (1, 2, b)", "(in a 1 2 b)"},
+    {"NotInList", "a NOT IN (1, 2)", "(not (in a 1 2))"},
+    {"InListBeforeAnd", "a IN (1) AND p", "(and (in a 1) p)"},
+    {"IsDistinctFrom", "a IS DISTINCT FROM b", "(distinct a b)"},
+    {"IsNotDistinctFrom", "a IS NOT DISTINCT FROM NULL", "(not (distinct a null))"},
+    {"Like", "s LIKE 'x%'", "(like s text)"},
+    {"NotLike", "s NOT LIKE 'x%'", "(notlike s text)"},
+    {"Concat", "s || 'x' || s", "(|| (|| s text) s)"},
+
+    {"Constants", "COALESCE(NULL, 1, 'x', 1.5, TRUE)", "(coalesce null 1 text double bool)"},
+    {"NullIf", "NULLIF(a, 0)", "(nullif a 0)"},
+    {"CastBeforeArithmetic", "a + b::bigint", "(+ a (cast bigint b))"},
+    {"CastBeforeMinus", "-a::bigint", "(neg (cast bigint a))"},
+    {"CastFunctionSyntax", "CAST(a + b AS bigint)", "(cast bigint (+ a b))"},
+    {"Case", "CASE WHEN p THEN 1 WHEN q THEN 2 ELSE 3 END", "(case p 1 q 2 else 3)"},
+    {"CaseWithoutElse", "CASE WHEN p THEN 1 END", "(case p 1)"},
+    {"CaseWithValue", "CASE a WHEN 1 THEN 'x' WHEN b THEN 'y' END",
+     "(case (= a 1) text (= a b) text)"},
+    {"CaseWithValueExpression", "CASE a + 1 WHEN 1 THEN 2 WHEN 3 THEN 4 END",
+     "(case (= (+ a 1) 1) 2 (= (+ a 1) 3) 4)"},
+
+    {"CountStar", "count(*)", "(count *)"},
+    {"Aggregates", "sum(a) + max(b * c)", "(+ (sum a) (max (* b c)))"},
+
+    {"Exists", "EXISTS (SELECT 1, 2)", "(exists <exists 1 2>)"},
+    {"NotExists", "NOT EXISTS (SELECT 1)", "(not (exists <exists 1>))"},
+    {"In", "a IN (SELECT 1)", "(in a <in 1>)"},
+    {"NotIn", "a NOT IN (SELECT 1)", "(not (in a <in 1>))"},
+    {"EqualsAny", "a = ANY (SELECT 1)", "(in a <in 1>)"},
+    {"Scalar", "a = (SELECT 1)", "(= a <scalar 1>)"},
+    // a subquery as one item of a list is a value, not the list itself
+    {"InListWithSubquery", "a IN ((SELECT 1), 2)", "(in a <scalar 1> 2)"},
+    {"InDoubleParentheses", "a IN ((SELECT 1))", "(in a <in 1>)"},
+    {"ScalarLeftOfIn", "(SELECT 1) IN (SELECT 2)", "(in <scalar 1> <in 2>)"},
+    {"RowIn", "(a, b) IN (SELECT 1, 2)", "(in (row a b) <in 1 2>)"},
+    {"RowNotIn", "(a, b) NOT IN (SELECT 1, 2)", "(not (in (row a b) <in 1 2>))"},
+    {"RowKeywordOfOne", "ROW(a) IN (SELECT 1)", "(in (row a) <in 1>)"},
+    {"ParenthesesAreNotARow", "(a) IN (SELECT 1)", "(in a <in 1>)"},
+    {"RowWithSubquery", "(a, (SELECT 1)) IN (SELECT 1, 2)", "(in (row a <scalar 1>) <in 1 2>)"},
+    // BETWEEN and CASE copy their value: the copy must keep the kind
+    {"BetweenCopiesSubquery", "(SELECT 1) BETWEEN 2 AND 3",
+     "(and (>= <scalar 1> 2) (<= <scalar 1> 3))"},
+    {"CaseCopiesIn", "CASE a IN (SELECT 1) WHEN p THEN 2 WHEN q THEN 3 END",
+     "(case (= (in a <in 1>) p) 2 (= (in a <in 1>) q) 3)"},
+    {"CaseCopiesExists", "CASE EXISTS (SELECT 1) WHEN p THEN 2 WHEN q THEN 3 END",
+     "(case (= (exists <exists 1>) p) 2 (= (exists <exists 1>) q) 3)"},
+};
+INSTANTIATE_TEST_SUITE_P(Shapes, ParserShapeTest, ::testing::ValuesIn(kShapeCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Binder: types of the select list
+// -------------------------------------------------------------------------
+
+class BinderTypeTest : public BinderSelectFixture,
+                       public ::testing::WithParamInterface<TextCase> {};
+
+// DOUBLE stands for constants with a decimal point, which are numeric in Postgres.
+TEST_P(BinderTypeTest, HasTypes) {
+  const auto result = Bind(GetParam().sql);
+  std::string types;
+  for (const auto &column : GetSelect(result)->GetSelectColumns()) {
+    if (!types.empty()) types += " ";
+    types += TypeText(column->GetReturnValueType());
+  }
+  EXPECT_EQ(types, GetParam().expected) << GetParam().sql;
+}
+
+const TextCase kTypeCases[] = {
+    {"Star", "SELECT * FROM users", "int text int bool"},
+    {"StarOfSecondTable", "SELECT * FROM orders", "int int int text"},
+    // * lists the columns of the tables in the order they are written, not by name
+    {"StarOfJoin", "SELECT * FROM users u JOIN orders o ON TRUE",
+     "int text int bool int int int text"},
+    {"StarOfJoinSwapped", "SELECT * FROM orders a, users b", "int int int text int text int bool"},
+    {"StarOfThreeTables", "SELECT * FROM orders z, users m, orders a",
+     "int int int text int text int bool int int int text"},
+    {"StarOfOneTable", "SELECT o.*, u.active FROM users u, orders o", "int int int text bool"},
+    {"StarAroundColumns", "SELECT active, *, name FROM users", "bool int text int bool text"},
+    {"StarOfSubquery", "SELECT * FROM (SELECT active, name, age FROM users) r", "bool text int"},
+    {"StarOfSubqueryKeepsOrder",
+     "SELECT * FROM (SELECT name AS z, id AS y, active AS x, name AS w FROM users) r",
+     "text int bool text"},
+    {"StarOfSubqueryAndTable", "SELECT * FROM (SELECT name AS x FROM users) r, orders o",
+     "text int int int text"},
+    {"StarOfTableAndSubquery", "SELECT * FROM orders o, (SELECT name AS x FROM users) r",
+     "int int int text text"},
+    {"StarOfNestedStar", "SELECT * FROM (SELECT * FROM (SELECT name, id FROM users) a) b",
+     "text int"},
+    {"StarKeepsDuplicateNames",
+     "SELECT * FROM (SELECT u.id, o.id, o.note AS id FROM users u, orders o) r", "int int text"},
+
+    {"Constants", "SELECT 1, 'x', TRUE, NULL", "int text bool text"},
+    {"IntLimits", "SELECT 2147483647, 2147483648, 9223372036854775807", "int bigint bigint"},
+    {"Decimals", "SELECT 1.5, 1e3", "double double"},
+    {"Arithmetic", "SELECT age + 1, -age, age % 2, age / 2 FROM users", "int int int int"},
+    {"ArithmeticBigInt", "SELECT age + 2147483648, age::bigint * age FROM users", "bigint bigint"},
+    {"ArithmeticDecimal", "SELECT age * 1.5 FROM users", "double"},
+    {"ArithmeticWithNull", "SELECT age + NULL, NULL + age FROM users", "int int"},
+    {"Conditions",
+     "SELECT age > 1, active AND TRUE, NOT active, name IS NULL, age IN (1, 2), name LIKE 'x' "
+     "FROM users",
+     "bool bool bool bool bool bool"},
+    {"SubqueryConditions",
+     "SELECT EXISTS (SELECT 1), age IN (SELECT 1), age NOT IN (SELECT 1) FROM users",
+     "bool bool bool"},
+    {"RowIn", "SELECT (id, name) IN (SELECT id, name FROM users) FROM users", "bool"},
+    {"Casts", "SELECT age::bigint, age::text, '5'::int, NULL::boolean FROM users",
+     "bigint text int bool"},
+    {"Coalesce",
+     "SELECT COALESCE(name, 'x'), COALESCE(NULL, age), COALESCE(age, 99999999999) "
+     "FROM users",
+     "text int bigint"},
+    {"NullIf", "SELECT NULLIF(name, 'x'), NULLIF(age, 0) FROM users", "text int"},
+    {"MaxAndMin", "SELECT max(age), min(name) FROM users", "int text"},
+    {"CaseConstants", "SELECT CASE WHEN active THEN 1 ELSE 2 END FROM users", "int"},
+    {"CaseTextConstants", "SELECT CASE WHEN active THEN 'x' END FROM users", "text"},
+
+    {"ScalarSubquery", "SELECT (SELECT max(note) FROM orders), (SELECT 1), (SELECT TRUE)",
+     "text int bool"},
+    {"ScalarSubqueryInExpression", "SELECT 1 + (SELECT max(total) FROM orders)", "int"},
+    {"ScalarSubqueryInCoalesce", "SELECT COALESCE((SELECT max(note) FROM orders), 'x')", "text"},
+    {"ScalarSubqueryBigInt", "SELECT 1 + (SELECT 2147483648)", "bigint"},
+    {"ScalarSubqueryNested", "SELECT (SELECT (SELECT name FROM users LIMIT 1))", "text"},
+    {"DerivedColumns", "SELECT r.y, r.x, r.x + 1 FROM (SELECT age AS x, age > 1 AS y FROM users) r",
+     "bool int int"},
+    {"DerivedColumnTwoLevels",
+     "SELECT z FROM (SELECT y AS z FROM (SELECT name AS y FROM users) a) b", "text"},
+    {"OuterColumn", "SELECT (SELECT u.name) FROM users u", "text"},
+};
+INSTANTIATE_TEST_SUITE_P(Types, BinderTypeTest, ::testing::ValuesIn(kTypeCases), CaseName);
+
+// Visit(CaseExpression) doesn't derive a type from the bound results.
+const TextCase kGapTypeCases[] = {
+    {"CaseColumns", "SELECT CASE WHEN active THEN age ELSE 0 END FROM users", "int"},
+    {"CaseTextColumn", "SELECT CASE WHEN active THEN name END FROM users", "text"},
+    {"CaseNullFirst", "SELECT CASE WHEN active THEN NULL ELSE 1 END FROM users", "int"},
+    {"CaseWidestType", "SELECT CASE WHEN active THEN 1 ELSE 99999999999 END FROM users", "bigint"},
+};
+INSTANTIATE_TEST_SUITE_P(GapsTypes, BinderTypeTest, ::testing::ValuesIn(kGapTypeCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Binder: depth of every column
+// -------------------------------------------------------------------------
+
+void CollectColumns(Select select, std::string *out);
+
+void CollectColumns(const Expr expr, std::string *out) {
+  if (expr == nullptr) return;
+  if (expr->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
+    if (!out->empty()) *out += " ";
+    *out += Shape(expr) + "@" + std::to_string(static_cast<int>(expr->GetDepth()));
+  }
+  for (const auto &child : expr->GetChildren()) CollectColumns(child, out);
+  if (expr->GetExpressionType() == parser::ExpressionType::OPERATOR_CASE_EXPR) {
+    const auto case_expr = expr.CastManagedPointerTo<parser::CaseExpression>();
+    for (size_t i = 0; i < case_expr->GetWhenClauseSize(); i++) {
+      CollectColumns(case_expr->GetWhenClauseCondition(i), out);
+      CollectColumns(case_expr->GetWhenClauseResult(i), out);
+    }
+    CollectColumns(case_expr->GetDefaultClause(), out);
+  } else if (expr->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
+    CollectColumns(expr.CastManagedPointerTo<parser::SubqueryExpression>()->GetSubselect(), out);
+  }
+}
+
+void CollectColumns(const ManagedPointer<parser::TableRef> table, std::string *out) {
+  if (table->GetSelect() != nullptr) {
+    CollectColumns(table->GetSelect(), out);
+  } else if (table->GetJoin() != nullptr) {
+    CollectColumns(table->GetJoin()->GetLeftTable(), out);
+    CollectColumns(table->GetJoin()->GetRightTable(), out);
+    CollectColumns(table->GetJoin()->GetJoinCondition(), out);
+  } else {
+    for (const auto &item : table->GetList()) CollectColumns(item, out);
+  }
+}
+
+// SELECT list, FROM, WHERE, HAVING, in that order.
+void CollectColumns(const Select select, std::string *out) {
+  for (const auto &column : select->GetSelectColumns()) CollectColumns(column, out);
+  if (select->GetSelectTable() != nullptr) CollectColumns(select->GetSelectTable(), out);
+  CollectColumns(select->GetSelectCondition(), out);
+  if (select->GetSelectGroupBy() != nullptr) {
+    CollectColumns(select->GetSelectGroupBy()->GetHaving(), out);
+  }
+}
+
+class BinderDepthTest : public BinderSelectFixture,
+                        public ::testing::WithParamInterface<TextCase> {};
+
+// column@depth, where depth 0 is the outermost query. GroupingChecker and unnesting rely on it.
+TEST_P(BinderDepthTest, HasDepths) {
+  const auto result = Bind(GetParam().sql);
+  std::string columns;
+  CollectColumns(GetSelect(result), &columns);
+  EXPECT_EQ(columns, GetParam().expected) << GetParam().sql;
+}
+
+const TextCase kDepthCases[] = {
+    {"NoSubquery", "SELECT name FROM users WHERE age > 1", "name@0 age@0"},
+    {"Uncorrelated", "SELECT name FROM users WHERE id IN (SELECT user_id FROM orders)",
+     "name@0 id@0 user_id@1"},
+    {"Correlated",
+     "SELECT name FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)",
+     "name@0 user_id@1 id@0"},
+    {"UnqualifiedOuterColumn",
+     "SELECT name FROM users WHERE EXISTS (SELECT 1 FROM orders WHERE total > age)",
+     "name@0 total@1 age@0"},
+    {"InnerColumnWins", "SELECT name FROM users WHERE EXISTS (SELECT 1 FROM orders WHERE id = 1)",
+     "name@0 id@1"},
+    {"QualifiedReachesOverInner",
+     "SELECT name FROM users WHERE EXISTS (SELECT 1 FROM orders WHERE users.id = id)",
+     "name@0 id@0 id@1"},
+    {"InnerAliasWins",
+     "SELECT name FROM users u WHERE EXISTS (SELECT 1 FROM orders u WHERE u.id = 1)",
+     "name@0 id@1"},
+    {"SkipsALevel",
+     "SELECT name FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE EXISTS "
+     "(SELECT 1 FROM orders p WHERE p.user_id = u.id AND p.total > o.total))",
+     "name@0 user_id@2 id@0 total@2 total@1"},
+    {"NearestLevelWins",
+     "SELECT name FROM users WHERE EXISTS (SELECT 1 FROM users WHERE EXISTS "
+     "(SELECT 1 FROM orders WHERE total = age))",
+     "name@0 total@2 age@1"},
+    {"BackToOuterAfterSubquery",
+     "SELECT name FROM users WHERE EXISTS (SELECT total FROM orders) AND age = 1",
+     "name@0 total@1 age@0"},
+    {"SubqueriesNextToEachOther",
+     "SELECT name FROM users WHERE id IN (SELECT user_id FROM orders WHERE total = age) "
+     "AND id IN (SELECT total FROM orders WHERE user_id = age)",
+     "name@0 id@0 user_id@1 total@1 age@0 id@0 total@1 user_id@1 age@0"},
+    {"InSelectList", "SELECT (SELECT max(total) FROM orders WHERE user_id = users.id) FROM users",
+     "total@1 user_id@1 id@0"},
+    {"InArithmetic", "SELECT age + (SELECT max(total) + age FROM orders) FROM users",
+     "age@0 total@1 age@0"},
+    {"InCase",
+     "SELECT CASE WHEN EXISTS (SELECT 1 FROM orders WHERE user_id = users.id) THEN name "
+     "ELSE (SELECT max(note) FROM orders) END FROM users",
+     "user_id@1 id@0 name@0 note@1"},
+    {"InHaving",
+     "SELECT age FROM users GROUP BY age HAVING EXISTS (SELECT 1 FROM orders WHERE total = age)",
+     "age@0 total@1 age@0"},
+    {"Row", "SELECT name FROM users WHERE (id, age) IN (SELECT user_id, total FROM orders)",
+     "name@0 id@0 age@0 user_id@1 total@1"},
+    {"LeftOfIn",
+     "SELECT name FROM users u WHERE (SELECT max(total) FROM orders o WHERE o.id = u.id) IN "
+     "(SELECT user_id FROM orders)",
+     "name@0 total@1 id@1 id@0 user_id@1"},
+    {"DerivedTable", "SELECT r.x FROM (SELECT id AS x FROM users) r", "x@0 id@1"},
+    {"DerivedTableStar", "SELECT * FROM (SELECT name, id FROM users) r", "name@0 id@0 name@1 id@1"},
+    {"DerivedTableTwoLevels", "SELECT y FROM (SELECT x AS y FROM (SELECT id AS x FROM users) a) b",
+     "y@0 x@1 id@2"},
+    {"Lateral",
+     "SELECT r.total FROM users u, LATERAL (SELECT total FROM orders o WHERE o.user_id = u.id) r",
+     "total@0 total@1 user_id@1 id@0"},
+    {"DerivedTableInSubquery",
+     "SELECT name FROM users u WHERE EXISTS (SELECT 1 FROM (SELECT total FROM orders o "
+     "WHERE o.user_id = u.id) r WHERE r.total > u.age)",
+     "name@0 total@2 user_id@2 id@0 total@1 age@0"},
+    {"OuterAggregate", "SELECT (SELECT sum(u.age)) FROM users u", "age@0"},
+    {"NoTableInside", "SELECT (SELECT (SELECT u.name)) FROM users u", "name@0"},
+};
+INSTANTIATE_TEST_SUITE_P(Depths, BinderDepthTest, ::testing::ValuesIn(kDepthCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Binder: conditions and ORDER BY after binding
+// -------------------------------------------------------------------------
+
+class BinderWhereShapeTest : public BinderSelectFixture,
+                             public ::testing::WithParamInterface<TextCase> {};
+
+// Binds "SELECT id FROM users WHERE <condition>" and checks the tree of the condition.
+TEST_P(BinderWhereShapeTest, HasShape) {
+  const std::string sql = std::string("SELECT id FROM users WHERE ") + GetParam().sql;
+  const auto result = Bind(sql);
+  EXPECT_EQ(Shape(GetSelect(result)->GetSelectCondition()), GetParam().expected) << sql;
+}
+
+const TextCase kWhereShapeCases[] = {
+    {"Unchanged", "age > 1 AND name = 'x'", "(and (> age 1) (= name text))"},
+    // constants are converted once, here, instead of for every row
+    {"QuotedInt", "age = '18'", "(= age 18)"},
+    {"QuotedIntOnTheLeft", "'18' < age", "(< 18 age)"},
+    {"QuotedNegativeInt", "age = '-18'", "(= age -18)"},
+    {"QuotedIntsInBetween", "age BETWEEN '1' AND '5'", "(and (>= age 1) (<= age 5))"},
+    {"QuotedBoolean", "active = 'true'", "(= active bool)"},
+    {"CastConstantDisappears", "age = CAST('18' AS int)", "(= age 18)"},
+    {"NullStaysNull", "age = NULL", "(= age null)"},
+    // columns get a cast to the common type
+    {"IntWithBigInt", "age = 99999999999", "(= (cast bigint age) 99999999999)"},
+    {"BigIntWithInt", "99999999999 = age", "(= 99999999999 (cast bigint age))"},
+    {"IntWithDecimal", "age > 1.5", "(> (cast double age) double)"},
+    {"SameTypeNoCast", "age = id", "(= age id)"},
+    {"TextNoCast", "name = 'abc'", "(= name text)"},
+    {"InListOneBigInt", "id IN (1, 99999999999)", "(in (cast bigint id) 1 99999999999)"},
+    // a subquery is never copied into a cast
+    {"ScalarSubqueryNoCast", "99999999999 > (SELECT max(total) FROM orders)",
+     "(> 99999999999 <scalar (max total)>)"},
+    {"StarExpandedInExists", "EXISTS (SELECT * FROM orders)",
+     "(exists <exists id user_id total note>)"},
+    {"RowUnchanged", "(id, name) IN (SELECT user_id, note FROM orders)",
+     "(in (row id name) <in user_id note>)"},
+};
+INSTANTIATE_TEST_SUITE_P(WhereShapes, BinderWhereShapeTest, ::testing::ValuesIn(kWhereShapeCases),
+                         CaseName);
+
+class BinderOrderByTest : public BinderSelectFixture,
+                          public ::testing::WithParamInterface<TextCase> {};
+
+// What ORDER BY really sorts by, one expression after the other.
+TEST_P(BinderOrderByTest, SortsBy) {
+  const auto result = Bind(GetParam().sql);
+  std::string shapes;
+  for (const auto &expr : GetSelect(result)->GetSelectOrderBy()->GetOrderByExpressions()) {
+    if (!shapes.empty()) shapes += ", ";
+    shapes += Shape(expr);
+  }
+  EXPECT_EQ(shapes, GetParam().expected) << GetParam().sql;
+}
+
+const TextCase kSortCases[] = {
+    {"Column", "SELECT id FROM users ORDER BY age", "age"},
+    {"Position", "SELECT id, age + 1 FROM users ORDER BY 2, 1", "(+ age 1), id"},
+    {"PositionInStar", "SELECT * FROM users ORDER BY 2", "name"},
+    {"PositionAfterStar", "SELECT *, age * 2 FROM users ORDER BY 5", "(* age 2)"},
+    {"Alias", "SELECT age * 2 AS x FROM users ORDER BY x", "(* age 2)"},
+    // an alias wins over a table column with the same name...
+    {"AliasWinsOverColumn", "SELECT name AS age FROM users ORDER BY age", "name"},
+    {"AliasOfNegatedColumn", "SELECT -age AS age FROM users ORDER BY age", "(neg age)"},
+    // ...but not when it's qualified or inside an expression
+    {"QualifiedIsTheColumn", "SELECT name AS age FROM users ORDER BY users.age", "age"},
+    {"ExpressionUsesTheColumn", "SELECT name AS age FROM users ORDER BY age + 1", "(+ age 1)"},
+    {"ConstantExpression", "SELECT id FROM users ORDER BY 1 + 1", "(+ 1 1)"},
+    {"Aggregate", "SELECT age, count(*) FROM users GROUP BY age ORDER BY 2, age", "(count *), age"},
+};
+INSTANTIATE_TEST_SUITE_P(Sorting, BinderOrderByTest, ::testing::ValuesIn(kSortCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Binder: the subquery flag
+// -------------------------------------------------------------------------
+
+// The flag of an expression and then of each child: "1:01" means that it has a subquery, and that
+// the subquery is in its second child.
+std::string SubqueryFlags(const Expr expr) {
+  std::string out = expr->HasSubquery() ? "1:" : "0:";
+  for (const auto &child : expr->GetChildren()) out += child->HasSubquery() ? "1" : "0";
+  return out;
+}
+
+class BinderSubqueryFlagTest : public BinderSelectFixture,
+                               public ::testing::WithParamInterface<TextCase> {};
 
 // The transformer only looks for subqueries where this flag is set.
-TEST_F(BinderSelectFixture, SubqueryFlagInWhere) {
-  const auto with = Bind("SELECT id FROM users WHERE age > (SELECT max(total) FROM orders)");
-  EXPECT_TRUE(GetSelect(with)->GetSelectCondition()->HasSubquery());
-
-  const auto without = Bind("SELECT id FROM users WHERE age > 18");
-  EXPECT_FALSE(GetSelect(without)->GetSelectCondition()->HasSubquery());
+TEST_P(BinderSubqueryFlagTest, HasFlags) {
+  const std::string sql = std::string("SELECT id FROM users WHERE ") + GetParam().sql;
+  const auto result = Bind(sql);
+  EXPECT_EQ(SubqueryFlags(GetSelect(result)->GetSelectCondition()), GetParam().expected) << sql;
 }
 
-// GAP: needs DeriveSubqueryFlag() in Visit(GroupByDescription).
+const TextCase kFlagCases[] = {
+    {"None", "age > 1 AND active", "0:00"},
+    {"ScalarRight", "age > (SELECT max(total) FROM orders)", "1:01"},
+    // every child needs its own flag, not just the first one that has a subquery
+    {"BothSides", "(SELECT max(total) FROM orders) > (SELECT min(total) FROM orders)", "1:11"},
+    {"SecondAndThird", "active AND age > (SELECT 1) AND id IN (SELECT 1) AND age = 5", "1:0110"},
+    {"Exists", "EXISTS (SELECT 1 FROM orders)", "1:1"},
+    {"NotExists", "NOT EXISTS (SELECT 1 FROM orders)", "1:1"},
+    {"In", "id IN (SELECT user_id FROM orders)", "1:01"},
+    {"InListItem", "id IN (1, (SELECT 2), 3)", "1:0010"},
+    {"DeepInArithmetic", "age > 1 + 2 * (SELECT max(total) FROM orders)", "1:01"},
+    {"RowField", "(id, (SELECT 1)) IN (SELECT user_id, total FROM orders)", "1:11"},
+    {"InCast", "age = (SELECT 1)::bigint", "1:01"},
+};
+INSTANTIATE_TEST_SUITE_P(Flags, BinderSubqueryFlagTest, ::testing::ValuesIn(kFlagCases), CaseName);
+
+// DeriveSubqueryFlag only looks at the children, which leave out the parts of a CASE.
+const TextCase kGapFlagCases[] = {
+    {"InCase", "age = CASE WHEN EXISTS (SELECT 1) THEN 1 ELSE 2 END", "1:01"},
+};
+INSTANTIATE_TEST_SUITE_P(GapsFlags, BinderSubqueryFlagTest, ::testing::ValuesIn(kGapFlagCases),
+                         CaseName);
+
 TEST_F(BinderSelectFixture, SubqueryFlagInHaving) {
   const auto result =
       Bind("SELECT count(*) FROM users HAVING count(*) > (SELECT count(*) FROM orders)");
-  EXPECT_TRUE(GetSelect(result)->GetSelectGroupBy()->GetHaving()->HasSubquery());
+  EXPECT_EQ(SubqueryFlags(GetSelect(result)->GetSelectGroupBy()->GetHaving()), "1:01");
 }
 
-// Every side needs its own flag, not just the first one that has a subquery.
-TEST_F(BinderSelectFixture, SubqueryFlagOnBothSides) {
-  const auto result = Bind("SELECT id FROM users WHERE "
-                           "(SELECT max(total) FROM orders) > (SELECT min(total) FROM orders)");
-  const auto condition = GetSelect(result)->GetSelectCondition();
-  EXPECT_TRUE(condition->GetChild(0)->HasSubquery());
-  EXPECT_TRUE(condition->GetChild(1)->HasSubquery());
+TEST_F(BinderSelectFixture, SubqueryFlagInSelectList) {
+  const auto result = Bind("SELECT id, age + (SELECT max(total) FROM orders) FROM users");
+  const auto &columns = GetSelect(result)->GetSelectColumns();
+  EXPECT_EQ(SubqueryFlags(columns[0]), "0:");
+  EXPECT_EQ(SubqueryFlags(columns[1]), "1:01");
+}
+
+TEST_F(BinderSelectFixture, SubqueryFlagInOn) {
+  const auto result =
+      Bind("SELECT 1 FROM users u JOIN orders o ON o.user_id = u.id AND o.id IN (SELECT 1)");
+  EXPECT_EQ(SubqueryFlags(GetSelect(result)->GetSelectTable()->GetJoin()->GetJoinCondition()),
+            "1:01");
+}
+
+// -------------------------------------------------------------------------
+// Everything else
+// -------------------------------------------------------------------------
+
+// Binding must not leave anything behind in the catalog or in static state.
+TEST_F(BinderSelectFixture, SameQueryBindsTheSameWayAgain) {
+  const char *sql = "SELECT *, (SELECT max(total) FROM orders o WHERE o.user_id = u.id) "
+                    "FROM users u WHERE id IN (SELECT 5 FROM orders ORDER BY 1)";
+  std::string first;
+  for (int i = 0; i < 5; i++) {
+    const auto result = Bind(sql);
+    std::string columns;
+    CollectColumns(GetSelect(result), &columns);
+    if (i == 0) first = columns;
+    EXPECT_EQ(columns, first);
+  }
+}
+
+TEST_F(BinderSelectFixture, ErrorDoesNotAffectTheNextQuery) {
+  for (const char *broken :
+       {"SELECT nope FROM users u", "SELECT 1 FROM users u WHERE EXISTS (SELECT nope FROM orders)",
+        "SELECT r.nope FROM (SELECT id FROM users) r", "SELECT name, count(*) FROM users"}) {
+    ExpectBindError(broken, "");
+    EXPECT_NO_THROW(Bind("SELECT u.id FROM users u WHERE u.age > 1")) << "after: " << broken;
+    ExpectBindError("SELECT r.id FROM users", ""); // r must not be left over
+  }
+}
+
+TEST_F(BinderSelectFixture, ManyColumns) {
+  std::string sql = "SELECT id";
+  for (int i = 1; i < 1000; i++)
+    sql += ", age + " + std::to_string(i) + " AS c" + std::to_string(i);
+  sql += " FROM users ORDER BY 1000";
+  const auto result = Bind(sql);
+  EXPECT_EQ(GetSelect(result)->GetSelectColumns().size(), 1000u);
+  EXPECT_EQ(Shape(GetSelect(result)->GetSelectOrderBy()->GetOrderByExpressions()[0]),
+            "(+ age 999)");
+}
+
+TEST_F(BinderSelectFixture, LongInList) {
+  std::string sql = "SELECT id FROM users WHERE id IN (0";
+  for (int i = 1; i < 5000; i++) sql += ", " + std::to_string(i);
+  sql += ")";
+  const auto result = Bind(sql);
+  EXPECT_EQ(GetSelect(result)->GetSelectCondition()->GetChildrenSize(), 5001u);
+}
+
+TEST_F(BinderSelectFixture, LongOrChain) {
+  std::string sql = "SELECT id FROM users WHERE id = 0";
+  for (int i = 1; i < 1000; i++) sql += " OR id = " + std::to_string(i);
+  const auto result = Bind(sql);
+  EXPECT_EQ(GetSelect(result)->GetSelectCondition()->GetChildrenSize(), 1000u);
+}
+
+TEST_F(BinderSelectFixture, DeepArithmetic) {
+  std::string sql = "SELECT age";
+  for (int i = 0; i < 500; i++) sql += " + 1";
+  EXPECT_NO_THROW(Bind(sql + " FROM users"));
+}
+
+TEST_F(BinderSelectFixture, ManyTables) {
+  std::string sql = "SELECT t0.id FROM users t0";
+  for (int i = 1; i < 50; i++) {
+    const std::string t = "t" + std::to_string(i);
+    sql += " JOIN users " + t + " ON " + t + ".id = t" + std::to_string(i - 1) + ".id";
+  }
+  EXPECT_NO_THROW(Bind(sql));
+  ExpectBindError(sql + " WHERE t50.id = 1", ""); // one past the last table
+}
+
+TEST_F(BinderSelectFixture, DeepDerivedTables) {
+  std::string sql = "SELECT id, name FROM users";
+  for (int i = 0; i < 30; i++) sql = "SELECT * FROM (" + sql + ") r";
+  const auto result = Bind(sql);
+  EXPECT_EQ(GetSelect(result)->GetSelectColumns().size(), 2u);
+}
+
+// Every level reads a column of the outermost query. If AND and IN visit their children twice, the
+// innermost subquery is bound 4^8 = 65536 times instead of once.
+TEST_F(BinderSelectFixture, DeepSubqueriesAreBoundOnce) {
+  std::string sql = "SELECT user_id FROM orders WHERE total = u.age";
+  for (int i = 0; i < 8; i++) {
+    sql = "SELECT user_id FROM orders WHERE total = u.age AND id IN (" + sql + ")";
+  }
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_NO_THROW(Bind("SELECT id FROM users u WHERE id IN (" + sql + ")"));
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
 }
 
 } // namespace

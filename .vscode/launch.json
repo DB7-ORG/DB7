@@ -47,7 +47,8 @@
         // "--gtest_filter=DataTableScanTest.KeyUpdateMovesRowToNewKey"
         // "--gtest_filter=*BinderCreateTableTest*"
         // "--gtest_filter=*Basic/BinderSelectTest.Binds/MissingTable*"
-        "--gtest_filter=*GroupBy/BinderSelectTest*"
+        // "--gtest_filter=*BinderSelectTest*"
+        "--gtest_filter=*Where/BinderSelectTest*-Gaps*"
       ],
       "cwd": "${workspaceFolder}",
       "MIMode": "gdb",

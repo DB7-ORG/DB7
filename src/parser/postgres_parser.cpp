@@ -705,7 +705,11 @@ std::unique_ptr<AbstractExpression> PostgresParser::SubqueryExprTransform(ParseR
     if (node->operName != nullptr && std::strcmp(strVal(llast(node->operName)), "=") != 0) {
       throw PARSER_EXCEPTION("SubqueryExprTransform: only IN and = ANY are supported");
     }
-    auto col_expr = ExprTransform(parse_result, node->testexpr, nullptr);
+    subquery_expr->SetKind(SubqueryKind::In);
+    auto col_expr =
+        nodeTag(node->testexpr) == T_RowExpr
+            ? RowExprTransform(parse_result, reinterpret_cast<RowExpr *>(node->testexpr))
+            : ExprTransform(parse_result, node->testexpr, nullptr);
     children.emplace_back(std::move(col_expr));
     children.emplace_back(std::move(subquery_expr));
     result =
@@ -713,12 +717,14 @@ std::unique_ptr<AbstractExpression> PostgresParser::SubqueryExprTransform(ParseR
     break;
   }
   case EXISTS_SUBLINK: {
+    subquery_expr->SetKind(SubqueryKind::Exists);
     children.emplace_back(std::move(subquery_expr));
     result = std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_EXISTS,
                                                   SqlType(SqlTypeId::Boolean), std::move(children));
     break;
   }
   case EXPR_SUBLINK: {
+    subquery_expr->SetKind(SubqueryKind::Scalar);
     result = std::move(subquery_expr);
     break;
   }
@@ -2052,6 +2058,18 @@ std::vector<std::unique_ptr<TableRef>> PostgresParser::WithTransform(ParseResult
                                                        std::move(colnames), cte_type));
   }
   return ctes;
+}
+
+// Postgres.RowExpr -> noisepage.OperatorExpression
+std::unique_ptr<AbstractExpression> PostgresParser::RowExprTransform(ParseResult *parse_result,
+                                                                     RowExpr *root) {
+  std::vector<std::unique_ptr<AbstractExpression>> fields;
+  for (int i = 0; i < list_length(root->args); i++) {
+    auto *field = static_cast<Node *>(list_nth(root->args, i));
+    fields.emplace_back(ExprTransform(parse_result, field, nullptr));
+  }
+  return std::make_unique<OperatorExpression>(ExpressionType::OPERATOR_ROW,
+                                              SqlType(SqlTypeId::Invalid), std::move(fields));
 }
 
 } // namespace db7::parser

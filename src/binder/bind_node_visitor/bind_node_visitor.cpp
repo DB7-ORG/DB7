@@ -45,6 +45,20 @@ void BindNodeVisitor::BindNameToNode(
       ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
 }
 
+// Every condition (WHERE, ON, HAVING, AND, OR, NOT, CASE WHEN) goes through here once it's bound.
+void BindNodeVisitor::CoerceToBoolean(ManagedPointer<parser::AbstractExpression> expr,
+                                      const char *where) {
+  if (expr->GetReturnValueType().GetTypeId() == SqlTypeId::Invalid &&
+      expr->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT) { // untyped NULL
+    BinderUtil::CheckAndTryPromoteType(expr.CastManagedPointerTo<parser::ConstantValueExpression>(),
+                                       SqlType(SqlTypeId::Boolean));
+  }
+  if (expr->GetReturnValueType().GetTypeId() != SqlTypeId::Boolean) {
+    throw BINDER_EXCEPTION(fmt::format("argument of {} must be type boolean", where),
+                           ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  }
+}
+
 void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
   BINDER_LOG_TRACE("Visiting SelectStatement ...");
   SqlNodeVisitor::Visit(node);
@@ -62,6 +76,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
   // WHERE
   if (node->GetSelectCondition() != nullptr) {
     node->GetSelectCondition()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    CoerceToBoolean(node->GetSelectCondition(), "WHERE");
     BinderUtil::ValidateWhereClause(node->GetSelectCondition());
     node->GetSelectCondition()->DeriveDepth();
     node->GetSelectCondition()->DeriveSubqueryFlag();
@@ -152,6 +167,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CaseExpression> expr) {
         ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
     expr->GetWhenClauseResult(i)->Accept(
         ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    CoerceToBoolean(expr->GetWhenClauseCondition(i), "CASE/WHEN");
   }
   if (expr->GetDefaultClause() != nullptr) {
     expr->GetDefaultClause()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
@@ -244,7 +260,7 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
   for (size_t i = first; i < last; ++i) {
     const auto child = expr->GetChild(i);
     const SqlType t = child->GetReturnValueType();
-    if (skip(child) || t.id == SqlTypeId::Invalid) continue;
+    if (t.id == SqlTypeId::Invalid) continue;
     if (!target.has_value()) {
       target = t;
       continue;
@@ -284,12 +300,47 @@ BindNodeVisitor::UnifyOperands(ManagedPointer<parser::AbstractExpression> expr, 
   return target;
 }
 
+void BindNodeVisitor::CheckInSubquery(ManagedPointer<parser::ComparisonExpression> expr) {
+  const auto lhs = expr->GetChild(0);
+  const auto select =
+      expr->GetChild(1).CastManagedPointerTo<parser::SubqueryExpression>()->GetSubselect();
+  const auto &columns = select->GetSelectColumns();
+
+  const bool is_row = lhs->GetExpressionType() == parser::ExpressionType::OPERATOR_ROW;
+  const size_t left = is_row ? lhs->GetChildrenSize() : 1;
+  if (left != columns.size()) {
+    throw BINDER_EXCEPTION(columns.size() > left ? "subquery has too many columns"
+                                                 : "subquery has too few columns",
+                           ErrorCode::ERRCODE_SYNTAX_ERROR);
+  }
+
+  for (size_t i = 0; i < left; i++) {
+    const SqlType l = (is_row ? lhs->GetChild(i) : lhs)->GetReturnValueType();
+    const SqlType r = columns[i]->GetReturnValueType();
+    if (l.id == SqlTypeId::Invalid || r.id == SqlTypeId::Invalid) continue; // untyped NULL
+    if (!BinderUtil::CommonComparisonType(l, r).has_value()) {
+      throw BINDER_EXCEPTION(
+          fmt::format("cannot compare {} with {}", SqlTypeName(l), SqlTypeName(r)),
+          ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+    }
+  }
+}
+
 void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
   BINDER_LOG_TRACE("Visiting ComparisonExpression ...");
   SqlNodeVisitor::Visit(expr);
   sherpa_->CheckDesiredType(expr.CastManagedPointerTo<parser::AbstractExpression>());
+
+  const auto rhs = expr->GetChild(1);
+  if (expr->GetExpressionType() == parser::ExpressionType::COMPARE_IN &&
+      rhs->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY &&
+      rhs.CastManagedPointerTo<parser::SubqueryExpression>()->GetKind() ==
+          parser::SubqueryKind::In) {
+    CheckInSubquery(expr);
+    if (expr->GetChild(0)->GetExpressionType() == parser::ExpressionType::OPERATOR_ROW) return;
+  }
+
   sherpa_->SetDesiredTypePair(expr->GetChild(0), expr->GetChild(1));
-  SqlNodeVisitor::Visit(expr);
 
   // If any of the operands are typecasts, the typecast children should have been casted by now.
   // Pull the children up.
@@ -309,11 +360,9 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ConjunctionExpression> expr) 
   BINDER_LOG_TRACE("Visiting ConjunctionExpression ...");
   SqlNodeVisitor::Visit(expr);
   sherpa_->CheckDesiredType(expr.CastManagedPointerTo<parser::AbstractExpression>());
-
-  for (const auto child : expr->GetChildren()) {
-    sherpa_->SetDesiredType(child, SqlType(SqlTypeId::Boolean));
-  }
-  SqlNodeVisitor::Visit(expr);
+  const char *op =
+      expr->GetExpressionType() == parser::ExpressionType::CONJUNCTION_AND ? "AND" : "OR";
+  for (const auto child : expr->GetChildren()) CoerceToBoolean(child, op);
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::ConstantValueExpression> expr) {
@@ -352,7 +401,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::OperatorExpression> expr) {
   SqlNodeVisitor::Visit(expr);
 
   switch (expr->GetExpressionType()) {
-  case parser::ExpressionType::OPERATOR_NOT:
+  case parser::ExpressionType::OPERATOR_ROW: return;
+  case parser::ExpressionType::OPERATOR_NOT: {
+    CoerceToBoolean(expr->GetChild(0), "NOT");
+    break;
+  }
   case parser::ExpressionType::OPERATOR_IS_NULL:
   case parser::ExpressionType::OPERATOR_IS_NOT_NULL:
   case parser::ExpressionType::OPERATOR_EXISTS: break;
@@ -401,6 +454,15 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SubqueryExpression> expr) {
   SqlNodeVisitor::Visit(expr);
 
   expr->GetSubselect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+
+  if (expr->GetKind() == parser::SubqueryKind::Scalar) {
+    const auto &columns = expr->GetSubselect()->GetSelectColumns();
+    if (columns.size() != 1) {
+      throw BINDER_EXCEPTION("subquery must return only one column",
+                             ErrorCode::ERRCODE_SYNTAX_ERROR);
+    }
+    expr->DeriveReturnValueType();
+  }
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::TypeCastExpression> expr) {
@@ -424,6 +486,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::GroupByDescription> node) {
     node->GetHaving()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
     node->GetHaving()->DeriveDepth();
     node->GetHaving()->DeriveSubqueryFlag();
+    CoerceToBoolean(node->GetHaving(), "HAVING");
   }
 }
 
@@ -437,6 +500,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::JoinDefinition> node) {
     node->GetJoinCondition()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
     node->GetJoinCondition()->DeriveDepth();
     node->GetJoinCondition()->DeriveSubqueryFlag();
+    CoerceToBoolean(node->GetJoinCondition(), "JOIN/ON");
   }
 }
 
@@ -455,7 +519,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::OrderByDescription> node) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::TableRef> node) {
   BINDER_LOG_TRACE("Visiting TableRef ...");
   SqlNodeVisitor::Visit(node);
-  // InitTableRef(node);
+  InitTableRef(node);
   // ValidateDatabaseName(node->GetDatabaseName());
 
   if (node->GetSelect() != nullptr) {

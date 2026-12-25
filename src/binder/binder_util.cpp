@@ -133,14 +133,6 @@ void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, s
 } // namespace
 
 void BinderUtil::ValidateWhereClause(const ManagedPointer<parser::AbstractExpression> value) {
-  auto type = value->GetReturnValueType();
-  if (type.GetTypeId() != SqlTypeId::Boolean) {
-    // TODO(Matt): NULL literal (SqlTypeId::Invalid and cve->IsNull()) should be allowed but
-    // breaks stuff downstream
-    throw BINDER_EXCEPTION("argument of WHERE must be type boolean",
-                           ErrorCode::ERRCODE_DATATYPE_MISMATCH);
-  }
-
   if (parser::ExpressionUtil::ContainsAggregate(value)) {
     throw BINDER_EXCEPTION("aggregate functions are not allowed in WHERE",
                            ErrorCode::ERRCODE_GROUPING_ERROR);

@@ -177,6 +177,10 @@ private:
 
   const catalog::TableCatalogEntryBase &
   GetReferencedTable(ManagedPointer<parser::ForeignKeyDefinition> fk);
+
+  void CheckInSubquery(ManagedPointer<parser::ComparisonExpression> expr);
+
+  void CoerceToBoolean(ManagedPointer<parser::AbstractExpression> expr, const char *where);
 };
 } // namespace binder
 } // namespace db7

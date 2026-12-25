@@ -19,6 +19,7 @@ struct NullTest;
 struct ParamRef;
 struct SubLink;
 struct TypeCast;
+struct RowExpr;
 struct SelectStmt;
 struct WithClause;
 struct JoinExpr;
@@ -165,6 +166,8 @@ private:
                                                                    SubLink *node);
   static std::unique_ptr<AbstractExpression> TypeCastTransform(ParseResult *parse_result,
                                                                TypeCast *root);
+  static std::unique_ptr<AbstractExpression> RowExprTransform(ParseResult *parse_result,
+                                                              RowExpr *root);
 
   // Type names: shared by CAST and CREATE TABLE
   /** Integer type parameters: DECIMAL(10, 2) -> {10, 2}, VARCHAR(20) -> {20} */

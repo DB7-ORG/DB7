@@ -141,6 +141,7 @@ public:
     case ET::FUNCTION:
     case ET::OPERATOR_CASE_EXPR:
     case ET::OPERATOR_NULL_IF:
+    case ET::OPERATOR_ROW: break; // TODO: "not implemented yet" error
     case ET::OPERATOR_COALESCE:
       break; // TODO: "not implemented yet" error
 

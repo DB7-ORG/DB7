@@ -29,6 +29,7 @@ std::unique_ptr<AbstractExpression> SubqueryExpression::Copy() const {
       subselect_->GetSelectTable()->Copy(), subselect_->GetSelectCondition(), std::move(group_by),
       std::move(order_by), std::move(limit), std::move(with_copy));
   auto expr = std::make_unique<SubqueryExpression>(std::move(parser_select));
+  expr->SetKind(kind_);
   expr->SetMutableStateForCopy(*this);
   return expr;
 }

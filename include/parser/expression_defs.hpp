@@ -73,7 +73,8 @@ using alias_oid_t = std::size_t;
   T(ExpressionType, PLACEHOLDER)                                                                   \
   T(ExpressionType, COLUMN_REF)                                                                    \
   T(ExpressionType, FUNCTION_REF)                                                                  \
-  T(ExpressionType, TABLE_REF)
+  T(ExpressionType, TABLE_REF)                                                                     \
+  T(ExpressionType, OPERATOR_ROW)
 
 ENUM_DEFINE(ExpressionType, u8, EXPRESSION_TYPE_ENUM);
 #undef EXPRESSION_TYPE_ENUM
