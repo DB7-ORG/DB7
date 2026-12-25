@@ -169,16 +169,6 @@ void BinderUtil::CheckAndTryPromoteType(const ManagedPointer<parser::ConstantVal
 
 constexpr int kMaxDecimalPrecision = 18;
 
-int IntegerRank(SqlTypeId id) {
-  switch (id) {
-  case SqlTypeId::TinyInt: return 1;
-  case SqlTypeId::SmallInt: return 2;
-  case SqlTypeId::Integer: return 3;
-  case SqlTypeId::BigInt: return 4;
-  default: return 0;
-  }
-}
-
 // Decimal digits needed to the left of the point.
 int IntegerDigits(const SqlType &t) {
   switch (t.id) {
@@ -189,10 +179,6 @@ int IntegerDigits(const SqlType &t) {
   case SqlTypeId::Decimal: return t.precision - t.scale;
   default: return 0;
   }
-}
-
-bool IsNumeric(SqlTypeId id) {
-  return IntegerRank(id) > 0 || id == SqlTypeId::Decimal || id == SqlTypeId::Double;
 }
 
 // Smallest DECIMAL(p, s) that holds every value of both l and r.
@@ -227,7 +213,7 @@ std::optional<SqlType> BinderUtil::CommonComparisonType(const SqlType &l, const 
   if (IsNumeric(l.id) && IsNumeric(r.id)) {
     if (l.id == SqlTypeId::Double || r.id == SqlTypeId::Double) return SqlType(SqlTypeId::Double);
     if (l.id == SqlTypeId::Decimal || r.id == SqlTypeId::Decimal) return CommonDecimal(l, r);
-    return SqlType(IntegerRank(l.id) > IntegerRank(r.id) ? l.id : r.id); // both integers
+    return SqlType(NumericRank(l.id) > NumericRank(r.id) ? l.id : r.id);
   }
 
   const auto is_datetime = [](SqlTypeId id) {

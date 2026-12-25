@@ -160,6 +160,32 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::VariableSetStatement> node) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::AggregateExpression> expr) {
   BINDER_LOG_TRACE("Visiting AggregateExpression ...");
   SqlNodeVisitor::Visit(expr);
+
+  const auto arg = expr->GetChild(0);
+  const SqlTypeId type = expr->GetChild(0)->GetReturnValueType().id;
+
+  if (arg->GetExpressionType() == parser::ExpressionType::STAR &&
+      expr->GetExpressionType() != parser::ExpressionType::AGGREGATE_COUNT) {
+    throw BINDER_EXCEPTION("only count can be used with *", ErrorCode::ERRCODE_UNDEFINED_FUNCTION);
+  }
+
+  switch (expr->GetExpressionType()) {
+  case parser::ExpressionType::AGGREGATE_SUM:
+  case parser::ExpressionType::AGGREGATE_AVG:
+    if (!IsNumeric(type)) {
+      throw BINDER_EXCEPTION("sum and avg need a numeric argument",
+                             ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+    }
+    break;
+  case parser::ExpressionType::AGGREGATE_MIN:
+  case parser::ExpressionType::AGGREGATE_MAX:
+    if (type == SqlTypeId::Boolean) {
+      throw BINDER_EXCEPTION("min and max don't work on booleans",
+                             ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+    }
+    break;
+  default: break; // count takes anything
+  }
   expr->DeriveReturnValueType();
 }
 
@@ -405,19 +431,34 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::OperatorExpression> expr) {
   BINDER_LOG_TRACE("Visiting OperatorExpression ...");
   SqlNodeVisitor::Visit(expr);
 
+  const auto unify = [&] {
+    return UnifyOperands(expr.CastManagedPointerTo<parser::AbstractExpression>(), 0,
+                         expr->GetChildrenSize());
+  };
+
   switch (expr->GetExpressionType()) {
-  case parser::ExpressionType::OPERATOR_ROW: return;
-  case parser::ExpressionType::OPERATOR_NOT: {
-    CoerceToBoolean(expr->GetChild(0), "NOT");
-    break;
-  }
+  case parser::ExpressionType::OPERATOR_ROW: return; // each field keeps its own type
+  case parser::ExpressionType::OPERATOR_NOT: CoerceToBoolean(expr->GetChild(0), "NOT"); break;
   case parser::ExpressionType::OPERATOR_IS_NULL:
   case parser::ExpressionType::OPERATOR_IS_NOT_NULL:
-  case parser::ExpressionType::OPERATOR_EXISTS: break;
-  default: // arithmetic, NULLIF, COALESCE
-    UnifyOperands(expr.CastManagedPointerTo<parser::AbstractExpression>(), 0,
-                  expr->GetChildrenSize());
+  case parser::ExpressionType::OPERATOR_EXISTS: break; // work on any type
+  case parser::ExpressionType::OPERATOR_NULL_IF:
+  case parser::ExpressionType::OPERATOR_COALESCE: unify(); break; // any type, but the same one
+  case parser::ExpressionType::OPERATOR_CONCAT: {
+    const auto type = unify();
+    if (!type.has_value() || type->id != SqlTypeId::Varchar) {
+      throw BINDER_EXCEPTION("|| needs text operands", ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+    }
     break;
+  }
+  default: { // + - * / % and unary minus
+    const auto type = unify();
+    if (!type.has_value() || !IsNumeric(type->id)) {
+      throw BINDER_EXCEPTION("arithmetic needs numeric operands",
+                             ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+    }
+    break;
+  }
   }
 
   expr->DeriveReturnValueType();

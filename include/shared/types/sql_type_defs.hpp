@@ -112,4 +112,31 @@ inline std::string SqlTypeToString(SqlType t) {
   return std::string(SqlTypeIdToString(t.id));
 }
 
+// Rank of a numeric operand type: the wider type wins. Matches the order the
+// old type_id enum relied on (signed < unsigned < DOUBLE), with DECIMAL just
+// below DOUBLE. -1 for types arithmetic doesn't accept.
+// TODO: the binder should own these rules (and insert casts); this only gives
+// the parse tree a best-effort type.
+inline int NumericRank(SqlTypeId id) {
+  switch (id) {
+  case SqlTypeId::Boolean: return 0;
+  case SqlTypeId::TinyInt: return 1;
+  case SqlTypeId::SmallInt: return 2;
+  case SqlTypeId::Integer: return 3;
+  case SqlTypeId::BigInt: return 4;
+  case SqlTypeId::Decimal: return 9;
+  case SqlTypeId::Double: return 10;
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp:
+  case SqlTypeId::Varchar:
+  case SqlTypeId::Varbinary:
+  case SqlTypeId::Invalid: return -1;
+  }
+  return -1;
+}
+
+inline bool IsNumeric(const SqlTypeId id) {
+  return id != SqlTypeId::Boolean && NumericRank(id) >= 0;
+}
+
 } // namespace db7

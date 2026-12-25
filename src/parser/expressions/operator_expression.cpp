@@ -19,29 +19,6 @@ std::unique_ptr<AbstractExpression> OperatorExpression::CopyWithChildren(
   return expr;
 }
 
-// Rank of a numeric operand type: the wider type wins. Matches the order the
-// old type_id enum relied on (signed < unsigned < DOUBLE), with DECIMAL just
-// below DOUBLE. -1 for types arithmetic doesn't accept.
-// TODO: the binder should own these rules (and insert casts); this only gives
-// the parse tree a best-effort type.
-static int NumericRank(SqlTypeId id) {
-  switch (id) {
-  case SqlTypeId::Boolean: return 0;
-  case SqlTypeId::TinyInt: return 1;
-  case SqlTypeId::SmallInt: return 2;
-  case SqlTypeId::Integer: return 3;
-  case SqlTypeId::BigInt: return 4;
-  case SqlTypeId::Decimal: return 9;
-  case SqlTypeId::Double: return 10;
-  case SqlTypeId::Date:
-  case SqlTypeId::Timestamp:
-  case SqlTypeId::Varchar:
-  case SqlTypeId::Varbinary:
-  case SqlTypeId::Invalid: return -1;
-  }
-  return -1;
-}
-
 void OperatorExpression::DeriveReturnValueType() {
   // NOT, IS [NOT] NULL and EXISTS are boolean; IS [NOT] NULL and EXISTS are
   // never NULL themselves
@@ -50,6 +27,9 @@ void OperatorExpression::DeriveReturnValueType() {
   case ExpressionType::OPERATOR_NOT: this->SetReturnValueType(SqlType(SqlTypeId::Boolean)); return;
   case ExpressionType::OPERATOR_IS_NULL:
   case ExpressionType::OPERATOR_IS_NOT_NULL:
+  case ExpressionType::OPERATOR_CONCAT:
+    this->SetReturnValueType(SqlType(SqlTypeId::Varchar));
+    return;
   case ExpressionType::OPERATOR_EXISTS:
     this->SetReturnValueType(SqlType(SqlTypeId::Boolean));
     return;
@@ -77,7 +57,7 @@ void OperatorExpression::DeriveReturnValueType() {
         return NumericRank(t1->GetReturnValueType().id) < NumericRank(t2->GetReturnValueType().id);
       });
   SqlType type = (*max_type_child)->GetReturnValueType();
-  DB7_ASSERT(NumericRank(type.id) >= 0, "Invalid operand type in Operator Expression.");
+  DB7_ASSERT(IsNumeric(type.id), "Invalid operand type in Operator Expression.");
 
   this->SetReturnValueType(type);
 }
