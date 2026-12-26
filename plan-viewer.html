@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Query plan viewer</title>
+<meta name="claude:search" content="A viewer for database query plans saved as JSON. Open, drop or paste a plan.json file and it draws the operators as a tree, with scans at the bottom and the final result at the top. Click an operator to see its conditions, columns and raw JSON, or copy the plan as text. Similar to an EXPLAIN plan visualizer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#000);--ink:light-dark(#000,#fff);--field:light-dark(#b8f5d0,#0c2417);--line:light-dark(#000,#b8f5d0);--card:light-dark(#fff,#000);--leaf:light-dark(#000,#b8f5d0);--leafink:light-dark(#fff,#000);--soft:light-dark(#555,#aaa);--bad:light-dark(#b3001b,#ff8a94)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.05;margin:0}
+button,select,textarea{font:inherit;color:inherit}
+.b{min-height:44px;padding:0 16px;border:2px solid var(--ink);background:var(--bg);border-radius:6px;font-weight:500;cursor:pointer}
+.b:hover{background:var(--field)}
+.b.main{background:var(--ink);color:var(--bg)}
+:focus-visible{outline:3px solid light-dark(#0a7a3f,#fff);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:24px max(16px,3vw) 18px;display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center;justify-content:space-between}
+h1{font-size:clamp(32px,4vw,40px)}
+.bar{display:flex;flex-wrap:wrap;gap:8px}
+#err{margin:0;padding:0 max(16px,3vw) 14px;color:var(--bad);font-weight:500}#err:empty{display:none}
+</style>
+<header>
+  <h1>Query plan viewer</h1>
+  <div class="bar">
+    <button class="b main" id="open">Open plan.json</button>
+    <button class="b" id="paste">Paste JSON</button>
+    <select class="b" id="ex" aria-label="Load an example"><option value="">Examples</option><option value="customer">Your customer query</option><option value="join">Made-up join query</option></select>
+    <button class="b" id="copy">Copy as text</button>
+    <input type="file" id="file" accept=".json,application/json,text/plain" hidden>
+  </div>
+</header>
+<p id="err" role="alert"></p>
+
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr)}
+#stage{background:var(--field);position:relative}
+#stage.drop{box-shadow:inset 0 0 0 6px var(--line)}
+.cap{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:12px max(16px,3vw) 0;font-size:14px}
+.cap .b{min-width:44px;padding:0 12px;background:transparent}.cap .b:hover{background:var(--card)}
+#view{overflow:auto;padding:20px max(16px,3vw) 32px;min-height:380px;max-height:74vh}
+#size{margin:0 auto;position:relative}
+#tree{position:absolute;left:0;top:0;transform-origin:0 0}
+#tree svg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.n{position:absolute;width:max-content;max-width:290px;min-width:130px;padding:12px 15px;text-align:left;background:var(--card);border:2px solid var(--line);border-radius:8px;cursor:pointer;font-size:14px;line-height:1.4}
+.n b{display:block;font:700 18px/1.2 "Space Grotesk",Inter,sans-serif}
+.n span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;margin-top:4px}
+.n i{font-style:normal;opacity:.65}
+.n.leaf{background:var(--leaf);color:var(--leafink)}
+.n[aria-pressed=true]{box-shadow:0 0 0 5px light-dark(#0a7a3f,#fff)}
+</style>
+<main>
+  <section id="stage" aria-label="Plan tree">
+    <div class="cap"><span id="note"></span><span class="bar"><button class="b" id="out" aria-label="Zoom out">−</button><button class="b" id="fit">Fit</button><button class="b" id="in" aria-label="Zoom in">+</button></span></div>
+    <div id="view"><div id="size"><div id="tree"></div></div></div>
+  </section>
+  <style>
+  #side{padding:24px max(16px,3vw) 40px}
+  #side h2{font-size:28px;margin-bottom:16px;overflow-wrap:anywhere}
+  dl{margin:0 0 20px}dt{color:var(--soft);font-size:14px}dd{margin:0 0 12px;overflow-wrap:anywhere;font-weight:500}
+  summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500;text-decoration:underline;text-underline-offset:4px}
+  pre{margin:0;overflow:auto;max-height:420px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;border:1px solid var(--soft);border-radius:6px;padding:12px}
+  @media(min-width:960px){main{grid-template-columns:minmax(0,1fr) 340px}#side{padding:24px 28px 40px}#view{min-height:calc(100vh - 170px);max-height:calc(100vh - 170px)}}
+  </style>
+  <aside id="side" aria-live="polite"></aside>
+</main>
+
+<style>
+dialog{width:min(720px,calc(100vw - 32px));border:2px solid var(--ink);border-radius:10px;background:var(--bg);color:var(--ink);padding:22px}
+dialog::backdrop{background:#0008}
+dialog h2{font-size:26px}
+textarea{width:100%;height:44vh;margin:14px 0;padding:12px;font:16px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);border:2px solid var(--ink);border-radius:6px;resize:vertical}
+</style>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt">Paste plan JSON</h2><textarea id="txt" aria-label="Plan JSON" spellcheck="false"></textarea><div class="bar"><button class="b main" id="draw">Draw plan</button><button class="b" id="cancel">Cancel</button></div></dialog>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const make = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+
+// ---------- Reading the plan ----------
+const INFIX = {
+  COMPARE_EQUAL: '=', COMPARE_NOT_EQUAL: '!=', COMPARE_LESS_THAN: '<', COMPARE_GREATER_THAN: '>',
+  COMPARE_LESS_THAN_OR_EQUAL_TO: '<=', COMPARE_GREATER_THAN_OR_EQUAL_TO: '>=',
+  CONJUNCTION_AND: 'AND', CONJUNCTION_OR: 'OR',
+  OPERATOR_PLUS: '+', OPERATOR_MINUS: '-', OPERATOR_MULTIPLY: '*', OPERATOR_DIVIDE: '/',
+};
+const aliasName = a => a == null ? '' : typeof a === 'object' ? String(a.name ?? '') : String(a);
+const list = v => Array.isArray(v) ? v : [];
+
+function expr(e, nested) {
+  if (e == null || typeof e !== 'object') return String(e);
+  const type = String(e.expression_type ?? '?'), kids = list(e.children);
+  if (type === 'COLUMN_VALUE') { const t = aliasName(e.table_name); return (t ? t + '.' : '') + e.column_name; }
+  if (type === 'STAR') return '*';
+  if (type === 'VALUE_CONSTANT' && 'value' in e) return typeof e.value === 'object' ? JSON.stringify(e.value) : String(e.value);
+  if (!kids.length) return String(e.expression_name || type);
+  if (INFIX[type] && kids.length > 1) {
+    const s = kids.map(k => expr(k, true)).join(` ${INFIX[type]} `);
+    return nested ? `(${s})` : s;
+  }
+  return `${type.replace(/^AGGREGATE_/, '')}(${kids.map(k => expr(k)).join(', ')})`;
+}
+const named = e => { const s = expr(e), a = aliasName(e?.alias); return s + (a && a !== s ? ` AS ${a}` : ''); };
+const preds = ps => ps.map(p => expr(p.expr ?? p, ps.length > 1)).join(' AND ');
+const opName = n => String(n.type ?? 'Unknown').replace(/^Logical/, '') + (n.type === 'Unknown' && n.op_type != null ? ` (op_type ${n.op_type})` : '');
+
+// [label, text] pairs. Goes by the fields that are there, so new operators still show something.
+function facts(n) {
+  const f = [], table = n.table ?? '', alias = aliasName(n.table_alias);
+  if (table) f.push(['table', table + (alias && alias !== table ? ` AS ${alias}` : '')]);
+  else if (alias) f.push(['alias', alias]);
+  else if ('table' in n) f.push(['table', '(no table, one row)']); // SELECT without FROM
+  if (list(n.expressions).length) f.push(['output', n.expressions.map(named).join(', ')]);
+  if (list(n.columns).length) f.push([/Aggregate/.test(n.type) ? 'group by' : 'columns', n.columns.map(named).join(', ')]);
+  if (list(n.alias_to_expr_map).length) f.push(['output', n.alias_to_expr_map.map(m => `${expr(m.expr)} AS ${aliasName(m.alias)}`).join(', ')]);
+  if (list(n.join_predicates).length) f.push(['on', preds(n.join_predicates)]);
+  if (list(n.predicates).length) f.push(['where', preds(n.predicates)]);
+  if (list(n.having).length) f.push(['having', preds(n.having)]);
+  if ('limit' in n) f.push(['limit', String(n.limit)]);
+  if (n.offset) f.push(['offset', String(n.offset)]);
+  if (list(n.sort_exprs).length) f.push(['order by', n.sort_exprs.map((e, i) => expr(e) + (n.sort_directions?.[i] === 1 ? ' DESC' : '')).join(', ')]);
+  if (n.is_for_update) f.push(['lock', 'FOR UPDATE']);
+  const info = n.create_info, made = info && (info.table_name ?? info.name);
+  if (made) f.push(['creates', aliasName(made)]);
+  return f;
+}
+
+function asText(n, indent = '') {
+  const kids = list(n.children);
+  const line = [opName(n), ...facts(n).map(([k, v]) => k === 'table' ? v : k === 'output' || k === 'columns' ? `[${v}]` : k === 'limit' ? v : `${k.toUpperCase()} ${v}`)].join(' ');
+  return line + '\n' + kids.map((c, i) => {
+    const last = i === kids.length - 1;
+    return indent + (last ? '└── ' : '├── ') + asText(c, indent + (last ? '    ' : '│   '));
+  }).join('');
+}
+
+// ---------- Drawing ----------
+let plan = null, source = '', note = '', nodes = [], picked = 0, zoom = 1, W = 0, H = 0;
+const GAPX = 32, GAPY = 58;
+
+function build() {
+  const tree = $('tree'); tree.replaceChildren(); nodes = [];
+  (function add(data, parent, depth) {
+    const el = make('button', null, 'n'), item = { data, parent, depth, el, kids: [] }, i = nodes.push(item) - 1;
+    if (!list(data.children).length) el.classList.add('leaf');
+    el.append(make('b', opName(data)));
+    for (const [k, v] of facts(data)) { const s = make('span'); if (k !== 'table' && k !== 'output') s.append(make('i', k + ' ')); s.append(v); el.append(s); }
+    el.onclick = () => pick(i);
+    tree.append(el);
+    parent?.kids.push(item);
+    list(data.children).forEach(c => add(c, item, depth + 1));
+  })(plan, null, 0);
+  layout(); fit(); pick(Math.min(picked, nodes.length - 1));
+}
+
+function layout() {
+  const rowH = [];
+  for (const n of nodes) { n.w = n.el.offsetWidth; n.h = n.el.offsetHeight; rowH[n.depth] = Math.max(rowH[n.depth] || 0, n.h); }
+  const top = []; rowH.reduce((y, h, i) => (top[i] = y, y + h + GAPY), 0);
+  const span = n => n.span = Math.max(n.w, n.kids.reduce((s, k) => s + span(k), 0) + GAPX * Math.max(0, n.kids.length - 1));
+  const place = (n, x) => {
+    const inner = n.kids.reduce((s, k) => s + k.span, 0) + GAPX * Math.max(0, n.kids.length - 1);
+    let at = x + (n.span - inner) / 2;
+    for (const k of n.kids) { place(k, at); at += k.span + GAPX; }
+    n.x = n.kids.length ? (n.kids[0].x + n.kids[0].w / 2 + n.kids.at(-1).x + n.kids.at(-1).w / 2) / 2 - n.w / 2 : x + (n.span - n.w) / 2;
+    n.x = Math.max(x, Math.min(n.x, x + n.span - n.w));
+    n.y = top[n.depth];
+  };
+  W = span(nodes[0]); place(nodes[0], 0);
+  H = Math.max(...nodes.map(n => n.y + n.h));
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('aria-hidden', 'true');
+  for (const n of nodes) {
+    n.el.style.left = n.x + 'px'; n.el.style.top = n.y + 'px';
+    if (!n.parent) continue;
+    // Rows flow from the child up into its parent.
+    const p = n.parent, i = p.kids.indexOf(n) + 1, x1 = n.x + n.w / 2, y1 = n.y, x2 = p.x + p.w * i / (p.kids.length + 1), y2 = p.y + p.h + 14, m = (y1 + y2) / 2;
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', `M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}`);
+    path.setAttribute('style', 'fill:none;stroke:var(--line);stroke-width:2');
+    const tip = document.createElementNS(NS, 'path');
+    tip.setAttribute('d', `M${x2} ${y2 - 8}l6 10h-12z`); tip.setAttribute('style', 'fill:var(--line)');
+    svg.append(path, tip);
+  }
+  $('tree').querySelector('svg')?.remove(); $('tree').prepend(svg);
+}
+
+function setZoom(z) {
+  zoom = Math.min(2, Math.max(.3, z));
+  $('tree').style.transform = `scale(${zoom})`;
+  $('size').style.width = W * zoom + 'px'; $('size').style.height = H * zoom + 'px';
+}
+function fit() {
+  const cs = getComputedStyle($('view'));
+  const w = $('view').clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), h = $('view').clientHeight - 60;
+  setZoom(Math.max(.6, Math.min(1.3, w / W, innerWidth >= 960 ? h / H : 1)));
+}
+
+function pick(i) {
+  picked = i;
+  nodes.forEach((n, k) => n.el.setAttribute('aria-pressed', k === i));
+  const { data } = nodes[i], side = $('side'), dl = make('dl'), { children, ...own } = data;
+  const rows = facts(data);
+  for (const [k, v] of rows) dl.append(make('dt', k[0].toUpperCase() + k.slice(1)), make('dd', v));
+  if (!rows.length) dl.append(make('dt', 'No columns or conditions on this operator.'));
+  const raw = make('details'); raw.append(make('summary', 'Raw JSON of this operator'), make('pre', JSON.stringify(own, null, 2)));
+  raw.open = !!side.querySelector('details')?.open;
+  side.replaceChildren(make('h2', opName(data)), dl, raw);
+}
+
+// ---------- Loading ----------
+function check(n, path = 'the root') {
+  if (n === null || typeof n !== 'object' || Array.isArray(n)) throw Error(`Expected an operator object at ${path}.`);
+  if (!('type' in n)) throw Error(`The operator at ${path} has no "type". Is this the output of node->ToJson()?`);
+  list(n.children).forEach((c, i) => check(c, `${path} > child ${i + 1}`));
+}
+function load(text, label, keep) {
+  try {
+    const p = JSON.parse(text); check(p);
+    plan = p; source = text; note = label; if (!keep) picked = 0;
+    $('err').textContent = ''; build();
+    $('note').textContent = `${label} · ${nodes.length} operator${nodes.length === 1 ? '' : 's'}, rows flow upward`;
+    try { localStorage.setItem('plan-viewer', JSON.stringify({ source, note })); } catch {}
+    return true;
+  } catch (e) { $('err').textContent = `Could not read that plan. ${e.message}`; return false; }
+}
+const readFile = f => f && f.text().then(t => load(t, f.name), () => $('err').textContent = 'Could not read that file.');
+
+// ---------- Examples ----------
+const col = (t, c) => ({ alias: '', children: [], column_name: c, expression_name: c, expression_type: 'COLUMN_VALUE', table_name: { name: t } });
+const val = v => ({ alias: '', children: [], expression_name: '', expression_type: 'VALUE_CONSTANT', value: v });
+const op = (type, ...children) => ({ alias: '', children, expression_name: '', expression_type: type });
+const pred = (e, ...t) => ({ expr: e, table_aliases: t.map(name => ({ name })) });
+const get = (table, a, predicates = []) => ({ type: 'LogicalGet', table, table_alias: { name: a }, predicates, is_for_update: false, children: [] });
+const total = { ...op('AGGREGATE_SUM', col('o', 'amount')), alias: 'total' };
+const EX = {
+  customer: ['Your customer query', { type: 'LogicalProjection', expressions: ['id', 'age'].map((c, i) => ({ alias: '', children: [], column_name: c, column_oid: i, database_oid: 1, depth: 0, expression_name: c, expression_type: 'COLUMN_VALUE', has_subquery: false, return_value_type: { id: 3, precision: 0, scale: 0 }, table_name: { name: 'customer', serial_no: 1, serial_valid: true }, table_oid: 2 })), children: [{ type: 'LogicalGet', table: 'customer', table_alias: { name: 'customer', serial_no: 1, serial_valid: true }, predicates: [], is_for_update: false, children: [] }] }],
+  join: ['Made-up join query', { type: 'LogicalLimit', limit: 10, offset: 0, sort_exprs: [op('AGGREGATE_SUM', col('o', 'amount'))], sort_directions: [1], children: [{ type: 'LogicalProjection', expressions: [col('c', 'name'), total], children: [{ type: 'LogicalAggregateAndGroupBy', columns: [col('c', 'name')], having: [], children: [{ type: 'LogicalInnerJoin', join_predicates: [pred(op('COMPARE_EQUAL', col('c', 'id'), col('o', 'customer_id')), 'c', 'o')], children: [get('customer', 'c', [pred(op('COMPARE_GREATER_THAN', col('c', 'age'), val(30)), 'c')]), get('orders', 'o')] }] }] }] }],
+};
+const example = k => load(JSON.stringify(EX[k][1], null, 2), EX[k][0]);
+
+// ---------- Controls ----------
+$('open').onclick = () => $('file').click();
+$('file').onchange = e => { readFile(e.target.files[0]); e.target.value = ''; };
+$('paste').onclick = () => { $('dlg').showModal(); $('txt').focus(); };
+$('cancel').onclick = () => $('dlg').close();
+$('draw').onclick = () => { $('dlg').close(); if (load($('txt').value, 'Pasted plan')) $('txt').value = ''; };
+$('ex').onchange = e => { if (e.target.value) example(e.target.value); e.target.value = ''; };
+$('copy').onclick = async () => {
+  let ok = true; try { await navigator.clipboard.writeText(asText(plan)); } catch { ok = false; }
+  $('copy').textContent = ok ? 'Copied' : 'Copy was blocked'; setTimeout(() => $('copy').textContent = 'Copy as text', 1500);
+};
+$('in').onclick = () => setZoom(zoom * 1.2); $('out').onclick = () => setZoom(zoom / 1.2); $('fit').onclick = fit;
+addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('stage').classList.remove('drop'); });
+addEventListener('drop', e => { e.preventDefault(); $('stage').classList.remove('drop'); readFile(e.dataTransfer.files[0]); });
+
+function start(state) {
+  let s = state;
+  if (!s?.source) try { s = JSON.parse(localStorage.getItem('plan-viewer')); } catch {}
+  picked = state?.picked || 0;
+  if (!(s?.source && load(s.source, s.note || 'Last plan', true))) example('customer');
+  if (state?.draft) $('txt').value = state.draft;
+  document.fonts?.ready.then(() => { layout(); fit(); });
+  let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; fit(); } });
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ source, note, picked, draft: $('txt').value }));
+hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
+}
+</script>
+</body>
+</html>

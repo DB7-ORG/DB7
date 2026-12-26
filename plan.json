@@ -1,0 +1,290 @@
+{
+  "children": [
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "children": [],
+                  "is_for_update": false,
+                  "predicates": [],
+                  "table": "customer",
+                  "table_alias": {
+                    "name": "c",
+                    "serial_no": 1,
+                    "serial_valid": true
+                  },
+                  "type": "LogicalGet"
+                },
+                {
+                  "children": [],
+                  "is_for_update": false,
+                  "predicates": [],
+                  "table": "customer",
+                  "table_alias": {
+                    "name": "c1",
+                    "serial_no": 2,
+                    "serial_valid": true
+                  },
+                  "type": "LogicalGet"
+                }
+              ],
+              "join_predicates": [
+                {
+                  "expr": {
+                    "alias": "",
+                    "children": [
+                      {
+                        "alias": "",
+                        "children": [],
+                        "column_name": "id",
+                        "column_oid": 0,
+                        "database_oid": 1,
+                        "depth": 0,
+                        "expression_name": "",
+                        "expression_type": "COLUMN_VALUE",
+                        "has_subquery": false,
+                        "return_value_type": {
+                          "id": 3,
+                          "precision": 0,
+                          "scale": 0
+                        },
+                        "table_name": {
+                          "name": "c1",
+                          "serial_no": 2,
+                          "serial_valid": true
+                        },
+                        "table_oid": 2
+                      },
+                      {
+                        "alias": "",
+                        "children": [],
+                        "column_name": "id",
+                        "column_oid": 0,
+                        "database_oid": 1,
+                        "depth": 0,
+                        "expression_name": "",
+                        "expression_type": "COLUMN_VALUE",
+                        "has_subquery": false,
+                        "return_value_type": {
+                          "id": 3,
+                          "precision": 0,
+                          "scale": 0
+                        },
+                        "table_name": {
+                          "name": "c",
+                          "serial_no": 1,
+                          "serial_valid": true
+                        },
+                        "table_oid": 2
+                      }
+                    ],
+                    "depth": 0,
+                    "expression_name": "",
+                    "expression_type": "COMPARE_EQUAL",
+                    "has_subquery": false,
+                    "return_value_type": {
+                      "id": 0,
+                      "precision": 0,
+                      "scale": 0
+                    }
+                  },
+                  "table_aliases": [
+                    {
+                      "name": "c",
+                      "serial_no": 1,
+                      "serial_valid": true
+                    },
+                    {
+                      "name": "c1",
+                      "serial_no": 2,
+                      "serial_valid": true
+                    }
+                  ]
+                }
+              ],
+              "type": "LogicalInnerJoin"
+            }
+          ],
+          "predicates": [
+            {
+              "expr": {
+                "alias": "",
+                "children": [
+                  {
+                    "alias": "",
+                    "children": [],
+                    "column_name": "id",
+                    "column_oid": 0,
+                    "database_oid": 1,
+                    "depth": 0,
+                    "expression_name": "",
+                    "expression_type": "COLUMN_VALUE",
+                    "has_subquery": false,
+                    "return_value_type": {
+                      "id": 3,
+                      "precision": 0,
+                      "scale": 0
+                    },
+                    "table_name": {
+                      "name": "c",
+                      "serial_no": 1,
+                      "serial_valid": true
+                    },
+                    "table_oid": 2
+                  },
+                  {
+                    "alias": "",
+                    "children": [],
+                    "depth": -1,
+                    "expression_name": "",
+                    "expression_type": "VALUE_CONSTANT",
+                    "has_subquery": false,
+                    "return_value_type": {
+                      "id": 3,
+                      "precision": 0,
+                      "scale": 0
+                    },
+                    "value": 5
+                  }
+                ],
+                "depth": 0,
+                "expression_name": "",
+                "expression_type": "COMPARE_EQUAL",
+                "has_subquery": false,
+                "return_value_type": {
+                  "id": 0,
+                  "precision": 0,
+                  "scale": 0
+                }
+              },
+              "table_aliases": [
+                {
+                  "name": "c",
+                  "serial_no": 1,
+                  "serial_valid": true
+                }
+              ]
+            }
+          ],
+          "type": "LogicalFilter"
+        },
+        {
+          "children": [
+            {
+              "children": [],
+              "is_for_update": false,
+              "predicates": [],
+              "table": "",
+              "table_alias": {
+                "name": "",
+                "serial_valid": false
+              },
+              "type": "LogicalGet"
+            }
+          ],
+          "expressions": [
+            {
+              "alias": "",
+              "children": [],
+              "column_name": "age",
+              "column_oid": 1,
+              "database_oid": 1,
+              "depth": 0,
+              "expression_name": "age",
+              "expression_type": "COLUMN_VALUE",
+              "has_subquery": false,
+              "return_value_type": {
+                "id": 3,
+                "precision": 0,
+                "scale": 0
+              },
+              "table_name": {
+                "name": "c1",
+                "serial_no": 2,
+                "serial_valid": true
+              },
+              "table_oid": 2
+            }
+          ],
+          "type": "LogicalProjection"
+        }
+      ],
+      "join_predicates": [],
+      "type": "LogicalSingleJoin"
+    }
+  ],
+  "expressions": [
+    {
+      "alias": "",
+      "children": [],
+      "column_name": "id",
+      "column_oid": 0,
+      "database_oid": 1,
+      "depth": 0,
+      "expression_name": "id",
+      "expression_type": "COLUMN_VALUE",
+      "has_subquery": false,
+      "return_value_type": {
+        "id": 3,
+        "precision": 0,
+        "scale": 0
+      },
+      "table_name": {
+        "name": "c",
+        "serial_no": 1,
+        "serial_valid": true
+      },
+      "table_oid": 2
+    },
+    {
+      "alias": "a",
+      "children": [],
+      "depth": 0,
+      "expression_name": "a",
+      "expression_type": "ROW_SUBQUERY",
+      "has_subquery": true,
+      "return_value_type": {
+        "id": 3,
+        "precision": 0,
+        "scale": 0
+      },
+      "subselect": {
+        "from": null,
+        "group_by": null,
+        "limit": null,
+        "order_by": null,
+        "select": [
+          {
+            "alias": "",
+            "children": [],
+            "column_name": "age",
+            "column_oid": 1,
+            "database_oid": 1,
+            "depth": 0,
+            "expression_name": "age",
+            "expression_type": "COLUMN_VALUE",
+            "has_subquery": false,
+            "return_value_type": {
+              "id": 3,
+              "precision": 0,
+              "scale": 0
+            },
+            "table_name": {
+              "name": "c1",
+              "serial_no": 2,
+              "serial_valid": true
+            },
+            "table_oid": 2
+          }
+        ],
+        "select_distinct": false,
+        "stmt_type": 1,
+        "where": null
+      }
+    }
+  ],
+  "type": "LogicalProjection"
+}

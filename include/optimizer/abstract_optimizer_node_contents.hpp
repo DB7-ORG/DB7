@@ -4,6 +4,7 @@
 #include "parser/expression_defs.hpp"
 #include "shared/hash_util.hpp"
 #include "shared/managed_pointer.hpp"
+#include "third_party/json.hpp"
 
 namespace db7::optimizer {
 
@@ -87,6 +88,13 @@ public:
     parser::ExpressionType exp_type = GetExpType();
     return (op_type != OperatorType::UNDEFINED) ? HashUtil::Hash(op_type)
                                                 : HashUtil::Hash(exp_type);
+  }
+
+  virtual nlohmann::json ToJson() const {
+    nlohmann::json j;
+    j["type"] = "Unknown";
+    j["op_type"] = static_cast<int>(GetOpType());
+    return j;
   }
 };
 } // namespace db7::optimizer

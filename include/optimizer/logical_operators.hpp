@@ -6,13 +6,21 @@
 #include "parser/expressions/abstract_expression.hpp"
 #include "shared/identifier.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <cstddef>
+#include <memory>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace db7::optimizer {
+
+// JSON: ToJson() writes the node's own fields plus "type" (its kName), not its children.
+// FromJson() fills a node made with arena.New<T>() and returns the expressions it created. The
+// node only points to them, so the caller must keep them alive as long as the node.
 
 class LogicalCreateTable final : public OperatorNodeContents<LogicalCreateTable> {
 public:
@@ -23,13 +31,15 @@ private:
   ManagedPointer<catalog::CreateTableInfo> create_info_;
 
 public:
-  static Operator Make(ManagedPointer<catalog::CreateTableInfo> create_info, QueryArena &arena_) {
-    auto op = arena_.New<LogicalCreateTable>();
-    op->create_info_ = std::move(create_info);
-    return Operator(op->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(ManagedPointer<catalog::CreateTableInfo> create_info, QueryArena &arena_);
 
   const ManagedPointer<catalog::CreateTableInfo> GetCreateInfo() const { return create_info_; }
+
+  nlohmann::json ToJson() const override;
+
+  /** Takes the arena because the new CreateTableInfo needs an owner. */
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j,
+                                                                    QueryArena &arena_);
 };
 
 class LogicalGet final : public OperatorNodeContents<LogicalGet> {
@@ -45,23 +55,11 @@ private:
 
 public:
   /** SELECT without FROM: no table. */
-  static Operator Make(QueryArena &arena_) {
-    auto get = arena_.New<LogicalGet>();
-    get->table_ = "";
-    get->is_for_update_ = false;
-    return Operator(get->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
   static Operator Make(QueryArena &arena_, const Identifier &table,
                        std::vector<AnnotatedExpression> predicates, parser::AliasType table_alias,
-                       bool is_for_update) {
-    auto get = arena_.New<LogicalGet>();
-    get->table_ = table;
-    get->predicates_ = std::move(predicates);
-    get->table_alias_ = std::move(table_alias);
-    get->is_for_update_ = is_for_update;
-    return Operator(get->Cast<BaseOperatorNodeContents>());
-  }
+                       bool is_for_update);
 
   const Identifier &GetTable() const { return table_; }
 
@@ -70,6 +68,10 @@ public:
   const parser::AliasType &GetTableAlias() const { return table_alias_; }
 
   bool IsForUpdate() const { return is_for_update_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 class LogicalFilter final : public OperatorNodeContents<LogicalFilter> {
@@ -81,13 +83,13 @@ private:
   std::vector<AnnotatedExpression> predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&predicates) {
-    auto op = arena_.New<LogicalFilter>();
-    op->predicates_ = std::move(predicates);
-    return Operator(op->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&predicates);
 
   const std::vector<AnnotatedExpression> &GetPredicates() const { return predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 class LogicalProjection final : public OperatorNodeContents<LogicalProjection> {
@@ -100,15 +102,15 @@ private:
 
 public:
   static Operator Make(QueryArena &arena_,
-                       std::vector<ManagedPointer<parser::AbstractExpression>> &&expressions) {
-    auto op = arena_.New<LogicalProjection>();
-    op->expressions_ = std::move(expressions);
-    return Operator(op->Cast<BaseOperatorNodeContents>());
-  }
+                       std::vector<ManagedPointer<parser::AbstractExpression>> &&expressions);
 
   const std::vector<ManagedPointer<parser::AbstractExpression>> &GetExpressions() const {
     return expressions_;
   }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 /** The right side may use columns of the left side. Must be gone after unnesting. */
@@ -121,18 +123,15 @@ private:
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_) {
-    auto join = arena_.New<LogicalDependentJoin>();
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates) {
-    auto join = arena_.New<LogicalDependentJoin>();
-    join->join_predicates_ = std::move(join_predicates);
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 /** EXISTS / IN: keeps every left row and adds a true / false / NULL column. */
@@ -145,18 +144,15 @@ private:
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_) {
-    auto join = arena_.New<LogicalMarkJoin>();
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates) {
-    auto join = arena_.New<LogicalMarkJoin>();
-    join->join_predicates_ = std::move(join_predicates);
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 /** Scalar subquery: a left join that raises an error on more than one match. */
@@ -169,18 +165,15 @@ private:
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_) {
-    auto join = arena_.New<LogicalSingleJoin>();
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates) {
-    auto join = arena_.New<LogicalSingleJoin>();
-    join->join_predicates_ = std::move(join_predicates);
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 class LogicalInnerJoin final : public OperatorNodeContents<LogicalInnerJoin> {
@@ -192,18 +185,15 @@ private:
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_) {
-    auto join = arena_.New<LogicalInnerJoin>();
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates) {
-    auto join = arena_.New<LogicalInnerJoin>();
-    join->join_predicates_ = std::move(join_predicates);
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 class LogicalLeftJoin final : public OperatorNodeContents<LogicalLeftJoin> {
@@ -215,18 +205,15 @@ private:
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_) {
-    auto join = arena_.New<LogicalLeftJoin>();
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates) {
-    auto join = arena_.New<LogicalLeftJoin>();
-    join->join_predicates_ = std::move(join_predicates);
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 class LogicalRightJoin final : public OperatorNodeContents<LogicalRightJoin> {
@@ -238,18 +225,15 @@ private:
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_) {
-    auto join = arena_.New<LogicalRightJoin>();
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates) {
-    auto join = arena_.New<LogicalRightJoin>();
-    join->join_predicates_ = std::move(join_predicates);
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 /** FULL OUTER JOIN: keeps unmatched rows of both sides. */
@@ -262,18 +246,15 @@ private:
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_) {
-    auto join = arena_.New<LogicalOuterJoin>();
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates) {
-    auto join = arena_.New<LogicalOuterJoin>();
-    join->join_predicates_ = std::move(join_predicates);
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 /** Keeps each left row that has at least one match, once. Outputs left columns only. */
@@ -286,18 +267,15 @@ private:
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_) {
-    auto join = arena_.New<LogicalSemiJoin>();
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates) {
-    auto join = arena_.New<LogicalSemiJoin>();
-    join->join_predicates_ = std::move(join_predicates);
-    return Operator(join->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 class LogicalAggregateAndGroupBy final : public OperatorNodeContents<LogicalAggregateAndGroupBy> {
@@ -311,32 +289,24 @@ private:
 
 public:
   /** Aggregate without GROUP BY: always returns exactly one row, even on empty input. */
-  static Operator Make(QueryArena &arena_) {
-    auto op = arena_.New<LogicalAggregateAndGroupBy>();
-    return Operator(op->Cast<BaseOperatorNodeContents>());
-  }
+  static Operator Make(QueryArena &arena_);
 
   static Operator Make(QueryArena &arena_,
-                       std::vector<ManagedPointer<parser::AbstractExpression>> &&columns) {
-    auto op = arena_.New<LogicalAggregateAndGroupBy>();
-    op->columns_ = std::move(columns);
-    return Operator(op->Cast<BaseOperatorNodeContents>());
-  }
+                       std::vector<ManagedPointer<parser::AbstractExpression>> &&columns);
 
   static Operator Make(QueryArena &arena_,
                        std::vector<ManagedPointer<parser::AbstractExpression>> &&columns,
-                       std::vector<AnnotatedExpression> &&having) {
-    auto op = arena_.New<LogicalAggregateAndGroupBy>();
-    op->columns_ = std::move(columns);
-    op->having_ = std::move(having);
-    return Operator(op->Cast<BaseOperatorNodeContents>());
-  }
+                       std::vector<AnnotatedExpression> &&having);
 
   const std::vector<ManagedPointer<parser::AbstractExpression>> &GetColumns() const {
     return columns_;
   }
 
   const std::vector<AnnotatedExpression> &GetHaving() const { return having_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 /** LIMIT / OFFSET together with the ORDER BY that decides which rows are kept. */
@@ -355,14 +325,7 @@ private:
 public:
   static Operator Make(QueryArena &arena_, size_t offset, size_t limit,
                        std::vector<ManagedPointer<parser::AbstractExpression>> &&sort_exprs,
-                       std::vector<OrderByOrderingType> &&sort_directions) {
-    auto op = arena_.New<LogicalLimit>();
-    op->offset_ = offset;
-    op->limit_ = limit;
-    op->sort_exprs_ = std::move(sort_exprs);
-    op->sort_directions_ = std::move(sort_directions);
-    return Operator(op->Cast<BaseOperatorNodeContents>());
-  }
+                       std::vector<OrderByOrderingType> &&sort_directions);
 
   size_t GetOffset() const { return offset_; }
 
@@ -373,6 +336,10 @@ public:
   }
 
   const std::vector<OrderByOrderingType> &GetSortDirections() const { return sort_directions_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 /** Subquery in FROM: maps each output column name to the expression that produces it. */
@@ -390,16 +357,15 @@ private:
 
 public:
   static Operator Make(QueryArena &arena_, parser::AliasType table_alias,
-                       AliasToExprMap &&alias_to_expr_map) {
-    auto get = arena_.New<LogicalQueryDerivedGet>();
-    get->table_alias_ = std::move(table_alias);
-    get->alias_to_expr_map_ = std::move(alias_to_expr_map);
-    return Operator(get->Cast<BaseOperatorNodeContents>());
-  }
+                       AliasToExprMap &&alias_to_expr_map);
 
   const parser::AliasType &GetTableAlias() const { return table_alias_; }
 
   const AliasToExprMap &GetAliasToExprMap() const { return alias_to_expr_map_; }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 /** Removes duplicate rows. Never computes aggregates, only uses values from its child. */
@@ -413,15 +379,15 @@ private:
 
 public:
   static Operator Make(QueryArena &arena_,
-                       std::vector<ManagedPointer<parser::AbstractExpression>> &&columns) {
-    auto op = arena_.New<LogicalDistinct>();
-    op->columns_ = std::move(columns);
-    return Operator(op->Cast<BaseOperatorNodeContents>());
-  }
+                       std::vector<ManagedPointer<parser::AbstractExpression>> &&columns);
 
   const std::vector<ManagedPointer<parser::AbstractExpression>> &GetColumns() const {
     return columns_;
   }
+
+  nlohmann::json ToJson() const override;
+
+  std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
 static_assert(std::is_trivially_destructible_v<LogicalCreateTable>);

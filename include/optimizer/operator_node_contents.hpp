@@ -76,32 +76,32 @@ public:
 
   Operator(Operator &&o) noexcept : AbstractOptimizerNodeContents(o.contents_) {}
 
-  void Accept(ManagedPointer<OperatorVisitor> v) const { contents_->Accept(v); }
+  void Accept(ManagedPointer<OperatorVisitor> v) const override { contents_->Accept(v); }
 
-  std::string GetName() const {
+  std::string GetName() const override {
     if (IsDefined()) { return contents_->GetName(); }
     return "Undefined";
   }
 
-  OperatorType GetOpType() const {
+  OperatorType GetOpType() const override {
     if (IsDefined()) { return contents_->GetOpType(); }
 
     return OperatorType::UNDEFINED;
   }
 
-  parser::ExpressionType GetExpType() const { return parser::ExpressionType::INVALID; }
+  parser::ExpressionType GetExpType() const override { return parser::ExpressionType::INVALID; }
 
-  bool IsLogical() const {
+  bool IsLogical() const override {
     if (IsDefined()) { return contents_->IsLogical(); }
     return false;
   }
 
-  bool IsPhysical() const {
+  bool IsPhysical() const override {
     if (IsDefined()) { return contents_->IsPhysical(); }
     return false;
   }
 
-  hash_t Hash() const {
+  hash_t Hash() const override {
     if (IsDefined()) { return contents_->Hash(); }
     return 0;
   }
@@ -112,7 +112,9 @@ public:
     return !IsDefined() && !rhs.IsDefined();
   }
 
-  bool IsDefined() const { return contents_ != nullptr; }
+  bool IsDefined() const override { return contents_ != nullptr; }
+
+  nlohmann::json ToJson() const override { return contents_->ToJson(); }
 };
 
 } // namespace db7::optimizer

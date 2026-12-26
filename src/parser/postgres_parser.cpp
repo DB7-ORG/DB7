@@ -870,7 +870,9 @@ std::unique_ptr<SelectStatement> PostgresParser::SelectTransform(ParseResult *pa
 
     int64_t limit = LimitValue(root->limitCount, LimitDescription::NO_LIMIT);
     int64_t offset = LimitValue(root->limitOffset, LimitDescription::NO_OFFSET);
-    auto limit_desc = std::make_unique<LimitDescription>(limit, offset);
+    auto limit_desc = limit != LimitDescription::NO_LIMIT || offset != LimitDescription::NO_OFFSET
+                          ? std::make_unique<LimitDescription>(limit, offset)
+                          : nullptr;
 
     result = std::make_unique<SelectStatement>(std::move(target), select_distinct, std::move(from),
                                                where, std::move(groupby), std::move(orderby),

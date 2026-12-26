@@ -15,10 +15,10 @@
 #include "execution/codegen/expression_compiler.hpp"
 #include "execution/execution_context.hpp"
 #include "execution/executor.hpp"
-#include "execution/operators/print_operator.hpp"
 #include "execution/query_context.hpp"
 #include "optimizer/plan_generator.hpp"
 #include "optimizer/query_to_operator_transformer.hpp"
+#include "parser/create_statements/create_table_statement.hpp"
 #include "profile.hpp"
 #include "shared/arena/fixed_bump_arena.hpp"
 #include "shared/arena/object_pool.hpp"
@@ -29,9 +29,7 @@
 #include "transaction/transaction_manager.hpp"
 
 #include "common.hpp"
-#include "execution/codegen/runtime/raise.hpp"
 #include "execution/compilers/compiler.hpp"
-#include "parser/create_statements/create_table_statement.hpp"
 #include "parser/postgres_parser.hpp"
 
 #include <atomic>
@@ -39,6 +37,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fmt/core.h>
+#include <fstream>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/FileSystem.h>
@@ -734,9 +733,39 @@ int main8() {
   return 0;
 }
 
+void CreateTable(Identifier table, std::string sql, binder::BindNodeVisitor &visitor) {
+  // parser
+  auto result = parser::PostgresParser::BuildParseTree(std::move(sql));
+
+  // binder
+  visitor.BindNameToNode(ManagedPointer(result), nullptr, nullptr);
+
+  // optimizer
+  QueryArena arena;
+  auto opt =
+      optimizer::QueryToOperatorTransformer(arena, visitor.Catalog(), ManagedPointer(result));
+  opt.Visit(result->GetStatement(0).CastManagedPointerTo<parser::CreateTableStatement>());
+  auto node = opt.TakeResult();
+
+  // planner
+  optimizer::PlanGenerator plangen;
+  node->Contents()->Accept(ManagedPointer<optimizer::OperatorVisitor>(&plangen));
+  auto plan = plangen.TakeResult();
+
+  execution::QueryContext cc;
+  execution::parallel::TaskScheduler scheduler;
+  execution::Completion comp;
+  comp.fn = [](void *) { std::puts("query done"); };
+  comp.ctx = nullptr;
+  execution::DDLEXecutor ex(cc, visitor.Catalog());
+  ex.Execute(ManagedPointer(plan));
+
+  if (!visitor.Catalog()->GetTable(DEFAULT_SCHEMA, table)) { throw CATALOG_EXCEPTION("WRONG"); }
+}
+
 int main() {
-  // std::string sql = "CREATE TABLE t (a INT)";
-  std::string sql = "WITH x AS (SELECT 1 AS a) SELECT a FROM x AS y;";
+  std::string sql = "SELECT c.id,(SELECT c1.age) a FROM customer c JOIN customer c1 ON c1.id "
+                    "= c.id WHERE c.id = 5;";
   storage::StorageManager storage(".data");
 
   db7::transaction::TimestampManager timestamp_manager;
@@ -751,39 +780,45 @@ int main() {
   auto catalogName = Identifier("katalog");
   auto catalog = catalog::DatabaseCatalog(storage, catalogName);
 
+  auto obj = catalog::CatalogAccessor(ManagedPointer(&catalog), *context);
+  auto accessor = ManagedPointer(&obj);
+  auto visitor = binder::BindNodeVisitor(accessor);
+
   auto schema_name = Identifier(DEFAULT_SCHEMA);
   catalog.CreateSchema(*context, schema_name);
+
+  CreateTable("customer", "CREATE TABLE customer (id INT, age INT)", visitor);
 
   // parser
   auto result = parser::PostgresParser::BuildParseTree(sql);
 
   // binder
-  auto obj = catalog::CatalogAccessor(ManagedPointer(&catalog), *context);
-  auto accessor = ManagedPointer(&obj);
-  auto visitor = binder::BindNodeVisitor(accessor);
   visitor.BindNameToNode(ManagedPointer(result), nullptr, nullptr);
 
   // optimizer
   QueryArena arena;
   auto opt = optimizer::QueryToOperatorTransformer(arena, accessor, ManagedPointer(result));
-  opt.Visit(result->GetStatement(0).CastManagedPointerTo<parser::CreateTableStatement>());
+  opt.Visit(result->GetStatement(0).CastManagedPointerTo<parser::SelectStatement>());
   auto node = opt.TakeResult();
 
+  std::ofstream file("plan.json");
+  file << node->ToJson().dump(2) << '\n';
+
   // planner
-  optimizer::PlanGenerator plangen;
-  node->Contents()->Accept(ManagedPointer<optimizer::OperatorVisitor>(&plangen));
-  auto plan = plangen.TakeResult();
+  // optimizer::PlanGenerator plangen;
+  // node->Contents()->Accept(ManagedPointer<optimizer::OperatorVisitor>(&plangen));
+  // auto plan = plangen.TakeResult();
 
-  execution::QueryContext cc;
-  execution::parallel::TaskScheduler scheduler;
-  execution::Completion comp;
-  comp.fn = [](void *) { std::puts("query done"); };
-  comp.ctx = nullptr;
-  execution::DDLEXecutor ex(cc, accessor);
-  ex.Execute(ManagedPointer(plan));
+  // execution::QueryContext cc;
+  // execution::parallel::TaskScheduler scheduler;
+  // execution::Completion comp;
+  // comp.fn = [](void *) { std::puts("query done"); };
+  // comp.ctx = nullptr;
+  // execution::DDLEXecutor ex(cc, accessor);
+  // ex.Execute(ManagedPointer(plan));
 
-  auto info = catalog::EntryLookupInfo(catalog::CatalogType::TABLE_ENTRY, "t");
-  if (!catalog.GetEntry(*context, DEFAULT_SCHEMA, info)) { throw CATALOG_EXCEPTION("WRONG"); }
+  // auto info = catalog::EntryLookupInfo(catalog::CatalogType::TABLE_ENTRY, "t");
+  // if (!catalog.GetEntry(*context, DEFAULT_SCHEMA, info)) { throw CATALOG_EXCEPTION("WRONG"); }
 
   return 0;
 }

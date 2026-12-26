@@ -2,6 +2,7 @@
 
 #include "optimizer/abstract_optimizer_node_contents.hpp"
 #include "shared/managed_pointer.hpp"
+#include "third_party/json.hpp"
 #include <memory>
 #include <vector>
 
@@ -33,5 +34,13 @@ public:
    * @return a copy of the node
    */
   virtual std::unique_ptr<AbstractOptimizerNode> Copy() = 0;
+
+  nlohmann::json ToJson() const {
+    nlohmann::json j = Contents()->ToJson();
+    auto children = nlohmann::json::array();
+    for (const auto &child : GetChildren()) { children.push_back(child->ToJson()); }
+    j["children"] = std::move(children);
+    return j;
+  }
 };
 } // namespace db7::optimizer
