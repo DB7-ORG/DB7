@@ -805,7 +805,7 @@ int main() {
   opt.Visit(result->GetStatement(0).CastManagedPointerTo<parser::SelectStatement>());
   auto node = opt.TakeResult();
 
-  std::ofstream file("plan.json");
+  std::ofstream file("./tools/plan_viewer/plan.json");
   file << node->ToJson().dump(2) << '\n';
 
   // planner
