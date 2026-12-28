@@ -120,6 +120,9 @@ SELECT * FROM (SELECT * FROM (SELECT id AS x FROM users) a) b WHERE x > 3
 SELECT * FROM (SELECT count(*) FROM users) d
 SELECT * FROM (SELECT id, age + 1 FROM users) d
 SELECT * FROM (SELECT id AS a, age AS a FROM users) d
+SELECT * FROM (SELECT id, name, age, active, id + 1, age + 1, 7, name FROM users) d
+SELECT d.* FROM no_rows n RIGHT JOIN (SELECT id, age + 1 FROM users) d ON n.id = d.id
+SELECT n.id, d.* FROM users n LEFT JOIN (SELECT count(*), max(x), x FROM no_rows GROUP BY x) d ON d.x = n.id
 SELECT 1 FROM (SELECT age + 1 FROM users) d
 SELECT u.id, r.total FROM users u, LATERAL (SELECT total FROM orders o WHERE o.user_id = u.id) r
 SELECT u.id, r.total FROM users u LEFT JOIN LATERAL (SELECT total FROM orders o WHERE o.user_id = u.id) r ON true

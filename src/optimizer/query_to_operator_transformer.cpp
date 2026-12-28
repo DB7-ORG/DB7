@@ -174,25 +174,6 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
   Wrap(LogicalProjection::Make(arena_, std::move(output)));
 }
 
-std::unordered_map<parser::AliasType, ManagedPointer<parser::AbstractExpression>>
-QueryToOperatorTransformer::ConstructSelectElementMap(
-    const std::vector<ManagedPointer<parser::AbstractExpression>> &select_list) {
-  std::unordered_map<parser::AliasType, ManagedPointer<parser::AbstractExpression>> res{};
-  for (const auto &expr : select_list) {
-    parser::AliasType alias;
-    if (!expr->GetAlias().Empty()) {
-      alias = expr->GetAlias();
-    } else if (expr->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
-      auto tv_expr = expr.CastManagedPointerTo<parser::ColumnValueExpression>();
-      alias = parser::AliasType(tv_expr->GetColumnName());
-    } else {
-      continue;
-    }
-    res[alias] = expr;
-  }
-  return res;
-}
-
 void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
   OPTIMIZER_LOG_TRACE("Transforming TableRef to operators ...");
 
@@ -202,10 +183,10 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
 
     // Visit the select first
     node->GetSelect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    auto alias_to_expr_map = ConstructSelectElementMap(node->GetSelect()->GetSelectColumns());
 
     // Build the tree from select output
-    Wrap(LogicalQueryDerivedGet::Make(arena_, node->GetAlias(), std::move(alias_to_expr_map)));
+    auto columns = node->GetSelect()->GetSelectColumns();
+    Wrap(LogicalQueryDerivedGet::Make(arena_, node->GetAlias(), std::move(columns)));
   } else if (node->GetJoin() != nullptr) {
     // Visit join predicates
     node->GetJoin()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());

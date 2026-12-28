@@ -68,7 +68,8 @@ void PrintTo(const PlanCase &c, std::ostream *os) { *os << c.sql; }
 #include "plan_corpus.inc"
 
 constexpr const char *kDataDir = ".data_plan_test";
-constexpr const char *kFailureFile = "plan_failures.txt"; // in the folder the tests run in
+constexpr const char *kFailureFile =
+    "./tests/plan_interpreter/plan_failures.txt"; // in the folder the tests run in
 
 std::vector<std::string> Split(const std::string &text, char separator) {
   std::vector<std::string> parts(1);

@@ -358,26 +358,26 @@ public:
   std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
-/** Subquery in FROM: maps each output column name to the expression that produces it. */
+/** Subquery in FROM. Its columns go by position: they can have no name, or the same one. */
 class LogicalQueryDerivedGet final : public OperatorNodeContents<LogicalQueryDerivedGet> {
 public:
   static constexpr std::string_view kName = "LogicalQueryDerivedGet";
   static constexpr OperatorType kType = OperatorType::LOGICAL_QUERY_DERIVED_GET;
 
-  using AliasToExprMap =
-      std::unordered_map<parser::AliasType, ManagedPointer<parser::AbstractExpression>>;
-
 private:
   parser::AliasType table_alias_;
-  AliasToExprMap alias_to_expr_map_;
+  // Column i has the column oid MakeTempOid(i), as the binder gave it.
+  std::vector<ManagedPointer<parser::AbstractExpression>> columns_;
 
 public:
   static Operator Make(QueryArena &arena_, parser::AliasType table_alias,
-                       AliasToExprMap &&alias_to_expr_map);
+                       std::vector<ManagedPointer<parser::AbstractExpression>> &&columns);
 
   const parser::AliasType &GetTableAlias() const { return table_alias_; }
 
-  const AliasToExprMap &GetAliasToExprMap() const { return alias_to_expr_map_; }
+  const std::vector<ManagedPointer<parser::AbstractExpression>> &GetColumns() const {
+    return columns_;
+  }
 
   nlohmann::json ToJson() const override;
 

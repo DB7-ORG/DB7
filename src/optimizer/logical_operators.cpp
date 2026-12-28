@@ -507,30 +507,20 @@ LogicalLimit::FromJson(const nlohmann::json &j) {
 // LogicalQueryDerivedGet
 //===--------------------------------------------------------------------===//
 
-Operator LogicalQueryDerivedGet::Make(QueryArena &arena_, parser::AliasType table_alias,
-                                      AliasToExprMap &&alias_to_expr_map) {
+Operator
+LogicalQueryDerivedGet::Make(QueryArena &arena_, parser::AliasType table_alias,
+                             std::vector<ManagedPointer<parser::AbstractExpression>> &&columns) {
   auto get = arena_.New<LogicalQueryDerivedGet>();
   get->table_alias_ = std::move(table_alias);
-  get->alias_to_expr_map_ = std::move(alias_to_expr_map);
+  get->columns_ = std::move(columns);
   return Operator(get->Cast<BaseOperatorNodeContents>());
 }
 
 nlohmann::json LogicalQueryDerivedGet::ToJson() const {
-  // AliasType is not a plain string, so the map is stored as an array of {alias, expr} entries.
-  auto entries = nlohmann::json::array();
-  for (const auto &[alias, expr] : alias_to_expr_map_) {
-    nlohmann::json entry;
-    entry["alias"] = alias.ToJson();
-    entry["expr"] = expr->ToJson();
-    entries.push_back(std::move(entry));
-  }
-  // The map is unordered. Sort so that equal nodes give equal JSON.
-  std::sort(entries.begin(), entries.end());
-
   nlohmann::json j;
   j["type"] = kName;
   j["table_alias"] = table_alias_.ToJson();
-  j["alias_to_expr_map"] = std::move(entries);
+  j["columns"] = ExprsToJson(columns_);
   return j;
 }
 
@@ -538,12 +528,7 @@ std::vector<std::unique_ptr<parser::AbstractExpression>>
 LogicalQueryDerivedGet::FromJson(const nlohmann::json &j) {
   std::vector<std::unique_ptr<parser::AbstractExpression>> exprs;
   table_alias_.FromJson(j.at("table_alias"));
-  alias_to_expr_map_.clear();
-  for (const auto &entry : j.at("alias_to_expr_map")) {
-    parser::AliasType alias;
-    alias.FromJson(entry.at("alias"));
-    alias_to_expr_map_.emplace(std::move(alias), ExprFromJson(entry.at("expr"), exprs));
-  }
+  columns_ = ExprsFromJson(j.at("columns"), exprs);
   return exprs;
 }
 

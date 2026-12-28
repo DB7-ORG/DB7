@@ -120,11 +120,16 @@ inline std::string ToText(const Value &v) {
 // ROWS
 // =========================================================================
 
-struct ColumnName {
+/** Columns are found by oid, not by name: a subquery in FROM can have columns without a name, or
+ *  several with the same one. The oids are those the binder gives. */
+struct ColumnId {
   parser::AliasType table;
-  Identifier name;
+  catalog::col_oid_t oid;
 };
-using Schema = std::vector<ColumnName>;
+using Schema = std::vector<ColumnId>;
+
+/** The only column that a mark or single join adds. */
+inline constexpr catalog::col_oid_t kSubqueryResult = 0;
 
 /** Rows of a base table, for LogicalGet. */
 struct Table {
@@ -143,14 +148,14 @@ struct Row {
    *  above the aggregate, so that is where it gets computed. */
   std::shared_ptr<const std::vector<Row>> group;
 
-  void Add(const parser::AliasType &table, const Identifier &name, Value value) {
-    columns.push_back({table, name});
+  void Add(const parser::AliasType &table, catalog::col_oid_t oid, Value value) {
+    columns.push_back({table, oid});
     values.push_back(std::move(value));
   }
 
-  const Value *Find(const parser::AliasType &table, const Identifier &name) const {
+  const Value *Find(const parser::AliasType &table, catalog::col_oid_t oid) const {
     for (size_t i = 0; i < columns.size(); i++) {
-      if (columns[i].table == table && columns[i].name == name) return &values[i];
+      if (columns[i].oid == oid && columns[i].table == table) return &values[i];
     }
     return nullptr;
   }
@@ -245,8 +250,9 @@ private:
       Rows result;
       for (const auto &row : Execute(children[0], outer)) {
         Row derived;
-        for (const auto &[alias, expr] : get->GetAliasToExprMap()) {
-          derived.Add(get->GetTableAlias(), alias.GetName(), TryEval(expr, {&row, outer}));
+        for (size_t i = 0; i < get->GetColumns().size(); i++) {
+          derived.Add(get->GetTableAlias(), DerivedColumn(i),
+                      TryEval(get->GetColumns()[i], {&row, outer}));
         }
         result.push_back(std::move(derived));
       }
@@ -293,15 +299,15 @@ private:
     case Op::LOGICAL_GET: {
       const auto get = As<optimizer::LogicalGet>(node);
       if (get->GetTable().empty()) return {};
-      for (const auto &column : FindTable(get->GetTable()).columns) {
-        schema.push_back({get->GetTableAlias(), Identifier(column)});
+      for (size_t i = 0; i < FindTable(get->GetTable()).columns.size(); i++) {
+        schema.push_back({get->GetTableAlias(), static_cast<catalog::col_oid_t>(i)});
       }
       return schema;
     }
     case Op::LOGICAL_QUERY_DERIVED_GET: {
       const auto get = As<optimizer::LogicalQueryDerivedGet>(node);
-      for (const auto &[alias, expr] : get->GetAliasToExprMap()) {
-        schema.push_back({get->GetTableAlias(), alias.GetName()});
+      for (size_t i = 0; i < get->GetColumns().size(); i++) {
+        schema.push_back({get->GetTableAlias(), DerivedColumn(i)});
       }
       return schema;
     }
@@ -315,6 +321,10 @@ private:
     }
     default: return GetSchema(children[0]); // the rest only passes on the columns of its left input
     }
+  }
+
+  static catalog::col_oid_t DerivedColumn(size_t position) {
+    return catalog::MakeTempOid(static_cast<catalog::col_oid_t>(position));
   }
 
   const Table &FindTable(const Identifier &name) const {
@@ -331,7 +341,7 @@ private:
     for (const auto &values : table.rows) {
       Row row;
       for (size_t i = 0; i < values.size(); i++) {
-        row.Add(get.GetTableAlias(), Identifier(table.columns[i]), values[i]);
+        row.Add(get.GetTableAlias(), static_cast<catalog::col_oid_t>(i), values[i]);
       }
       rows.push_back(std::move(row));
     }
@@ -449,9 +459,9 @@ private:
       }
 
       if (type == optimizer::DependentJoinType::MARK) {
-        l.Add(alias, "mark", mark);
+        l.Add(alias, kSubqueryResult, mark);
       } else {
-        l.Add(alias, "value", value);
+        l.Add(alias, kSubqueryResult, value);
       }
     }
     return result;
@@ -505,20 +515,21 @@ private:
     } catch (const ExecutionError &e) { return Failure{e.what()}; }
   }
 
-  static Value FindColumn(const parser::AliasType &table, const Identifier &name,
-                          const Scope &scope) {
+  static const Value *FindColumn(const parser::AliasType &table, catalog::col_oid_t oid,
+                                 const Scope &scope) {
     for (const Scope *s = &scope; s != nullptr; s = s->outer) {
-      if (const Value *value = s->row->Find(table, name)) return Read(*value);
+      if (const Value *value = s->row->Find(table, oid)) return &Read(*value);
     }
-    const std::string column = name.empty() ? "(unnamed)" : name.GetIdentifierName();
-    throw PlanError("no column " + table.GetName().GetIdentifierName() + "." + column +
-                    " at this point in the plan");
+    return nullptr;
   }
 
-  Value SubqueryResult(Expr subquery, const char *column, const Scope &scope) {
+  Value SubqueryResult(Expr subquery, const Scope &scope) {
     const auto it = subquery_aliases_.find(subquery.Get());
     if (it == subquery_aliases_.end()) throw PlanError("a subquery has no join");
-    return FindColumn(it->second, column, scope);
+    const Value *value = FindColumn(it->second, kSubqueryResult, scope);
+    if (value != nullptr) return *value;
+    throw PlanError("the join of " + it->second.GetName().GetIdentifierName() +
+                    " is not below this point in the plan");
   }
 
   Value Eval(Expr expr, const Scope &scope) {
@@ -529,10 +540,15 @@ private:
     case Type::VALUE_CONSTANT: return Constant(expr);
     case Type::COLUMN_VALUE: {
       const auto column = expr.CastManagedPointerTo<parser::ColumnValueExpression>();
-      return FindColumn(column->GetTableAlias(), column->GetColumnName(), scope);
+      const Value *value = FindColumn(column->GetTableAlias(), column->GetColumnOid(), scope);
+      if (value != nullptr) return *value;
+      const Identifier &name = column->GetColumnName();
+      throw PlanError("no column " + column->GetTableAlias().GetName().GetIdentifierName() + "." +
+                      (name.empty() ? "(unnamed)" : name.GetIdentifierName()) +
+                      " at this point in the plan");
     }
-    case Type::ROW_SUBQUERY: return SubqueryResult(expr, "value", scope);
-    case Type::OPERATOR_EXISTS: return SubqueryResult(expr->GetChild(0), "mark", scope);
+    case Type::ROW_SUBQUERY: return SubqueryResult(expr, scope);
+    case Type::OPERATOR_EXISTS: return SubqueryResult(expr->GetChild(0), scope);
 
     case Type::CONJUNCTION_AND:
     case Type::CONJUNCTION_OR: {
@@ -811,7 +827,7 @@ private:
     for (const Scope *s = &scope; s != nullptr; s = s->outer) {
       const bool owns = std::any_of(columns.begin(), columns.end(), [&](Expr c) {
         const auto column = c.CastManagedPointerTo<parser::ColumnValueExpression>();
-        return s->row->Find(column->GetTableAlias(), column->GetColumnName()) != nullptr;
+        return s->row->Find(column->GetTableAlias(), column->GetColumnOid()) != nullptr;
       });
       if (!owns && !columns.empty()) continue;
       if (s->row->group == nullptr) {
