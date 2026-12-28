@@ -59,10 +59,6 @@ private:
 
   void Wrap(Operator op);
 
-  // Makes a join of these two the new root.
-  void SetJoin(Operator join, std::unique_ptr<OperatorNode> left,
-               std::unique_ptr<OperatorNode> right);
-
   bool HasCorrelatedSubquery(ManagedPointer<parser::AbstractExpression> expr);
 
   // Adds a join for every subquery in expr.

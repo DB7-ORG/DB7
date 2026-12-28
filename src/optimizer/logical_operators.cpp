@@ -193,7 +193,8 @@ LogicalProjection::FromJson(const nlohmann::json &j) {
 //===--------------------------------------------------------------------===//
 
 // In the order of DependentJoinType.
-static constexpr std::array<std::string_view, 3> kDependentJoinNames = {"SINGLE", "MARK", "LEFT"};
+static constexpr std::array<std::string_view, 4> kDependentJoinNames = {"SINGLE", "MARK", "INNER",
+                                                                        "LEFT"};
 
 Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType join_type,
                                     parser::AliasType output_alias,

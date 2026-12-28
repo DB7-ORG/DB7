@@ -282,8 +282,8 @@ private:
     }
     case Op::LOGICAL_DEPENDENT_JOIN: {
       const auto join = As<optimizer::LogicalDependentJoin>(node);
-      if (join->GetJoinType() == optimizer::DependentJoinType::LEFT) {
-        return DependentLeftJoin(children, join->GetJoinPredicates(), outer);
+      if (!AddsColumn(join->GetJoinType())) {
+        return DependentJoin(children, join->GetJoinType(), join->GetJoinPredicates(), outer);
       }
       return SubqueryJoin(children, join->GetJoinType(), true, join->GetOutputAlias(),
                           join->GetJoinPredicates(), outer);
@@ -315,8 +315,7 @@ private:
       return schema;
     }
     case Op::LOGICAL_DEPENDENT_JOIN:
-      if (As<optimizer::LogicalDependentJoin>(node)->GetJoinType() !=
-          optimizer::DependentJoinType::LEFT) {
+      if (AddsColumn(As<optimizer::LogicalDependentJoin>(node)->GetJoinType())) {
         return GetSchema(children[0]);
       }
       [[fallthrough]];
@@ -428,10 +427,17 @@ private:
     return result;
   }
 
-  /** A left join that runs its right side again for every left row. */
-  Rows DependentLeftJoin(const std::vector<Node> &children,
-                         const std::vector<optimizer::AnnotatedExpression> &predicates,
-                         const Scope *outer) {
+  /** Mark and single joins add the result of a subquery, the others return the columns of both
+   *  sides. */
+  static bool AddsColumn(optimizer::DependentJoinType type) {
+    return type == optimizer::DependentJoinType::MARK ||
+           type == optimizer::DependentJoinType::SINGLE;
+  }
+
+  /** An inner or left join that runs its right side again for every left row. */
+  Rows DependentJoin(const std::vector<Node> &children, optimizer::DependentJoinType type,
+                     const std::vector<optimizer::AnnotatedExpression> &predicates,
+                     const Scope *outer) {
     Rows result;
     for (const auto &l : Execute(children[0], outer)) {
       const Scope scope{&l, outer};
@@ -442,7 +448,9 @@ private:
         matched = true;
         result.push_back(std::move(joined));
       }
-      if (!matched) result.push_back(Concat(l, NullRow(GetSchema(children[1]))));
+      if (!matched && type == optimizer::DependentJoinType::LEFT) {
+        result.push_back(Concat(l, NullRow(GetSchema(children[1]))));
+      }
     }
     return result;
   }
@@ -925,11 +933,13 @@ inline std::string PlanToString(ManagedPointer<optimizer::AbstractOptimizerNode>
   };
   if (const auto join = contents->GetContentsAs<optimizer::LogicalDependentJoin>();
       join != nullptr) {
-    const auto type = join->GetJoinType();
-    line += type == optimizer::DependentJoinType::LEFT   ? " [LEFT]"
-            : type == optimizer::DependentJoinType::MARK ? " [MARK]"
-                                                         : " [SINGLE]";
-    if (type != optimizer::DependentJoinType::LEFT) add_alias(join->GetOutputAlias());
+    switch (join->GetJoinType()) {
+    case optimizer::DependentJoinType::SINGLE: line += " [SINGLE]"; break;
+    case optimizer::DependentJoinType::MARK: line += " [MARK]"; break;
+    case optimizer::DependentJoinType::INNER: line += " [INNER]"; break;
+    case optimizer::DependentJoinType::LEFT: line += " [LEFT]"; break;
+    }
+    if (!join->GetOutputAlias().Empty()) add_alias(join->GetOutputAlias());
   }
   if (const auto join = contents->GetContentsAs<optimizer::LogicalMarkJoin>(); join != nullptr) {
     add_alias(join->GetOutputAlias());

@@ -390,7 +390,9 @@
           list(n.columns).flatMap(subqueries).forEach((s, i) => { if (labels.has(from[i]?.e)) labels.set(s.e, labels.get(from[i].e)); });
           return;
         }
-        const subs = [...list(n.expressions), ...list(n.columns), ...list(n.predicates).map(p => p.expr)].flatMap(subqueries);
+        const on = list(n.join_predicates).map(p => p.expr).flatMap(subqueries);
+        if (on.length) c = list(n.children)[1]; // subqueries in ON are joined to the right side
+        const subs = [...list(n.expressions), ...list(n.columns), ...list(n.predicates).map(p => p.expr)].flatMap(subqueries).concat(on);
         const joins = [];
         if (c?.type === 'LogicalDistinct') c = list(c.children)[0];
         while (joins.length < subs.length && aliasName(c?.output_alias)) { joins.unshift(c); c = list(c.children)[0]; }
