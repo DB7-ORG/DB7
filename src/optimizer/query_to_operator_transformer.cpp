@@ -135,7 +135,12 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
 
     std::vector<ManagedPointer<parser::AbstractExpression>> columns; // empty = one big group
     if (group_by != nullptr) {
-      for (const auto &col : group_by->GetColumns()) columns.emplace_back(col);
+      for (const auto &col : group_by->GetColumns()) {
+        if (col->HasSubquery()) {
+          throw OPTIMIZER_EXCEPTION("Subqueries in GROUP BY not supported");
+        }
+        columns.emplace_back(col);
+      }
     }
 
     Wrap(LogicalAggregateAndGroupBy::Make(arena_, std::move(columns)));
@@ -147,13 +152,13 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
     }
   }
 
-  // SELECT SUBQUERIES
-  for (const auto &col : node->GetSelectColumns()) { AddSubqueryJoins(col); }
+  // SELECT list, with a join for each subquery in it
+  auto output = node->GetSelectColumns();
+  for (const auto &col : output) AddSubqueryJoins(col);
 
   // DISTINCT
   if (node->IsSelectDistinct()) {
-    std::vector<ManagedPointer<parser::AbstractExpression>> columns;
-    for (const auto &col : node->GetSelectColumns()) columns.emplace_back(col);
+    auto columns = output;
     Wrap(LogicalDistinct::Make(arena_, std::move(columns)));
   }
 
@@ -165,8 +170,6 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
 
   if (node->GetSelectOrderBy() != nullptr) { throw OPTIMIZER_EXCEPTION("ORDER BY not supported"); }
 
-  std::vector<ManagedPointer<parser::AbstractExpression>> output;
-  for (const auto col : node->GetSelectColumns()) output.emplace_back(col);
   Wrap(LogicalProjection::Make(arena_, std::move(output)));
 }
 
@@ -184,7 +187,7 @@ QueryToOperatorTransformer::ConstructSelectElementMap(
     } else {
       continue;
     }
-    res[alias] = ManagedPointer<parser::AbstractExpression>(expr);
+    res[alias] = expr;
   }
   return res;
 }
@@ -193,12 +196,12 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
   OPTIMIZER_LOG_TRACE("Transforming TableRef to operators ...");
 
   if (node->GetSelect() != nullptr) {
-    if (node->GetSelect()->IsCorrelated()) { throw OPTIMIZER_EXCEPTION("LATERAL not supported"); }
     // SELECT in the from clause
-    auto alias_to_expr_map = ConstructSelectElementMap(node->GetSelect()->GetSelectColumns());
+    if (node->GetSelect()->IsCorrelated()) { throw OPTIMIZER_EXCEPTION("LATERAL not supported"); }
 
     // Visit the select first
     node->GetSelect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    auto alias_to_expr_map = ConstructSelectElementMap(node->GetSelect()->GetSelectColumns());
 
     // Build the tree from select output
     Wrap(LogicalQueryDerivedGet::Make(arena_, node->GetAlias(), std::move(alias_to_expr_map)));
@@ -255,19 +258,19 @@ void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::Abstrac
   }
 
   switch (expr->GetExpressionType()) {
-  case parser::ExpressionType::OPERATOR_EXISTS: {
-    auto subquery = expr->GetChild(0).CastManagedPointerTo<parser::SubqueryExpression>();
-    AddSubqueryJoin(subquery, DependentJoinType::MARK);
+  case parser::ExpressionType::OPERATOR_EXISTS:
+    AddSubqueryJoin(expr->GetChild(0).CastManagedPointerTo<parser::SubqueryExpression>(),
+                    DependentJoinType::MARK);
     return;
-  }
-  case parser::ExpressionType::ROW_SUBQUERY: {
-    auto subquery = expr.CastManagedPointerTo<parser::SubqueryExpression>();
-    AddSubqueryJoin(subquery, DependentJoinType::SINGLE);
+  case parser::ExpressionType::ROW_SUBQUERY:
+    AddSubqueryJoin(expr.CastManagedPointerTo<parser::SubqueryExpression>(),
+                    DependentJoinType::SINGLE);
     return;
-  }
+  case parser::ExpressionType::OPERATOR_CASE_EXPR:
+    throw OPTIMIZER_EXCEPTION("Subqueries inside CASE are not supported");
   case parser::ExpressionType::COMPARE_IN:
     if (expr->GetChild(1)->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
-      throw std::runtime_error("IN (SELECT ...) is not supported yet");
+      throw OPTIMIZER_EXCEPTION("IN (SELECT ...) is not supported yet");
     }
     break;
   default: break;
@@ -278,16 +281,21 @@ void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::Abstrac
 void QueryToOperatorTransformer::AddSubqueryJoin(
     ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type) {
   if (output_expr_ == nullptr) { throw std::runtime_error("Subqueries in ON are not supported"); }
+  const auto select = subquery->GetSubselect();
+  const size_t id = subquery_aliases_.size() + 1;
+  const parser::AliasType alias(Identifier("subquery#" + std::to_string(id)),
+                                parser::alias_oid_t(id));
+  subquery_aliases_.emplace(subquery.Get(), alias);
 
   std::vector<std::unique_ptr<AbstractOptimizerNode>> children;
   children.push_back(std::move(output_expr_)); // left: the plan so far
-  subquery->GetSubselect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  select->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   children.push_back(std::move(output_expr_)); // right: the subquery
 
   auto make_join = [&]() -> Operator {
-    if (subquery->GetSubselect()->IsCorrelated()) return LogicalDependentJoin::Make(arena_, type);
-    if (type == DependentJoinType::MARK) return LogicalMarkJoin::Make(arena_);
-    return LogicalSingleJoin::Make(arena_);
+    if (select->IsCorrelated()) return LogicalDependentJoin::Make(arena_, type, alias);
+    if (type == DependentJoinType::MARK) return LogicalMarkJoin::Make(arena_, alias);
+    return LogicalSingleJoin::Make(arena_, alias);
   };
   output_expr_ = std::make_unique<OperatorNode>(make_join(), std::move(children), arena_);
 }
@@ -320,6 +328,9 @@ void QueryToOperatorTransformer::GenerateTableAliasSet(
   if (expr->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
     table_alias_set->insert(
         expr.CastManagedPointerTo<const parser::ColumnValueExpression>()->GetTableAlias());
+  } else if (expr->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
+    // Its result is a column of the join that AddSubqueryJoin made
+    table_alias_set->insert(subquery_aliases_.at(expr.Get()));
   } else {
     for (const auto &child : expr->GetChildren()) {
       QueryToOperatorTransformer::GenerateTableAliasSet(child, table_alias_set);

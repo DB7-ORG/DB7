@@ -14,18 +14,25 @@ namespace optimizer {
 class AnnotatedExpression;
 enum class DependentJoinType;
 
+/** Subquery -> table alias of the join column that holds its result. */
+using SubqueryAliasMap = std::unordered_map<const parser::AbstractExpression *, parser::AliasType>;
+
 class QueryToOperatorTransformer final : public binder::SqlNodeVisitor {
 private:
   QueryArena &arena_;
   ManagedPointer<catalog::CatalogAccessor> catalog_;
   ManagedPointer<parser::ParseResult> parse_result_;
   std::unique_ptr<OperatorNode> output_expr_;
+  SubqueryAliasMap subquery_aliases_;
 
 public:
   QueryToOperatorTransformer(QueryArena &arena, ManagedPointer<catalog::CatalogAccessor> catalog,
                              ManagedPointer<parser::ParseResult> parse_result);
 
   std::unique_ptr<OperatorNode> TakeResult() { return std::move(output_expr_); }
+
+  /** The plan's expressions still contain their subqueries. Look up here where the result is. */
+  SubqueryAliasMap TakeSubqueryAliases() { return std::move(subquery_aliases_); }
 
   void Visit(ManagedPointer<parser::CreateTableStatement> node) override;
 
@@ -56,6 +63,7 @@ private:
 
   void Wrap(Operator op);
 
+  // Adds a join for every subquery in expr.
   void AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr);
 
   void AddSubqueryJoin(ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type);

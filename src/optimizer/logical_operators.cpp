@@ -191,17 +191,13 @@ LogicalProjection::FromJson(const nlohmann::json &j) {
 // LogicalDependentJoin
 //===--------------------------------------------------------------------===//
 
-Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType type) {
-  auto join = arena_.New<LogicalDependentJoin>();
-  join->join_type_ = type;
-  return Operator(join->Cast<BaseOperatorNodeContents>());
-}
-
-Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType type,
+Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType join_type,
+                                    parser::AliasType output_alias,
                                     std::vector<AnnotatedExpression> &&join_predicates) {
   auto join = arena_.New<LogicalDependentJoin>();
+  join->join_type_ = join_type;
+  join->output_alias_ = std::move(output_alias);
   join->join_predicates_ = std::move(join_predicates);
-  join->join_type_ = type;
   return Operator(join->Cast<BaseOperatorNodeContents>());
 }
 
@@ -209,6 +205,7 @@ nlohmann::json LogicalDependentJoin::ToJson() const {
   nlohmann::json j;
   j["type"] = kName;
   j["join_type"] = join_type_ == DependentJoinType::MARK ? "MARK" : "SINGLE";
+  j["output_alias"] = output_alias_.ToJson();
   j["join_predicates"] = PredicatesToJson(join_predicates_);
   return j;
 }
@@ -218,6 +215,7 @@ LogicalDependentJoin::FromJson(const nlohmann::json &j) {
   std::vector<std::unique_ptr<parser::AbstractExpression>> exprs;
   join_type_ = j.at("join_type").get<std::string>() == "MARK" ? DependentJoinType::MARK
                                                               : DependentJoinType::SINGLE;
+  output_alias_.FromJson(j.at("output_alias"));
   join_predicates_ = PredicatesFromJson(j.at("join_predicates"), exprs);
   return exprs;
 }
@@ -226,14 +224,10 @@ LogicalDependentJoin::FromJson(const nlohmann::json &j) {
 // LogicalMarkJoin
 //===--------------------------------------------------------------------===//
 
-Operator LogicalMarkJoin::Make(QueryArena &arena_) {
-  auto join = arena_.New<LogicalMarkJoin>();
-  return Operator(join->Cast<BaseOperatorNodeContents>());
-}
-
-Operator LogicalMarkJoin::Make(QueryArena &arena_,
+Operator LogicalMarkJoin::Make(QueryArena &arena_, parser::AliasType output_alias,
                                std::vector<AnnotatedExpression> &&join_predicates) {
   auto join = arena_.New<LogicalMarkJoin>();
+  join->output_alias_ = std::move(output_alias);
   join->join_predicates_ = std::move(join_predicates);
   return Operator(join->Cast<BaseOperatorNodeContents>());
 }
@@ -241,6 +235,7 @@ Operator LogicalMarkJoin::Make(QueryArena &arena_,
 nlohmann::json LogicalMarkJoin::ToJson() const {
   nlohmann::json j;
   j["type"] = kName;
+  j["output_alias"] = output_alias_.ToJson();
   j["join_predicates"] = PredicatesToJson(join_predicates_);
   return j;
 }
@@ -248,6 +243,7 @@ nlohmann::json LogicalMarkJoin::ToJson() const {
 std::vector<std::unique_ptr<parser::AbstractExpression>>
 LogicalMarkJoin::FromJson(const nlohmann::json &j) {
   std::vector<std::unique_ptr<parser::AbstractExpression>> exprs;
+  output_alias_.FromJson(j.at("output_alias"));
   join_predicates_ = PredicatesFromJson(j.at("join_predicates"), exprs);
   return exprs;
 }
@@ -256,14 +252,10 @@ LogicalMarkJoin::FromJson(const nlohmann::json &j) {
 // LogicalSingleJoin
 //===--------------------------------------------------------------------===//
 
-Operator LogicalSingleJoin::Make(QueryArena &arena_) {
-  auto join = arena_.New<LogicalSingleJoin>();
-  return Operator(join->Cast<BaseOperatorNodeContents>());
-}
-
-Operator LogicalSingleJoin::Make(QueryArena &arena_,
+Operator LogicalSingleJoin::Make(QueryArena &arena_, parser::AliasType output_alias,
                                  std::vector<AnnotatedExpression> &&join_predicates) {
   auto join = arena_.New<LogicalSingleJoin>();
+  join->output_alias_ = std::move(output_alias);
   join->join_predicates_ = std::move(join_predicates);
   return Operator(join->Cast<BaseOperatorNodeContents>());
 }
@@ -271,6 +263,7 @@ Operator LogicalSingleJoin::Make(QueryArena &arena_,
 nlohmann::json LogicalSingleJoin::ToJson() const {
   nlohmann::json j;
   j["type"] = kName;
+  j["output_alias"] = output_alias_.ToJson();
   j["join_predicates"] = PredicatesToJson(join_predicates_);
   return j;
 }
@@ -278,6 +271,7 @@ nlohmann::json LogicalSingleJoin::ToJson() const {
 std::vector<std::unique_ptr<parser::AbstractExpression>>
 LogicalSingleJoin::FromJson(const nlohmann::json &j) {
   std::vector<std::unique_ptr<parser::AbstractExpression>> exprs;
+  output_alias_.FromJson(j.at("output_alias"));
   join_predicates_ = PredicatesFromJson(j.at("join_predicates"), exprs);
   return exprs;
 }

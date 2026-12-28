@@ -143,6 +143,11 @@
                 }
               ],
               "join_predicates": [],
+              "output_alias": {
+                "name": "subquery#1",
+                "serial_no": 1,
+                "serial_valid": true
+              },
               "type": "LogicalMarkJoin"
             }
           ],
@@ -259,7 +264,13 @@
                   "scale": 0
                 }
               },
-              "table_aliases": []
+              "table_aliases": [
+                {
+                  "name": "subquery#1",
+                  "serial_no": 1,
+                  "serial_valid": true
+                }
+              ]
             }
           ],
           "type": "LogicalFilter"
@@ -365,6 +376,11 @@
       ],
       "join_predicates": [],
       "join_type": "SINGLE",
+      "output_alias": {
+        "name": "subquery#2",
+        "serial_no": 2,
+        "serial_valid": true
+      },
       "type": "LogicalDependentJoin"
     }
   ],

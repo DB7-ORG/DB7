@@ -13,11 +13,10 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace db7::optimizer {
-
-enum class DependentJoinType { SINGLE, MARK };
 
 // JSON: ToJson() writes the node's own fields plus "type" (its kName), not its children.
 // FromJson() fills a node made with arena.New<T>() and returns the expressions it created. The
@@ -114,6 +113,9 @@ public:
   std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
+/** The join that a dependent join turns into after unnesting. */
+enum class DependentJoinType { SINGLE, MARK };
+
 /** The right side may use columns of the left side. Must be gone after unnesting. */
 class LogicalDependentJoin final : public OperatorNodeContents<LogicalDependentJoin> {
 public:
@@ -121,16 +123,19 @@ public:
   static constexpr OperatorType kType = OperatorType::LOGICAL_DEPENDENT_JOIN;
 
 private:
-  DependentJoinType join_type_;
+  DependentJoinType join_type_ = DependentJoinType::SINGLE;
+  parser::AliasType output_alias_;
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_, DependentJoinType type);
-
-  static Operator Make(QueryArena &arena_, DependentJoinType type,
-                       std::vector<AnnotatedExpression> &&join_predicates);
+  static Operator Make(QueryArena &arena_, DependentJoinType join_type,
+                       parser::AliasType output_alias,
+                       std::vector<AnnotatedExpression> &&join_predicates = {});
 
   DependentJoinType GetJoinType() const { return join_type_; }
+
+  /** Table alias of the column this join adds to the rows of the left side. */
+  const parser::AliasType &GetOutputAlias() const { return output_alias_; }
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
 
@@ -146,12 +151,15 @@ public:
   static constexpr OperatorType kType = OperatorType::LOGICAL_MARK_JOIN;
 
 private:
+  parser::AliasType output_alias_;
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_);
+  static Operator Make(QueryArena &arena_, parser::AliasType output_alias,
+                       std::vector<AnnotatedExpression> &&join_predicates = {});
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
+  /** Table alias of the column this join adds to the rows of the left side. */
+  const parser::AliasType &GetOutputAlias() const { return output_alias_; }
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
 
@@ -167,12 +175,15 @@ public:
   static constexpr OperatorType kType = OperatorType::LOGICAL_SINGLE_JOIN;
 
 private:
+  parser::AliasType output_alias_;
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_);
+  static Operator Make(QueryArena &arena_, parser::AliasType output_alias,
+                       std::vector<AnnotatedExpression> &&join_predicates = {});
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
+  /** Table alias of the column this join adds to the rows of the left side. */
+  const parser::AliasType &GetOutputAlias() const { return output_alias_; }
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
 

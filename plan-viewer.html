@@ -375,11 +375,35 @@
       const aliasName = a => a == null ? '' : typeof a === 'object' ? String(a.name ?? '') : String(a);
       const list = v => Array.isArray(v) ? v : [];
 
+      // Subquery expression -> alias of the join column that holds its result, e.g. subquery#1. The JSON
+      // doesn't say which join that is. The transformer puts one join per subquery directly below the
+      // operator, the last subquery on top, so match them in that order. No match: no label.
+      let labels = new WeakMap();
+      const subqueries = e => e?.expression_type === 'ROW_SUBQUERY' ? [{ e, mark: false }]
+        : e?.expression_type === 'OPERATOR_EXISTS' ? [{ e: list(e.children)[0], mark: true }]
+          : list(e?.children).flatMap(subqueries);
+      function labelSubqueries(n) {
+        list(n.children).forEach(labelSubqueries);
+        let c = list(n.children)[0];
+        for (const m of list(n.alias_to_expr_map)) { // a copy of what the projection below outputs
+          const from = list(c?.expressions).find(x => JSON.stringify(x) === JSON.stringify(m.expr));
+          if (from) subqueries(m.expr).forEach((s, i) => { const l = labels.get(subqueries(from)[i].e); if (l) labels.set(s.e, l); });
+        }
+        const subs = [...list(n.expressions), ...list(n.columns), ...list(n.predicates).map(p => p.expr)].flatMap(subqueries);
+        const joins = [];
+        if (c?.type === 'LogicalDistinct') c = list(c.children)[0];
+        while (joins.length < subs.length && aliasName(c?.output_alias)) { joins.unshift(c); c = list(c.children)[0]; }
+        const isMark = j => j.type === 'LogicalMarkJoin' || j.join_type === 'MARK';
+        if (joins.length !== subs.length || subs.some((s, i) => s.mark !== isMark(joins[i]))) return;
+        subs.forEach((s, i) => labels.set(s.e, aliasName(joins[i].output_alias)));
+      }
+
       function expr(e, nested) {
         if (e == null || typeof e !== 'object') return String(e);
         const type = String(e.expression_type ?? '?'), kids = list(e.children);
         if (type === 'COLUMN_VALUE') { const t = aliasName(e.table_name); return (t ? t + '.' : '') + e.column_name; }
         if (type === 'STAR') return '*';
+        if (labels.has(e)) return labels.get(e);
         if (type === 'VALUE_CONSTANT' && 'value' in e) return typeof e.value === 'object' ? JSON.stringify(e.value) : String(e.value);
         if (!kids.length) return String(e.expression_name || type);
         if (INFIX[type] && kids.length > 1) {
@@ -402,6 +426,7 @@
         if (list(n.columns).length) f.push([/Aggregate/.test(n.type) ? 'group by' : 'columns', n.columns.map(named).join(', ')]);
         if (list(n.alias_to_expr_map).length) f.push(['output', n.alias_to_expr_map.map(m => `${expr(m.expr)} AS ${aliasName(m.alias)}`).join(', ')]);
         if (list(n.join_predicates).length) f.push(['on', preds(n.join_predicates)]);
+        if (aliasName(n.output_alias)) f.push(['adds', aliasName(n.output_alias)]); // column added by a mark, single or dependent join
         if (list(n.predicates).length) f.push(['where', preds(n.predicates)]);
         if (list(n.having).length) f.push(['having', preds(n.having)]);
         if ('limit' in n) f.push(['limit', String(n.limit)]);
@@ -505,6 +530,7 @@
       function load(text, label, keep) {
         try {
           const p = JSON.parse(text); check(p);
+          labels = new WeakMap(); labelSubqueries(p);
           plan = p; source = text; note = label; if (!keep) picked = 0;
           $('err').textContent = ''; build();
           $('note').textContent = `${label} · ${nodes.length} operator${nodes.length === 1 ? '' : 's'}, rows flow upward`;
