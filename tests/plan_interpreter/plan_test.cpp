@@ -36,6 +36,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
 #include <memory>
 #include <ostream>
 #include <regex>
@@ -68,8 +71,7 @@ void PrintTo(const PlanCase &c, std::ostream *os) { *os << c.sql; }
 #include "plan_corpus.inc"
 
 constexpr const char *kDataDir = ".data_plan_test";
-constexpr const char *kFailureFile =
-    "./tests/plan_interpreter/plan_failures.txt"; // in the folder the tests run in
+constexpr const char *kFailureFile = "./tests/plan_interpreter/plan_failures.txt";
 
 std::vector<std::string> Split(const std::string &text, char separator) {
   std::vector<std::string> parts(1);
@@ -241,6 +243,32 @@ protected:
   }
 };
 
+/// Prints the totals of the plan tests after everything else, below gtest's long list of skipped
+/// tests.
+class PlanSummary : public ::testing::EmptyTestEventListener {
+public:
+  inline static size_t passed_ = 0, failed_ = 0;
+  inline static std::map<std::string, size_t> skipped_; // reason -> number of queries
+
+  static bool Register() {
+    ::testing::UnitTest::GetInstance()->listeners().Append(new PlanSummary()); // gtest deletes it
+    return true;
+  }
+
+  void OnTestProgramEnd(const ::testing::UnitTest &) override {
+    size_t skipped = 0;
+    for (const auto &[reason, count] : skipped_) skipped += count;
+    if (passed_ + failed_ + skipped == 0) return; // no plan tests in this run
+    std::cout << "\nPlan tests: " << passed_ << " passed, " << failed_ << " failed, " << skipped
+              << " skipped\n";
+    for (const auto &[reason, count] : skipped_) {
+      std::cout << "  " << std::setw(5) << count << " skipped: " << reason << "\n";
+    }
+    if (failed_ > 0) std::cout << "  the failures are in " << kFailureFile << "\n";
+  }
+};
+const bool kSummaryRegistered = PlanSummary::Register();
+
 class PlanTest : public PlanFixture, public ::testing::WithParamInterface<PlanCase> {};
 
 /// "error: ..." or the rows, indented. Long results are cut.
@@ -263,11 +291,15 @@ TEST_P(PlanTest, SameRowsAsPostgres) {
   try {
     db7 = RunQuery(c.sql, &plan);
   } catch (const UnsupportedError &e) {
+    PlanSummary::skipped_[std::string("interpreter: ") + e.what()]++;
     GTEST_SKIP() << "interpreter: " << e.what();
   } catch (const std::exception &e) { // it can't be planned, or the plan is broken
     db7.error = e.what();
     db7.is_broken = true;
-    if (db7.error.find("not supported") != std::string::npos) GTEST_SKIP() << db7.error;
+    if (db7.error.find("not supported") != std::string::npos) {
+      PlanSummary::skipped_[db7.error]++;
+      GTEST_SKIP() << db7.error;
+    }
   }
 
   const bool postgres_fails = c.rows == nullptr;
@@ -275,7 +307,11 @@ TEST_P(PlanTest, SameRowsAsPostgres) {
 
   // The error messages may differ, as long as both fail.
   const bool same = postgres_fails ? !db7.error.empty() : db7.error.empty() && db7.rows == expected;
-  if (same && !db7.is_broken) return;
+  if (same && !db7.is_broken) {
+    PlanSummary::passed_++;
+    return;
+  }
+  PlanSummary::failed_++;
 
   const std::string message = "\nsql:\n  " + std::string(c.sql) + "\n\nDB7:\n" +
                               Describe(db7.rows, db7.error) + "\nPostgres:\n" +
