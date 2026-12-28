@@ -5,36 +5,45 @@
 namespace db7::parser {
 
 std::unique_ptr<AbstractExpression> SubqueryExpression::Copy() const {
-  std::vector<ManagedPointer<AbstractExpression>> select_columns;
-  for (const auto &col : subselect_->GetSelectColumns()) {
-    select_columns.emplace_back(ManagedPointer(col));
-  }
-
-  auto group_by =
-      subselect_->GetSelectGroupBy() == nullptr ? nullptr : subselect_->GetSelectGroupBy()->Copy();
-  auto order_by =
-      subselect_->GetSelectOrderBy() == nullptr ? nullptr : subselect_->GetSelectOrderBy()->Copy();
-  auto limit =
-      subselect_->GetSelectLimit() == nullptr ? nullptr : subselect_->GetSelectLimit()->Copy();
-  auto with = subselect_->GetSelectWith();
-
-  // Make a copy of WITH tables
-  std::vector<std::unique_ptr<TableRef>> with_copy{};
-  with_copy.reserve(with.size());
-  std::transform(with.cbegin(), with.cend(), std::back_inserter(with_copy),
-                 [](const auto &w) { return w->Copy(); });
-
-  auto table =
-      subselect_->GetSelectTable() == nullptr ? nullptr : subselect_->GetSelectTable()->Copy();
-  auto parser_select = std::make_unique<SelectStatement>(
-      std::move(select_columns), subselect_->IsSelectDistinct(), std::move(table),
-      subselect_->GetSelectCondition(), std::move(group_by), std::move(order_by), std::move(limit),
-      std::move(with_copy));
-  auto expr = std::make_unique<SubqueryExpression>(std::move(parser_select));
+  auto expr = std::make_unique<SubqueryExpression>(subselect_->Copy());
   expr->SetKind(kind_);
   expr->SetMutableStateForCopy(*this);
   return expr;
 }
+
+// std::unique_ptr<AbstractExpression> SubqueryExpression::Copy() const {
+//   std::vector<ManagedPointer<AbstractExpression>> select_columns;
+//   for (const auto &col : subselect_->GetSelectColumns()) {
+//     select_columns.emplace_back(ManagedPointer(col));
+//   }
+
+//   auto group_by =
+//       subselect_->GetSelectGroupBy() == nullptr ? nullptr :
+//       subselect_->GetSelectGroupBy()->Copy();
+//   auto order_by =
+//       subselect_->GetSelectOrderBy() == nullptr ? nullptr :
+//       subselect_->GetSelectOrderBy()->Copy();
+//   auto limit =
+//       subselect_->GetSelectLimit() == nullptr ? nullptr : subselect_->GetSelectLimit()->Copy();
+//   auto with = subselect_->GetSelectWith();
+
+//   // Make a copy of WITH tables
+//   std::vector<std::unique_ptr<TableRef>> with_copy{};
+//   with_copy.reserve(with.size());
+//   std::transform(with.cbegin(), with.cend(), std::back_inserter(with_copy),
+//                  [](const auto &w) { return w->Copy(); });
+
+//   auto table =
+//       subselect_->GetSelectTable() == nullptr ? nullptr : subselect_->GetSelectTable()->Copy();
+//   auto parser_select = std::make_unique<SelectStatement>(
+//       std::move(select_columns), subselect_->IsSelectDistinct(), std::move(table),
+//       subselect_->GetSelectCondition(), std::move(group_by), std::move(order_by),
+//       std::move(limit), std::move(with_copy));
+//   auto expr = std::make_unique<SubqueryExpression>(std::move(parser_select));
+//   expr->SetKind(kind_);
+//   expr->SetMutableStateForCopy(*this);
+//   return expr;
+// }
 
 int SubqueryExpression::DeriveDepth() {
   int current_depth = this->GetDepth();

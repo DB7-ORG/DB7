@@ -331,6 +331,8 @@ private:
   // The depth of the SELECT statement
   int depth_{-1};
 
+  bool is_correlated_{false};
+
   // A colletion of the temporary tables (CTEs) available to this SELECT
   std::vector<std::unique_ptr<TableRef>> with_table_;
 
@@ -410,6 +412,10 @@ public:
 
   /** @return The depth of the SELECT statement */
   int GetDepth() const { return depth_; }
+
+  void SetCorrelated(bool is_correlated) { is_correlated_ = is_correlated; }
+
+  bool IsCorrelated() const { return is_correlated_; }
 
   /**
    * Adds a select statement child as a UNION target.

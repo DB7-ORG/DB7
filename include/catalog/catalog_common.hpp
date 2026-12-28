@@ -88,7 +88,7 @@ enum class IndexConstraintType : uint8_t {
  */
 template <typename type>
 type MakeTempOid(type value) {
-  return value | (1 << sizeof(type));
+  return value | (type(1) << (8 * sizeof(type) - 1));
 }
 
 /**
@@ -99,7 +99,7 @@ type MakeTempOid(type value) {
  */
 template <typename type>
 bool IsTempOid(type value) {
-  return (value & (1 << sizeof(type))) > 0;
+  return (value & (type(1) << (8 * sizeof(type) - 1))) > 0;
 }
 
 } // namespace catalog

@@ -57,6 +57,8 @@ private:
    */
   int depth_ = 0;
 
+  bool is_correlated_ = false;
+
 public:
   explicit BinderContext(ManagedPointer<BinderContext> upper_context)
       : upper_context_(upper_context) {
@@ -283,6 +285,10 @@ public:
    * @return AliasType corresponding to alias_name
    */
   parser::AliasType FindTableAlias(const Identifier &alias_name);
+
+  void MarkCorrelated(int column_depth);
+
+  bool IsCorrelated() const { return is_correlated_; }
 
 private:
   static std::optional<size_t> FindNestedColumn(const std::vector<NestedColumn> &columns,

@@ -764,8 +764,11 @@ void CreateTable(Identifier table, std::string sql, binder::BindNodeVisitor &vis
 }
 
 int main() {
-  std::string sql = "SELECT c.id,(SELECT c1.age) a FROM customer c JOIN customer c1 ON c1.id "
-                    "= c.id WHERE c.id = 5;";
+  std::string sql = R"(
+                      SELECT c.id,(SELECT 5 WHERE c.id = 6) a FROM customer c 
+                      JOIN customer c1 ON c1.id = c.id 
+                      WHERE c.id = 5 AND EXISTS(SELECT 1);
+                    )";
   storage::StorageManager storage(".data");
 
   db7::transaction::TimestampManager timestamp_manager;

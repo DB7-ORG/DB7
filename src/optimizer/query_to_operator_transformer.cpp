@@ -193,6 +193,7 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
   OPTIMIZER_LOG_TRACE("Transforming TableRef to operators ...");
 
   if (node->GetSelect() != nullptr) {
+    if (node->GetSelect()->IsCorrelated()) { throw OPTIMIZER_EXCEPTION("LATERAL not supported"); }
     // SELECT in the from clause
     auto alias_to_expr_map = ConstructSelectElementMap(node->GetSelect()->GetSelectColumns());
 
@@ -256,12 +257,12 @@ void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::Abstrac
   switch (expr->GetExpressionType()) {
   case parser::ExpressionType::OPERATOR_EXISTS: {
     auto subquery = expr->GetChild(0).CastManagedPointerTo<parser::SubqueryExpression>();
-    AddSubqueryJoin(subquery, LogicalMarkJoin::Make(arena_));
+    AddSubqueryJoin(subquery, DependentJoinType::MARK);
     return;
   }
   case parser::ExpressionType::ROW_SUBQUERY: {
     auto subquery = expr.CastManagedPointerTo<parser::SubqueryExpression>();
-    AddSubqueryJoin(subquery, LogicalSingleJoin::Make(arena_));
+    AddSubqueryJoin(subquery, DependentJoinType::SINGLE);
     return;
   }
   case parser::ExpressionType::COMPARE_IN:
@@ -275,7 +276,7 @@ void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::Abstrac
 }
 
 void QueryToOperatorTransformer::AddSubqueryJoin(
-    ManagedPointer<parser::SubqueryExpression> subquery, Operator join) {
+    ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type) {
   if (output_expr_ == nullptr) { throw std::runtime_error("Subqueries in ON are not supported"); }
 
   std::vector<std::unique_ptr<AbstractOptimizerNode>> children;
@@ -283,7 +284,12 @@ void QueryToOperatorTransformer::AddSubqueryJoin(
   subquery->GetSubselect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   children.push_back(std::move(output_expr_)); // right: the subquery
 
-  output_expr_ = std::make_unique<OperatorNode>(std::move(join), std::move(children), arena_);
+  auto make_join = [&]() -> Operator {
+    if (subquery->GetSubselect()->IsCorrelated()) return LogicalDependentJoin::Make(arena_, type);
+    if (type == DependentJoinType::MARK) return LogicalMarkJoin::Make(arena_);
+    return LogicalSingleJoin::Make(arena_);
+  };
+  output_expr_ = std::make_unique<OperatorNode>(make_join(), std::move(children), arena_);
 }
 
 void QueryToOperatorTransformer::CollectPredicates(ManagedPointer<parser::AbstractExpression> expr,

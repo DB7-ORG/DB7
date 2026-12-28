@@ -382,6 +382,13 @@ parser::AliasType BinderContext::FindTableAlias(const Identifier &alias_name) {
   return parser::AliasType(alias_name);
 }
 
+void BinderContext::MarkCorrelated(const int column_depth) {
+  if (column_depth >= depth_) return; // one of this query's own columns
+  auto query = ManagedPointer(this);
+  while (query->depth_ > column_depth + 1) query = query->GetUpperContext();
+  query->is_correlated_ = true;
+}
+
 // The position of the column with this name, or nullopt. Throws if there is more than one.
 std::optional<size_t> BinderContext::FindNestedColumn(const std::vector<NestedColumn> &columns,
                                                       const Identifier &name) {

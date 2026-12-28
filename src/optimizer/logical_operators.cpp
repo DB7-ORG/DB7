@@ -191,22 +191,24 @@ LogicalProjection::FromJson(const nlohmann::json &j) {
 // LogicalDependentJoin
 //===--------------------------------------------------------------------===//
 
-Operator LogicalDependentJoin::Make(QueryArena &arena_) {
+Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType type) {
   auto join = arena_.New<LogicalDependentJoin>();
+  join->join_type_ = type;
   return Operator(join->Cast<BaseOperatorNodeContents>());
 }
 
-Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJointype type,
+Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType type,
                                     std::vector<AnnotatedExpression> &&join_predicates) {
   auto join = arena_.New<LogicalDependentJoin>();
   join->join_predicates_ = std::move(join_predicates);
-  join->type_ = type;
+  join->join_type_ = type;
   return Operator(join->Cast<BaseOperatorNodeContents>());
 }
 
 nlohmann::json LogicalDependentJoin::ToJson() const {
   nlohmann::json j;
   j["type"] = kName;
+  j["join_type"] = join_type_ == DependentJoinType::MARK ? "MARK" : "SINGLE";
   j["join_predicates"] = PredicatesToJson(join_predicates_);
   return j;
 }
@@ -214,6 +216,8 @@ nlohmann::json LogicalDependentJoin::ToJson() const {
 std::vector<std::unique_ptr<parser::AbstractExpression>>
 LogicalDependentJoin::FromJson(const nlohmann::json &j) {
   std::vector<std::unique_ptr<parser::AbstractExpression>> exprs;
+  join_type_ = j.at("join_type").get<std::string>() == "MARK" ? DependentJoinType::MARK
+                                                              : DependentJoinType::SINGLE;
   join_predicates_ = PredicatesFromJson(j.at("join_predicates"), exprs);
   return exprs;
 }

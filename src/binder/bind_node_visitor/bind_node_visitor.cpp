@@ -180,6 +180,8 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
 
   GroupingChecker::Check(node, context_->GetDepth());
 
+  node->SetCorrelated(context_->IsCorrelated());
+
   context_ = context_->GetUpperContext();
 }
 
@@ -302,6 +304,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
                                ErrorCode::ERRCODE_UNDEFINED_TABLE);
       }
     }
+    context_->MarkCorrelated(expr->GetDepth());
   }
 }
 

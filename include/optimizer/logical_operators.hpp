@@ -17,6 +17,8 @@
 
 namespace db7::optimizer {
 
+enum class DependentJoinType { SINGLE, MARK };
+
 // JSON: ToJson() writes the node's own fields plus "type" (its kName), not its children.
 // FromJson() fills a node made with arena.New<T>() and returns the expressions it created. The
 // node only points to them, so the caller must keep them alive as long as the node.
@@ -112,7 +114,6 @@ public:
   std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
-enum DependentJointype { INVALID, INNER, LEFT, SEMI, MARK, SINGLE };
 /** The right side may use columns of the left side. Must be gone after unnesting. */
 class LogicalDependentJoin final : public OperatorNodeContents<LogicalDependentJoin> {
 public:
@@ -120,14 +121,16 @@ public:
   static constexpr OperatorType kType = OperatorType::LOGICAL_DEPENDENT_JOIN;
 
 private:
-  DependentJointype type_;
+  DependentJoinType join_type_;
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
-  static Operator Make(QueryArena &arena_);
+  static Operator Make(QueryArena &arena_, DependentJoinType type);
 
-  static Operator Make(QueryArena &arena_, DependentJointype type,
+  static Operator Make(QueryArena &arena_, DependentJoinType type,
                        std::vector<AnnotatedExpression> &&join_predicates);
+
+  DependentJoinType GetJoinType() const { return join_type_; }
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
 

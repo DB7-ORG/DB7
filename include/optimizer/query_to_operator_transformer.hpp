@@ -12,6 +12,7 @@ class CatalogAccessor;
 
 namespace optimizer {
 class AnnotatedExpression;
+enum class DependentJoinType;
 
 class QueryToOperatorTransformer final : public binder::SqlNodeVisitor {
 private:
@@ -57,7 +58,7 @@ private:
 
   void AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr);
 
-  void AddSubqueryJoin(ManagedPointer<parser::SubqueryExpression> subquery, Operator join);
+  void AddSubqueryJoin(ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type);
 };
 } // namespace optimizer
 } // namespace db7
