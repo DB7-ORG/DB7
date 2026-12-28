@@ -19,7 +19,7 @@ nlohmann::json JoinDefinition::ToJson() const {
   j["type"] = type_;
   j["left"] = left_->ToJson();
   j["right"] = right_->ToJson();
-  j["condition"] = condition_->ToJson();
+  j["condition"] = condition_ != nullptr ? condition_->ToJson() : nullptr;
   return j;
 }
 

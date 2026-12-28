@@ -1,4 +1,5 @@
 #include "optimizer/query_to_operator_transformer.hpp"
+#include "binder/grouping_checker.hpp"
 #include "catalog/catalog_accessor.hpp"
 #include "catalog/constraints/foreign_key_constraint.hpp"
 #include "catalog/constraints/unique_constraint.hpp"
@@ -376,8 +377,8 @@ bool QueryToOperatorTransformer::RequireAggregation(ManagedPointer<parser::Selec
   if (op->GetSelectGroupBy() != nullptr) { return true; }
 
   const auto &columns = op->GetSelectColumns();
-  return std::any_of(columns.begin(), columns.end(), [](const auto &expr) {
-    return parser::ExpressionUtil::ContainsAggregate(expr);
+  return std::any_of(columns.begin(), columns.end(), [&](const auto &expr) {
+    return binder::GroupingChecker::ContainsAggregate(expr, op->GetDepth());
   });
 }
 

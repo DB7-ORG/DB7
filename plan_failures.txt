@@ -1,0 +1,67 @@
+======== p097 ========
+
+sql:
+  SELECT * FROM (SELECT count(*) FROM users) d
+
+DB7:
+  error: no column d.(unnamed) at this point in the plan
+
+Postgres:
+  6
+
+plan:
+LogicalProjection
+  LogicalQueryDerivedGet
+    LogicalProjection
+      LogicalAggregateAndGroupBy
+        LogicalGet users users
+
+======== p098 ========
+
+sql:
+  SELECT * FROM (SELECT id, age + 1 FROM users) d
+
+DB7:
+  error: no column d.(unnamed) at this point in the plan
+
+Postgres:
+  1 | 31
+  2 | 26
+  3 | 31
+  4 | \N
+  5 | 42
+  6 | 6
+
+plan:
+LogicalProjection
+  LogicalQueryDerivedGet
+    LogicalProjection
+      LogicalGet users users
+
+======== p099 ========
+
+sql:
+  SELECT * FROM (SELECT id AS a, age AS a FROM users) d
+
+DB7:
+  25 | 25
+  30 | 30
+  30 | 30
+  41 | 41
+  5 | 5
+  \N | \N
+
+Postgres:
+  1 | 30
+  2 | 25
+  3 | 30
+  4 | \N
+  5 | 41
+  6 | 5
+
+plan:
+LogicalProjection
+  LogicalQueryDerivedGet
+    LogicalProjection
+      LogicalGet users users
+
