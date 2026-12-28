@@ -6,14 +6,13 @@
 #include "parser/expressions/abstract_expression.hpp"
 #include "shared/identifier.hpp"
 
-#include <nlohmann/json.hpp>
+#include "third_party/json.hpp"
 
 #include <cstddef>
 #include <memory>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace db7::optimizer {
@@ -113,6 +112,7 @@ public:
   std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
+enum DependentJointype { INVALID, INNER, LEFT, SEMI, MARK, SINGLE };
 /** The right side may use columns of the left side. Must be gone after unnesting. */
 class LogicalDependentJoin final : public OperatorNodeContents<LogicalDependentJoin> {
 public:
@@ -120,12 +120,14 @@ public:
   static constexpr OperatorType kType = OperatorType::LOGICAL_DEPENDENT_JOIN;
 
 private:
+  DependentJointype type_;
   std::vector<AnnotatedExpression> join_predicates_;
 
 public:
   static Operator Make(QueryArena &arena_);
 
-  static Operator Make(QueryArena &arena_, std::vector<AnnotatedExpression> &&join_predicates);
+  static Operator Make(QueryArena &arena_, DependentJointype type,
+                       std::vector<AnnotatedExpression> &&join_predicates);
 
   const std::vector<AnnotatedExpression> &GetJoinPredicates() const { return join_predicates_; }
 

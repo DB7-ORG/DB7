@@ -196,10 +196,11 @@ Operator LogicalDependentJoin::Make(QueryArena &arena_) {
   return Operator(join->Cast<BaseOperatorNodeContents>());
 }
 
-Operator LogicalDependentJoin::Make(QueryArena &arena_,
+Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJointype type,
                                     std::vector<AnnotatedExpression> &&join_predicates) {
   auto join = arena_.New<LogicalDependentJoin>();
   join->join_predicates_ = std::move(join_predicates);
+  join->type_ = type;
   return Operator(join->Cast<BaseOperatorNodeContents>());
 }
 
