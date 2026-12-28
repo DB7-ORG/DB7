@@ -262,9 +262,10 @@ void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::Abstrac
 
 void QueryToOperatorTransformer::AddSubqueryJoin(
     ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type) {
-  if (output_expr_ == nullptr) { throw std::runtime_error("Subqueries in ON are not supported"); }
+  DB7_ASSERT(output_expr_ != nullptr, "A subquery join needs a left side");
   const auto select = subquery->GetSubselect();
   const size_t id = subquery_aliases_.size() + 1;
+  // The top bit keeps it apart from the serials that the binder gives to tables
   constexpr parser::alias_oid_t kSubqueryBit = parser::alias_oid_t(1) << 63;
   const parser::AliasType alias(Identifier("subquery#" + std::to_string(id)), kSubqueryBit | id);
   subquery_aliases_.emplace(subquery.Get(), alias);
@@ -320,38 +321,82 @@ void QueryToOperatorTransformer::GenerateTableAliasSet(
   }
 }
 
+void QueryToOperatorTransformer::SetJoin(Operator join, std::unique_ptr<OperatorNode> left,
+                                         std::unique_ptr<OperatorNode> right) {
+  std::vector<std::unique_ptr<AbstractOptimizerNode>> children;
+  children.push_back(std::move(left));
+  children.push_back(std::move(right));
+  output_expr_ = std::make_unique<OperatorNode>(std::move(join), std::move(children), arena_);
+}
+
+bool QueryToOperatorTransformer::HasCorrelatedSubquery(
+    ManagedPointer<parser::AbstractExpression> expr) {
+  if (expr->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
+    return expr.CastManagedPointerTo<parser::SubqueryExpression>()->GetSubselect()->IsCorrelated();
+  }
+  const auto children = expr->GetChildren();
+  return std::any_of(children.begin(), children.end(),
+                     [&](const auto &child) { return HasCorrelatedSubquery(child); });
+}
+
 void QueryToOperatorTransformer::Visit(ManagedPointer<parser::JoinDefinition> node) {
   OPTIMIZER_LOG_TRACE("Transforming JoinDefinition to operators ...");
 
   // Get left operator
   node->GetLeftTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-  auto left_expr = std::move(output_expr_);
+  auto left = std::move(output_expr_);
 
   // Get right operator
   node->GetRightTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-  auto right_expr = std::move(output_expr_);
+  auto right = std::move(output_expr_);
 
-  std::vector<AnnotatedExpression> join_predicates;
-  if (node->GetJoinCondition() != nullptr) {
-    CollectPredicates(node->GetJoinCondition(), &join_predicates);
+  const auto type = node->GetJoinType();
+  const auto condition = node->GetJoinCondition();
+  std::vector<AnnotatedExpression> predicates;
+
+  if (condition != nullptr && condition->HasSubquery()) {
+    if (type == parser::JoinType::INNER) {
+      // The same as a filter above the join, where a subquery can use the columns of both sides.
+      SetJoin(LogicalInnerJoin::Make(arena_), std::move(left), std::move(right));
+      CollectPredicates(condition, &predicates);
+      Wrap(LogicalFilter::Make(arena_, std::move(predicates)));
+      return;
+    }
+
+    if (HasCorrelatedSubquery(condition)) {
+      // The subquery needs a row of both sides, before the join decides if they match. So for every
+      // row of the left side, filter the right side.
+      if (type == parser::JoinType::RIGHT) {
+        std::swap(left, right); // a RIGHT JOIN b is b LEFT JOIN a
+      } else if (type != parser::JoinType::LEFT) {
+        throw OPTIMIZER_EXCEPTION("Correlated subqueries in ON of a full join are not supported");
+      }
+      output_expr_ = std::move(right);
+      CollectPredicates(condition, &predicates);
+      Wrap(LogicalFilter::Make(arena_, std::move(predicates)));
+      SetJoin(LogicalDependentJoin::Make(arena_, DependentJoinType::LEFT, {}), std::move(left),
+              std::move(output_expr_));
+      return;
+    }
+
+    // The result is the same for all rows, so it can be a column of the right side.
+    output_expr_ = std::move(right);
+    AddSubqueryJoins(condition);
+    right = std::move(output_expr_);
   }
+  if (condition != nullptr) ExtractPredicates(condition, &predicates);
 
   auto make_join = [&]() -> Operator {
-    switch (node->GetJoinType()) {
-    case parser::JoinType::INNER: return LogicalInnerJoin::Make(arena_, std::move(join_predicates));
-    case parser::JoinType::LEFT: return LogicalLeftJoin::Make(arena_, std::move(join_predicates));
-    case parser::JoinType::RIGHT: return LogicalRightJoin::Make(arena_, std::move(join_predicates));
-    case parser::JoinType::OUTER: return LogicalOuterJoin::Make(arena_, std::move(join_predicates));
-    case parser::JoinType::SEMI: return LogicalSemiJoin::Make(arena_, std::move(join_predicates));
+    switch (type) {
+    case parser::JoinType::INNER: return LogicalInnerJoin::Make(arena_, std::move(predicates));
+    case parser::JoinType::LEFT: return LogicalLeftJoin::Make(arena_, std::move(predicates));
+    case parser::JoinType::RIGHT: return LogicalRightJoin::Make(arena_, std::move(predicates));
+    case parser::JoinType::OUTER: return LogicalOuterJoin::Make(arena_, std::move(predicates));
+    case parser::JoinType::SEMI: return LogicalSemiJoin::Make(arena_, std::move(predicates));
     default: throw std::runtime_error("Join type invalid");
     }
   };
-
-  std::vector<std::unique_ptr<AbstractOptimizerNode>> children;
-  children.push_back(std::move(left_expr));
-  children.push_back(std::move(right_expr));
-  auto op = make_join();
-  output_expr_ = std::make_unique<OperatorNode>(std::move(op), std::move(children), arena_);
+  SetJoin(make_join(), std::move(left), std::move(right));
 }
 
 bool QueryToOperatorTransformer::RequireAggregation(ManagedPointer<parser::SelectStatement> op) {

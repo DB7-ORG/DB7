@@ -144,3 +144,26 @@ SELECT id FROM users WHERE id BETWEEN 2 AND 4
 SELECT id FROM users ORDER BY id LIMIT 2
 SELECT id FROM users ORDER BY id DESC LIMIT 2 OFFSET 1
 SELECT id, (SELECT o.total FROM orders o WHERE o.user_id = u.id ORDER BY o.id LIMIT 1) FROM users u
+
+-- subqueries in ON
+SELECT u.id, o.id FROM users u JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id AND c.age = o.total)
+SELECT u.id, o.id FROM users u JOIN orders o ON o.user_id = u.id AND o.total > (SELECT 15) LEFT JOIN customer c ON c.id = u.id
+SELECT c.id, d.uid FROM customer c LEFT JOIN (SELECT u.id AS uid FROM users u JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 WHERE o.total > 15)) d ON d.uid = c.id
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id AND c.age = o.total)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND NOT EXISTS (SELECT 1)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 FROM customer c WHERE c.age = o.total)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND o.total = (SELECT max(p.total) FROM orders p WHERE p.user_id = u.id)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id OR o.total = (SELECT c.age FROM customer c WHERE c.id = u.id)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.id = (SELECT p.id FROM orders p WHERE p.user_id = u.id)
+SELECT u.id, o.id FROM users u RIGHT JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id AND c.age = o.total)
+SELECT u.id, o.id FROM users u RIGHT JOIN orders o ON o.user_id = u.id AND o.total > (SELECT avg(total) FROM orders)
+SELECT u.id, o.id FROM users u RIGHT JOIN orders o ON o.user_id = u.id AND NOT EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id)
+SELECT u.id, o.id FROM users u FULL JOIN orders o ON o.user_id = u.id AND o.total > (SELECT avg(total) FROM orders)
+SELECT u.id, o.id FROM users u FULL JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id)
+SELECT u.id, o.id, c.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 WHERE o.total > u.age) LEFT JOIN customer c ON c.id = u.id AND EXISTS (SELECT 1 WHERE o.id IS NULL)
+SELECT u.id, d.a, d.b FROM users u LEFT JOIN (SELECT o.user_id AS a, c.id AS b FROM orders o LEFT JOIN customer c ON c.id = o.user_id AND EXISTS (SELECT 1 WHERE c.age > o.total)) d ON d.a = u.id
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON EXISTS (SELECT 1 FROM no_rows n WHERE n.id = u.id AND n.x = o.id)
+SELECT u.id FROM users u WHERE EXISTS (SELECT 1 FROM orders o LEFT JOIN customer c ON c.id = o.user_id AND EXISTS (SELECT 1 WHERE c.age = u.age) WHERE c.id IS NOT NULL)
+SELECT u.id, count(o.id) FROM users u LEFT JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 WHERE o.total > u.age) GROUP BY u.id

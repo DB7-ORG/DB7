@@ -2,6 +2,7 @@
 #include "shared/macro_helper.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <string>
 #include <unordered_set>
@@ -191,6 +192,9 @@ LogicalProjection::FromJson(const nlohmann::json &j) {
 // LogicalDependentJoin
 //===--------------------------------------------------------------------===//
 
+// In the order of DependentJoinType.
+static constexpr std::array<std::string_view, 3> kDependentJoinNames = {"SINGLE", "MARK", "LEFT"};
+
 Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType join_type,
                                     parser::AliasType output_alias,
                                     std::vector<AnnotatedExpression> &&join_predicates) {
@@ -204,7 +208,7 @@ Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType join_t
 nlohmann::json LogicalDependentJoin::ToJson() const {
   nlohmann::json j;
   j["type"] = kName;
-  j["join_type"] = join_type_ == DependentJoinType::MARK ? "MARK" : "SINGLE";
+  j["join_type"] = kDependentJoinNames[static_cast<size_t>(join_type_)];
   j["output_alias"] = output_alias_.ToJson();
   j["join_predicates"] = PredicatesToJson(join_predicates_);
   return j;
@@ -213,8 +217,10 @@ nlohmann::json LogicalDependentJoin::ToJson() const {
 std::vector<std::unique_ptr<parser::AbstractExpression>>
 LogicalDependentJoin::FromJson(const nlohmann::json &j) {
   std::vector<std::unique_ptr<parser::AbstractExpression>> exprs;
-  join_type_ = j.at("join_type").get<std::string>() == "MARK" ? DependentJoinType::MARK
-                                                              : DependentJoinType::SINGLE;
+  const auto name = j.at("join_type").get<std::string>();
+  const auto it = std::find(kDependentJoinNames.begin(), kDependentJoinNames.end(), name);
+  DB7_ASSERT(it != kDependentJoinNames.end(), "Unknown join type");
+  join_type_ = static_cast<DependentJoinType>(it - kDependentJoinNames.begin());
   output_alias_.FromJson(j.at("output_alias"));
   join_predicates_ = PredicatesFromJson(j.at("join_predicates"), exprs);
   return exprs;

@@ -113,8 +113,8 @@ public:
   std::vector<std::unique_ptr<parser::AbstractExpression>> FromJson(const nlohmann::json &j);
 };
 
-/** The join that a dependent join turns into after unnesting. */
-enum class DependentJoinType { SINGLE, MARK };
+/** The join that a dependent join turns into after unnesting. LEFT adds no column of its own. */
+enum class DependentJoinType { SINGLE, MARK, LEFT };
 
 /** The right side may use columns of the left side. Must be gone after unnesting. */
 class LogicalDependentJoin final : public OperatorNodeContents<LogicalDependentJoin> {

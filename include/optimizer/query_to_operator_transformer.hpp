@@ -43,10 +43,6 @@ public:
   void Visit(ManagedPointer<parser::JoinDefinition> node) override;
 
 private:
-  std::unordered_map<parser::AliasType, ManagedPointer<parser::AbstractExpression>>
-  ConstructSelectElementMap(
-      const std::vector<ManagedPointer<parser::AbstractExpression>> &select_list);
-
   void CollectPredicates(ManagedPointer<parser::AbstractExpression> expr,
                          std::vector<AnnotatedExpression> *predicates);
 
@@ -62,6 +58,12 @@ private:
   bool RequireAggregation(ManagedPointer<parser::SelectStatement> op);
 
   void Wrap(Operator op);
+
+  // Makes a join of these two the new root.
+  void SetJoin(Operator join, std::unique_ptr<OperatorNode> left,
+               std::unique_ptr<OperatorNode> right);
+
+  bool HasCorrelatedSubquery(ManagedPointer<parser::AbstractExpression> expr);
 
   // Adds a join for every subquery in expr.
   void AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr);

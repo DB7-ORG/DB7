@@ -282,6 +282,9 @@ private:
     }
     case Op::LOGICAL_DEPENDENT_JOIN: {
       const auto join = As<optimizer::LogicalDependentJoin>(node);
+      if (join->GetJoinType() == optimizer::DependentJoinType::LEFT) {
+        return DependentLeftJoin(children, join->GetJoinPredicates(), outer);
+      }
       return SubqueryJoin(children, join->GetJoinType(), true, join->GetOutputAlias(),
                           join->GetJoinPredicates(), outer);
     }
@@ -311,6 +314,12 @@ private:
       }
       return schema;
     }
+    case Op::LOGICAL_DEPENDENT_JOIN:
+      if (As<optimizer::LogicalDependentJoin>(node)->GetJoinType() !=
+          optimizer::DependentJoinType::LEFT) {
+        return GetSchema(children[0]);
+      }
+      [[fallthrough]];
     case Op::LOGICAL_INNER_JOIN:
     case Op::LOGICAL_LEFT_JOIN:
     case Op::LOGICAL_RIGHT_JOIN:
@@ -415,6 +424,25 @@ private:
       for (size_t i = 0; i < right.size(); i++) {
         if (!right_matched[i]) result.push_back(Concat(nulls, right[i]));
       }
+    }
+    return result;
+  }
+
+  /** A left join that runs its right side again for every left row. */
+  Rows DependentLeftJoin(const std::vector<Node> &children,
+                         const std::vector<optimizer::AnnotatedExpression> &predicates,
+                         const Scope *outer) {
+    Rows result;
+    for (const auto &l : Execute(children[0], outer)) {
+      const Scope scope{&l, outer};
+      bool matched = false;
+      for (const auto &r : Execute(children[1], &scope)) {
+        Row joined = Concat(l, r);
+        if (Matches(predicates, {&joined, outer}) != Value(true)) continue;
+        matched = true;
+        result.push_back(std::move(joined));
+      }
+      if (!matched) result.push_back(Concat(l, NullRow(GetSchema(children[1]))));
     }
     return result;
   }
@@ -897,8 +925,11 @@ inline std::string PlanToString(ManagedPointer<optimizer::AbstractOptimizerNode>
   };
   if (const auto join = contents->GetContentsAs<optimizer::LogicalDependentJoin>();
       join != nullptr) {
-    line += join->GetJoinType() == optimizer::DependentJoinType::MARK ? " [MARK]" : " [SINGLE]";
-    add_alias(join->GetOutputAlias());
+    const auto type = join->GetJoinType();
+    line += type == optimizer::DependentJoinType::LEFT   ? " [LEFT]"
+            : type == optimizer::DependentJoinType::MARK ? " [MARK]"
+                                                         : " [SINGLE]";
+    if (type != optimizer::DependentJoinType::LEFT) add_alias(join->GetOutputAlias());
   }
   if (const auto join = contents->GetContentsAs<optimizer::LogicalMarkJoin>(); join != nullptr) {
     add_alias(join->GetOutputAlias());

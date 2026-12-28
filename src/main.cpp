@@ -765,7 +765,10 @@ void CreateTable(Identifier table, std::string sql, binder::BindNodeVisitor &vis
 
 int main() {
   std::string sql = R"(
-                      SELECT * FROM (SELECT count(*) FROM customer) d
+                      SELECT u.id, o.id
+                      FROM users u LEFT JOIN orders o
+                        ON o.user_id = u.id
+                        AND EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id AND c.age = o.total)
                     )";
   storage::StorageManager storage(".data");
 
@@ -788,6 +791,8 @@ int main() {
   auto schema_name = Identifier(DEFAULT_SCHEMA);
   catalog.CreateSchema(*context, schema_name);
 
+  CreateTable("users", "CREATE TABLE users (id INT, name INT)", visitor);
+  CreateTable("orders", "CREATE TABLE orders (id INT, user_id INT, total INT)", visitor);
   CreateTable("customer", "CREATE TABLE customer (id INT, age INT)", visitor);
 
   // parser
