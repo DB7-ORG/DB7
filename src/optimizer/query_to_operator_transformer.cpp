@@ -265,8 +265,8 @@ void QueryToOperatorTransformer::AddSubqueryJoin(
   if (output_expr_ == nullptr) { throw std::runtime_error("Subqueries in ON are not supported"); }
   const auto select = subquery->GetSubselect();
   const size_t id = subquery_aliases_.size() + 1;
-  const parser::AliasType alias(Identifier("subquery#" + std::to_string(id)),
-                                parser::alias_oid_t(id));
+  constexpr parser::alias_oid_t kSubqueryBit = parser::alias_oid_t(1) << 63;
+  const parser::AliasType alias(Identifier("subquery#" + std::to_string(id)), kSubqueryBit | id);
   subquery_aliases_.emplace(subquery.Get(), alias);
 
   std::vector<std::unique_ptr<AbstractOptimizerNode>> children;

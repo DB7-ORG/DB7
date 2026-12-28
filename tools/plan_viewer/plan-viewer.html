@@ -385,9 +385,10 @@
       function labelSubqueries(n) {
         list(n.children).forEach(labelSubqueries);
         let c = list(n.children)[0];
-        for (const m of list(n.alias_to_expr_map)) { // a copy of what the projection below outputs
-          const from = list(c?.expressions).find(x => JSON.stringify(x) === JSON.stringify(m.expr));
-          if (from) subqueries(m.expr).forEach((s, i) => { const l = labels.get(subqueries(from)[i].e); if (l) labels.set(s.e, l); });
+        if (n.type === 'LogicalQueryDerivedGet') { // its columns are a copy of what the projection below outputs
+          const from = list(c?.expressions).flatMap(subqueries);
+          list(n.columns).flatMap(subqueries).forEach((s, i) => { if (labels.has(from[i]?.e)) labels.set(s.e, labels.get(from[i].e)); });
+          return;
         }
         const subs = [...list(n.expressions), ...list(n.columns), ...list(n.predicates).map(p => p.expr)].flatMap(subqueries);
         const joins = [];
@@ -401,7 +402,7 @@
       function expr(e, nested) {
         if (e == null || typeof e !== 'object') return String(e);
         const type = String(e.expression_type ?? '?'), kids = list(e.children);
-        if (type === 'COLUMN_VALUE') { const t = aliasName(e.table_name); return (t ? t + '.' : '') + e.column_name; }
+        if (type === 'COLUMN_VALUE') { const t = aliasName(e.table_name); return (t ? t + '.' : '') + (e.column_name || '#' + ((e.column_oid & 0x7fff) + 1)); }
         if (type === 'STAR') return '*';
         if (labels.has(e)) return labels.get(e);
         if (type === 'VALUE_CONSTANT' && 'value' in e) return typeof e.value === 'object' ? JSON.stringify(e.value) : String(e.value);
@@ -413,6 +414,9 @@
         return `${type.replace(/^AGGREGATE_/, '')}(${kids.map(k => expr(k)).join(', ')})`;
       }
       const named = e => { const s = expr(e), a = aliasName(e?.alias); return s + (a && a !== s ? ` AS ${a}` : ''); };
+      // A subquery in FROM: columns without a name are numbered, and used as d.#1 above it. The top bit of
+      // column_oid only marks it as a position (MakeTempOid).
+      const derived = (e, i) => named(e) + (aliasName(e?.alias) || e?.expression_type === 'COLUMN_VALUE' ? '' : ` AS #${i + 1}`);
       const preds = ps => ps.map(p => expr(p.expr ?? p, ps.length > 1)).join(' AND ');
       const opName = n => String(n.type ?? 'Unknown').replace(/^Logical/, '') + (n.type === 'Unknown' && n.op_type != null ? ` (op_type ${n.op_type})` : '') + (n.join_type ? ` [${n.join_type}]` : '');
 
@@ -423,8 +427,7 @@
         else if (alias) f.push(['alias', alias]);
         else if ('table' in n) f.push(['table', '(no table, one row)']); // SELECT without FROM
         if (list(n.expressions).length) f.push(['output', n.expressions.map(named).join(', ')]);
-        if (list(n.columns).length) f.push([/Aggregate/.test(n.type) ? 'group by' : 'columns', n.columns.map(named).join(', ')]);
-        if (list(n.alias_to_expr_map).length) f.push(['output', n.alias_to_expr_map.map(m => `${expr(m.expr)} AS ${aliasName(m.alias)}`).join(', ')]);
+        if (list(n.columns).length) f.push([/Aggregate/.test(n.type) ? 'group by' : /DerivedGet/.test(n.type) ? 'output' : 'columns', n.columns.map(/DerivedGet/.test(n.type) ? derived : named).join(', ')]);
         if (list(n.join_predicates).length) f.push(['on', preds(n.join_predicates)]);
         if (aliasName(n.output_alias)) f.push(['adds', aliasName(n.output_alias)]); // column added by a mark, single or dependent join
         if (list(n.predicates).length) f.push(['where', preds(n.predicates)]);

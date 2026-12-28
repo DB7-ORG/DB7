@@ -56,3 +56,4 @@ obj/
 .jit/*.ll
 .jit
 tests/plan_interpreter/plan_failures.txt
+tools/plan_viewer/plan.json
