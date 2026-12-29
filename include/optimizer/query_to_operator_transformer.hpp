@@ -3,6 +3,7 @@
 #include "binder/sql_node_visitor.hpp"
 #include "optimizer/operator_node.hpp"
 #include "parser/expressions/abstract_expression.hpp"
+#include "parser/parser_defs.hpp"
 #include "shared/arena/quey_arena.hpp"
 
 namespace db7 {
@@ -15,7 +16,8 @@ class AnnotatedExpression;
 enum class DependentJoinType;
 
 /** Subquery -> table alias of the join column that holds its result. */
-using SubqueryAliasMap = std::unordered_map<const parser::AbstractExpression *, parser::AliasType>;
+using SubqueryAliasMap =
+    std::unordered_map<const parser::AbstractExpression *, parser::AliasType>;
 
 class QueryToOperatorTransformer final : public binder::SqlNodeVisitor {
 private:
@@ -61,10 +63,18 @@ private:
 
   bool HasCorrelatedSubquery(ManagedPointer<parser::AbstractExpression> expr);
 
+  // Joins right to the current plan. condition can be null.
+  void AddJoin(parser::JoinType type, ManagedPointer<parser::TableRef> right_table,
+               ManagedPointer<parser::AbstractExpression> condition);
+
+  // Whether a subquery in this part of FROM uses columns of the tables next to it (LATERAL).
+  bool IsLateral(ManagedPointer<parser::TableRef> table);
+
   // Adds a join for every subquery in expr.
   void AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr);
 
-  void AddSubqueryJoin(ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type);
+  void AddSubqueryJoin(ManagedPointer<parser::SubqueryExpression> subquery,
+                       DependentJoinType type);
 };
 } // namespace optimizer
 } // namespace db7

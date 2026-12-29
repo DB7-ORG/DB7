@@ -11,7 +11,6 @@
 #include "parser/expression_util.hpp"
 #include "parser/expressions//subquery_expression.hpp"
 #include "parser/expressions/column_value_expression.hpp"
-#include "parser/expressions/comparison_expression.hpp"
 
 #include <algorithm>
 
@@ -179,7 +178,6 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
 
   if (node->GetSelect() != nullptr) {
     // SELECT in the from clause
-    if (node->GetSelect()->IsCorrelated()) { throw OPTIMIZER_EXCEPTION("LATERAL not supported"); }
 
     // Visit the select first
     node->GetSelect()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
@@ -191,23 +189,12 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
     // Visit join predicates
     node->GetJoin()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   } else if (node->GetList().size() > 1) {
-    // Visit the first table (FROM), and then add others as plain join
-    // building a left deep tree
-    node->GetList().at(0)->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-    auto prev_expr = std::move(output_expr_);
-    for (size_t i = 1; i < node->GetList().size(); i++) {
-      auto list_elem = node->GetList().at(i);
-      list_elem->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-      auto op = LogicalInnerJoin::Make(arena_);
-      auto join_expr = std::make_unique<OperatorNode>(
-          std::move(op), std::vector<std::unique_ptr<AbstractOptimizerNode>>{}, arena_);
-      join_expr->PushChild(std::move(prev_expr));
-      join_expr->PushChild(std::move(output_expr_));
-      DB7_ASSERT(join_expr->GetChildren().size() == 2,
-                 "The join expr should have exactly 2 elements");
-      prev_expr = std::move(join_expr);
+    // FROM a, b, c is a CROSS JOIN b CROSS JOIN c
+    const auto tables = node->GetList();
+    tables[0]->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    for (size_t i = 1; i < tables.size(); i++) {
+      AddJoin(parser::JoinType::INNER, tables[i], nullptr);
     }
-    output_expr_ = std::move(prev_expr);
   } else {
     // Signle table case
     auto op = LogicalGet::Make(arena_, node->GetTableName(), {}, node->GetAlias(), false);
@@ -331,29 +318,41 @@ bool QueryToOperatorTransformer::HasCorrelatedSubquery(
                      [&](const auto &child) { return HasCorrelatedSubquery(child); });
 }
 
+bool QueryToOperatorTransformer::IsLateral(ManagedPointer<parser::TableRef> table) {
+  if (table->GetSelect() != nullptr) return table->GetSelect()->IsCorrelated();
+  if (table->GetJoin() != nullptr) {
+    return IsLateral(table->GetJoin()->GetLeftTable()) ||
+           IsLateral(table->GetJoin()->GetRightTable());
+  }
+  return false;
+}
+
 void QueryToOperatorTransformer::Visit(ManagedPointer<parser::JoinDefinition> node) {
   OPTIMIZER_LOG_TRACE("Transforming JoinDefinition to operators ...");
-
-  // Get left operator
   node->GetLeftTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-  auto left = std::move(output_expr_);
+  AddJoin(node->GetJoinType(), node->GetRightTable(), node->GetJoinCondition());
+}
 
-  // Get right operator
-  node->GetRightTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+void QueryToOperatorTransformer::AddJoin(parser::JoinType type,
+                                         ManagedPointer<parser::TableRef> right_table,
+                                         ManagedPointer<parser::AbstractExpression> condition) {
+  auto left = std::move(output_expr_);
+  right_table->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
   auto right = std::move(output_expr_);
 
-  auto type = node->GetJoinType();
+  // The right side runs again for every left row if it uses left columns: in LATERAL, or in a
+  // correlated subquery in ON.
+  const bool is_dependent =
+      IsLateral(right_table) || (condition != nullptr && HasCorrelatedSubquery(condition));
+
   if (type == parser::JoinType::RIGHT) { // a RIGHT JOIN b is b LEFT JOIN a
     std::swap(left, right);
     type = parser::JoinType::LEFT;
   }
 
-  // Subqueries in ON are joined to the right side, so the condition can use their results. If one
-  // is correlated, that must happen again for every row of the left side.
+  // Subqueries in ON are joined to the right side, so the condition can use their results.
   std::vector<AnnotatedExpression> predicates;
-  bool is_dependent = false;
-  if (const auto condition = node->GetJoinCondition(); condition != nullptr) {
-    is_dependent = HasCorrelatedSubquery(condition);
+  if (condition != nullptr) {
     output_expr_ = std::move(right);
     CollectPredicates(condition, &predicates);
     right = std::move(output_expr_);

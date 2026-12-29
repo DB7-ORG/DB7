@@ -194,7 +194,7 @@ LogicalProjection::FromJson(const nlohmann::json &j) {
 
 // In the order of DependentJoinType.
 static constexpr std::array<std::string_view, 4> kDependentJoinNames = {"SINGLE", "MARK", "INNER",
-                                                                        "LEFT"};
+                                                                       "LEFT"};
 
 Operator LogicalDependentJoin::Make(QueryArena &arena_, DependentJoinType join_type,
                                     parser::AliasType output_alias,
@@ -231,7 +231,8 @@ LogicalDependentJoin::FromJson(const nlohmann::json &j) {
 // LogicalMarkJoin
 //===--------------------------------------------------------------------===//
 
-Operator LogicalMarkJoin::Make(QueryArena &arena_, parser::AliasType output_alias,
+Operator LogicalMarkJoin::Make(QueryArena &arena_,
+                               parser::AliasType output_alias,
                                std::vector<AnnotatedExpression> &&join_predicates) {
   auto join = arena_.New<LogicalMarkJoin>();
   join->output_alias_ = std::move(output_alias);
@@ -259,7 +260,8 @@ LogicalMarkJoin::FromJson(const nlohmann::json &j) {
 // LogicalSingleJoin
 //===--------------------------------------------------------------------===//
 
-Operator LogicalSingleJoin::Make(QueryArena &arena_, parser::AliasType output_alias,
+Operator LogicalSingleJoin::Make(QueryArena &arena_,
+                                 parser::AliasType output_alias,
                                  std::vector<AnnotatedExpression> &&join_predicates) {
   auto join = arena_.New<LogicalSingleJoin>();
   join->output_alias_ = std::move(output_alias);
