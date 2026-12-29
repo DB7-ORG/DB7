@@ -919,6 +919,25 @@ const SelectCase kOrderByCases[] = {
     {"AliasInJoin", "SELECT u.id FROM users u JOIN orders o ON o.user_id = u.id ORDER BY id", true},
     {"DistinctSelectedColumn", "SELECT DISTINCT age FROM users ORDER BY age", true},
     {"DistinctPosition", "SELECT DISTINCT age, name FROM users ORDER BY 2", true},
+    {"DistinctAlias", "SELECT DISTINCT age + 1 AS x FROM users ORDER BY x", true},
+    {"DistinctStar", "SELECT DISTINCT * FROM users ORDER BY age", true},
+    {"DistinctQualified", "SELECT DISTINCT u.age FROM users u ORDER BY age", true},
+    {"DistinctSameExpression", "SELECT DISTINCT age + 1 FROM users ORDER BY age + 1", true},
+    {"DistinctSubqueryPosition",
+     "SELECT DISTINCT (SELECT max(id) FROM orders) FROM users ORDER BY 1", true},
+    {"DistinctAggregate", "SELECT DISTINCT count(*) FROM users GROUP BY age ORDER BY count(*)",
+     true},
+    // after DISTINCT there is no single id left to sort by
+    {"DistinctOrderByOther", "SELECT DISTINCT age FROM users ORDER BY id", false,
+     "must appear in select list"},
+    {"DistinctOtherExpression", "SELECT DISTINCT age FROM users ORDER BY age + 1", false,
+     "must appear in select list"},
+    {"DistinctPartOfExpression", "SELECT DISTINCT age + 1 FROM users ORDER BY age", false,
+     "must appear in select list"},
+    {"DistinctOtherSubquery",
+     "SELECT DISTINCT (SELECT max(id) FROM orders) FROM users "
+     "ORDER BY (SELECT min(id) FROM orders)",
+     false, "must appear in select list"},
 
     {"Limit", "SELECT id FROM users ORDER BY id LIMIT 5", true},
     {"LimitAndOffset", "SELECT id FROM users ORDER BY id LIMIT 5 OFFSET 2", true},
@@ -1638,6 +1657,11 @@ const SelectCase kDb7ChoicesCases[] = {
     // DECIMAL is limited to 38 digits
     {"DecimalPrecisionAbove38", "SELECT 1::decimal(39)", false, "precision"},
     {"DecimalScaleAbovePrecision", "SELECT 1::decimal(5, 10)", false, "precision"},
+    // Two subqueries never count as the same expression, even with the same text. ORDER BY 1 works.
+    {"DistinctOrderBySameSubquery",
+     "SELECT DISTINCT (SELECT max(id) FROM orders) FROM users "
+     "ORDER BY (SELECT max(id) FROM orders)",
+     false, "must appear in select list"},
     // Postgres rounds these to an integer
     {"LimitDecimal", "SELECT id FROM users LIMIT 2.5", false, ""},
     {"LimitAverage", "SELECT id FROM users LIMIT (SELECT avg(id) FROM users)", false,
@@ -1689,9 +1713,6 @@ const SelectCase kGapCases[] = {
 
     {"OrderByAmbiguousAlias", "SELECT id AS x, age AS x FROM users ORDER BY x", false, ""},
     {"OrderByAmbiguousName", "SELECT u.id, o.id FROM users u, orders o ORDER BY id", false, ""},
-    // after DISTINCT there is no single id left to sort by
-    {"DistinctOrderByOther", "SELECT DISTINCT age FROM users ORDER BY id", false, ""},
-
     // a quoted constant takes the type of the subquery's column
     {"InQuotedInt", "SELECT id FROM users WHERE '5' IN (SELECT total FROM orders)", true},
     {"RowQuotedInt", "SELECT id FROM users WHERE (id, '5') IN (SELECT user_id, total FROM orders)",
@@ -2641,6 +2662,14 @@ const TextCase kFlagCases[] = {
     {"InCaseElse", "age = CASE WHEN active THEN 1 ELSE (SELECT 2) END", "1:01"},
 };
 INSTANTIATE_TEST_SUITE_P(Flags, BinderSubqueryFlagTest, ::testing::ValuesIn(kFlagCases), CaseName);
+
+// After DISTINCT only the select items are left, so ORDER BY must use the item itself.
+TEST_F(BinderSelectFixture, DistinctOrderByUsesTheSelectItem) {
+  const auto result = Bind("SELECT DISTINCT id, age + 1 FROM users ORDER BY age + 1");
+  const auto select = GetSelect(result);
+  EXPECT_EQ(select->GetSelectOrderBy()->GetOrderByExpressions()[0].Get(),
+            select->GetSelectColumns()[1].Get());
+}
 
 TEST_F(BinderSelectFixture, SubqueryFlagInHaving) {
   const auto result =

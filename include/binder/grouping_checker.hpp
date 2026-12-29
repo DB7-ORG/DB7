@@ -24,21 +24,20 @@ class GroupingChecker {
   using Expr = ManagedPointer<parser::AbstractExpression>;
 
 public:
+  // Whether the query has groups: from GROUP BY, or one big group because it uses an aggregate.
+  static bool IsGrouped(const ManagedPointer<parser::SelectStatement> node, const int depth) {
+    if (node->GetSelectGroupBy() != nullptr) return true;
+    const auto exprs = SelectAndOrderBy(node);
+    return std::any_of(exprs.begin(), exprs.end(),
+                       [&](const auto &expr) { return ContainsAggregate(expr, depth); });
+  }
+
   static void Check(const ManagedPointer<parser::SelectStatement> node, const int depth) {
+    if (!IsGrouped(node, depth)) return;
+
     GroupingChecker checker(depth);
-    const auto group_by = node->GetSelectGroupBy();
-
-    std::vector<Expr> exprs;
-    for (const auto &col : node->GetSelectColumns()) exprs.emplace_back(col);
-    for (const auto &expr : OrderByWithoutSelectItems(node)) exprs.emplace_back(expr);
-
-    const bool grouped =
-        group_by != nullptr || std::any_of(exprs.begin(), exprs.end(), [&](const auto &expr) {
-          return checker.HasAggregate(expr, depth);
-        });
-    if (!grouped) return;
-
-    if (group_by != nullptr) {
+    std::vector<Expr> exprs = SelectAndOrderBy(node);
+    if (const auto group_by = node->GetSelectGroupBy(); group_by != nullptr) {
       for (const auto &key : group_by->GetColumns()) checker.keys_.emplace_back(key);
       if (group_by->GetHaving() != nullptr) exprs.emplace_back(group_by->GetHaving());
     }
@@ -125,6 +124,13 @@ private:
     ForEachChild(expr, level, [&](const Expr child, const int l) {
       FindDeepestColumn(child, l, max_depth, deepest);
     });
+  }
+
+  static std::vector<Expr> SelectAndOrderBy(const ManagedPointer<parser::SelectStatement> node) {
+    std::vector<Expr> exprs;
+    for (const auto &col : node->GetSelectColumns()) exprs.emplace_back(col);
+    for (const auto &expr : OrderByWithoutSelectItems(node)) exprs.emplace_back(expr);
+    return exprs;
   }
 
   // ORDER BY 1 points at the select item itself. Walking that twice would double the work for every

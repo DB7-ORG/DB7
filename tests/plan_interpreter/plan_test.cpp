@@ -63,6 +63,7 @@ struct PlanCase {
   const char *sql;
   const char *rows; // nullptr: Postgres gives an error
   size_t row_count;
+  bool in_order = false;  // ORDER BY allows only this order
   const char *error = ""; // the error from Postgres
 };
 
@@ -91,15 +92,15 @@ std::string Normalize(const std::string &field) {
   return std::regex_match(field, kDecimal) ? ToText(std::strtod(field.c_str(), nullptr)) : field;
 }
 
-/// One line per row, sorted: SQL gives no order without ORDER BY.
-std::string SortedRows(std::vector<std::vector<std::string>> rows) {
+/// One line per row. Sorted, unless their order matters: SQL gives no order without ORDER BY.
+std::string RowsToText(std::vector<std::vector<std::string>> rows, bool in_order) {
   std::vector<std::string> lines;
   for (const auto &row : rows) {
     std::string line;
     for (size_t i = 0; i < row.size(); i++) line += (i > 0 ? " | " : "") + Normalize(row[i]);
     lines.push_back(std::move(line));
   }
-  std::sort(lines.begin(), lines.end());
+  if (!in_order) std::sort(lines.begin(), lines.end());
   std::string text;
   for (const auto &line : lines) text += line + "\n";
   return text;
@@ -205,13 +206,13 @@ protected:
   }
 
   struct Outcome {
-    std::string rows;       // sorted, one per line
+    std::string rows;       // one per line, see RowsToText
     std::string error;      // set if the query failed
     bool is_broken = false; // it failed because of DB7, not because of the query itself
   };
 
   /// Throws if the query can't be planned, or if the plan is broken.
-  static Outcome RunQuery(const std::string &sql, std::string *plan_text) {
+  static Outcome RunQuery(const std::string &sql, bool in_order, std::string *plan_text) {
     auto result = parser::PostgresParser::BuildParseTree(sql);
     std::vector<parser::ConstantValueExpression> *params = nullptr;
     std::vector<SqlType> *param_types = nullptr;
@@ -237,7 +238,7 @@ protected:
         for (const auto &value : values) row.push_back(ToText(value));
         rows.push_back(std::move(row));
       }
-      outcome.rows = SortedRows(std::move(rows));
+      outcome.rows = RowsToText(std::move(rows), in_order);
     } catch (const ExecutionError &e) { outcome.error = e.what(); }
     return outcome;
   }
@@ -289,7 +290,7 @@ TEST_P(PlanTest, SameRowsAsPostgres) {
   std::string plan;
   Outcome db7;
   try {
-    db7 = RunQuery(c.sql, &plan);
+    db7 = RunQuery(c.sql, c.in_order, &plan);
   } catch (const UnsupportedError &e) {
     PlanSummary::skipped_[std::string("interpreter: ") + e.what()]++;
     GTEST_SKIP() << "interpreter: " << e.what();
@@ -303,7 +304,8 @@ TEST_P(PlanTest, SameRowsAsPostgres) {
   }
 
   const bool postgres_fails = c.rows == nullptr;
-  const std::string expected = postgres_fails ? "" : SortedRows(ParseRows(c.rows, c.row_count));
+  const std::string expected =
+      postgres_fails ? "" : RowsToText(ParseRows(c.rows, c.row_count), c.in_order);
 
   // The error messages may differ, as long as both fail.
   const bool same = postgres_fails ? !db7.error.empty() : db7.error.empty() && db7.rows == expected;
@@ -321,12 +323,12 @@ TEST_P(PlanTest, SameRowsAsPostgres) {
   FAIL() << message << "(also in " << kFailureFile << ")";
 }
 
-// Where the joins of LIMIT subqueries go. The rows are checked above.
+// Where the joins of ORDER BY and LIMIT subqueries go. The rows are checked above.
 class PlanShapeTest : public PlanFixture {
 protected:
   static std::string Plan(const std::string &sql) {
     std::string plan;
-    RunQuery(sql, &plan);
+    RunQuery(sql, false, &plan);
     return "\n" + plan;
   }
 };
@@ -368,6 +370,40 @@ LogicalProjection
     LogicalProjection
       LogicalLimit
         LogicalGet orders o
+)");
+}
+
+// ORDER BY without LIMIT is the same operator.
+TEST_F(PlanShapeTest, OrderByIsALimit) {
+  EXPECT_EQ(Plan("SELECT id FROM users ORDER BY age"), R"(
+LogicalProjection
+  LogicalLimit
+    LogicalGet users users
+)");
+}
+
+TEST_F(PlanShapeTest, SubqueryInOrderByIsASingleJoin) {
+  EXPECT_EQ(Plan("SELECT id FROM users ORDER BY (SELECT max(id) FROM orders)"), R"(
+LogicalProjection
+  LogicalLimit
+    LogicalSingleJoin adds subquery#1
+      LogicalGet users users
+      LogicalProjection
+        LogicalAggregateAndGroupBy
+          LogicalGet orders orders
+)");
+}
+
+// ORDER BY 1 and ORDER BY n use the join that the select list already has.
+TEST_F(PlanShapeTest, OrderBySelectItemAddsNoSecondJoin) {
+  EXPECT_EQ(Plan("SELECT (SELECT max(id) FROM orders) AS n FROM users ORDER BY n, 1 LIMIT 1"), R"(
+LogicalProjection
+  LogicalLimit
+    LogicalSingleJoin adds subquery#1
+      LogicalGet users users
+      LogicalProjection
+        LogicalAggregateAndGroupBy
+          LogicalGet orders orders
 )");
 }
 

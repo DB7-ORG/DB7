@@ -191,6 +191,8 @@ private:
 
   void CoerceToBoolean(ManagedPointer<parser::AbstractExpression> expr, const char *where);
 
+  void BindOrderBy(ManagedPointer<parser::SelectStatement> node);
+
   void BindRowCount(ManagedPointer<parser::AbstractExpression> expr, const char *where);
 };
 } // namespace binder

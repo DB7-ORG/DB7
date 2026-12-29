@@ -163,26 +163,40 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
 
   node->SetDepth(context_->GetDepth());
 
-  if (node->GetSelectOrderBy() != nullptr) {
-    UnifyOrderByExpression(node->GetSelectOrderBy(), node->GetSelectColumns());
-    for (const auto &expr : node->GetSelectOrderBy()->GetOrderByExpressions()) {
-      // ORDER BY 1 now points at the select item itself, which must not be bound twice.
-      const auto &items = node->GetSelectColumns();
-      if (std::any_of(items.begin(), items.end(),
-                      [&](const auto &item) { return item.Get() == expr.Get(); })) {
-        continue;
-      }
-      expr->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-      expr->DeriveDepth();
-      expr->DeriveSubqueryFlag();
-    }
-  }
+  if (node->GetSelectOrderBy() != nullptr) BindOrderBy(node);
 
   GroupingChecker::Check(node, context_->GetDepth());
 
   node->SetOuterColumns(context_->GetOuterColumns());
 
   context_ = context_->GetUpperContext();
+}
+
+void BindNodeVisitor::BindOrderBy(ManagedPointer<parser::SelectStatement> node) {
+  const auto &items = node->GetSelectColumns();
+  UnifyOrderByExpression(node->GetSelectOrderBy(), items);
+
+  for (auto &expr : node->GetSelectOrderBy()->GetOrderByExpressions()) {
+    // ORDER BY 1 now points at the select item itself, which must not be bound twice.
+    if (std::any_of(items.begin(), items.end(),
+                    [&](const auto &item) { return item.Get() == expr.Get(); })) {
+      continue;
+    }
+    expr->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    expr->DeriveDepth();
+    expr->DeriveSubqueryFlag();
+
+    // DISTINCT leaves only the select items to sort by.
+    if (!node->IsSelectDistinct()) continue;
+    const auto item = std::find_if(items.begin(), items.end(), [&](const auto &item) {
+      return item->EqualsIgnoringAlias(*expr);
+    });
+    if (item == items.end()) {
+      throw BINDER_EXCEPTION("for SELECT DISTINCT, ORDER BY expressions must appear in select list",
+                             ErrorCode::ERRCODE_INVALID_COLUMN_REFERENCE);
+    }
+    expr = *item;
+  }
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::VariableSetStatement> node) {

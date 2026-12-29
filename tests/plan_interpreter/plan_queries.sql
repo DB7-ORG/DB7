@@ -1,6 +1,6 @@
 -- One query per line. After a change, run tests/gen_plan_corpus.py again.
 -- Queries that the transformer doesn't support yet are fine: they are skipped until it does.
--- Rows are compared without their order, so ORDER BY only matters together with LIMIT.
+-- The order of the rows is compared too, if the query has an ORDER BY that allows only one order.
 
 -- subqueries without FROM
 SELECT c.id,(SELECT c1.age) a FROM customer c JOIN customer c1 ON c1.id = c.id WHERE c.id = 5
@@ -140,6 +140,44 @@ SELECT id, name || '!' FROM users
 SELECT 1 / (age - 30) FROM users
 SELECT id FROM users WHERE id BETWEEN 2 AND 4
 
+-- ORDER BY
+SELECT id FROM users ORDER BY id DESC
+SELECT id, age FROM users ORDER BY age, id
+SELECT id, age FROM users ORDER BY age DESC, id DESC
+SELECT id, age FROM users ORDER BY age
+SELECT name FROM users ORDER BY name
+SELECT id, active FROM users ORDER BY active, id DESC
+SELECT id FROM users ORDER BY age IS NULL DESC, age, id
+SELECT id FROM users ORDER BY -id
+SELECT id, age * 2 AS x FROM users ORDER BY x, id
+SELECT name AS age, age AS name FROM users ORDER BY age, name
+SELECT id, age FROM users ORDER BY 2 DESC, 1
+SELECT * FROM users ORDER BY 3, 1
+SELECT id FROM users ORDER BY CASE WHEN active THEN 0 ELSE 1 END, id
+SELECT id FROM users ORDER BY 1 + 1, id
+SELECT id FROM users ORDER BY 1 / (id - 3)
+SELECT x FROM no_rows ORDER BY x
+SELECT 1 ORDER BY 1
+SELECT DISTINCT age FROM users ORDER BY age
+SELECT DISTINCT age + 1 FROM users ORDER BY age + 1 DESC
+SELECT DISTINCT age, active FROM users ORDER BY active DESC, 1
+SELECT DISTINCT (SELECT max(total) FROM orders o WHERE o.user_id = u.id) AS m FROM users u ORDER BY m DESC
+SELECT age, count(*) FROM users GROUP BY age ORDER BY count(*) DESC, age
+SELECT age FROM users GROUP BY age ORDER BY max(id)
+SELECT age FROM users GROUP BY age HAVING count(*) < 2 ORDER BY age DESC
+SELECT 7 FROM users ORDER BY count(*)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id ORDER BY o.id, u.id DESC
+SELECT id FROM users u ORDER BY (SELECT max(total) FROM orders o WHERE o.user_id = u.id), id
+SELECT id, (SELECT max(total) FROM orders o WHERE o.user_id = u.id) FROM users u ORDER BY 2 DESC, 1
+SELECT id FROM users u ORDER BY EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id), id
+SELECT id FROM users ORDER BY (SELECT 1), (SELECT max(id) FROM orders) - id
+SELECT id, (SELECT 5) FROM users ORDER BY 2, (SELECT 6), id DESC
+SELECT id FROM users ORDER BY (SELECT total FROM orders)
+SELECT d.id FROM (SELECT id FROM users ORDER BY id DESC) d WHERE d.id > 2
+SELECT d.id FROM (SELECT id FROM users ORDER BY id DESC) d ORDER BY d.id
+SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id ORDER BY o.id) ORDER BY id
+SELECT u.id, d.t FROM users u, LATERAL (SELECT o.total AS t FROM orders o WHERE o.user_id = u.id ORDER BY o.total) d ORDER BY d.t DESC, u.id
+
 -- ORDER BY and LIMIT
 SELECT id FROM users ORDER BY id LIMIT 2
 SELECT id FROM users ORDER BY id DESC LIMIT 2 OFFSET 1
@@ -210,8 +248,8 @@ SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.
 SELECT id, (SELECT count(*) FROM (SELECT 1 FROM orders LIMIT u.id) d) FROM users u
 SELECT age, (SELECT o.id FROM orders o ORDER BY o.id LIMIT 1 OFFSET u.age / 10) FROM users u GROUP BY age
 
--- the same without ORDER BY, which isn't supported yet. Only the number of rows can be tested then:
--- which rows LIMIT keeps is up to the database.
+-- the same without ORDER BY. Only the number of rows can be tested then: which rows LIMIT keeps is up
+-- to the database.
 SELECT 1 FROM users LIMIT 2
 SELECT 1 FROM users OFFSET 4
 SELECT 1 FROM users LIMIT 3 OFFSET 4

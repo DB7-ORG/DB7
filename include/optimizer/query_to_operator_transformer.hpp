@@ -57,9 +57,11 @@ private:
   void SplitPredicates(ManagedPointer<parser::AbstractExpression> expr,
                        std::vector<ManagedPointer<parser::AbstractExpression>> *predicates);
 
-  bool RequireAggregation(ManagedPointer<parser::SelectStatement> op);
-
   void Wrap(Operator op);
+
+  // Sorts and limits the current plan with one LogicalLimit. Either argument can be null.
+  void AddLimit(ManagedPointer<parser::OrderByDescription> order_by,
+                ManagedPointer<parser::LimitDescription> limit);
 
   bool HasCorrelatedSubquery(ManagedPointer<parser::AbstractExpression> expr);
 

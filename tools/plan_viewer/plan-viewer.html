@@ -112,19 +112,29 @@ function labelSubqueries(n) {
   }
   const on = list(n.join_predicates).map(p => p.expr).flatMap(subqueries);
   if (on.length) c = list(n.children)[1]; // subqueries in ON are joined to the right side
-  const limitSubqueries = l => [...list(l.sort_exprs), l.offset, l.limit].flatMap(subqueries);
-  const subs = [...list(n.expressions), ...list(n.columns), ...list(n.predicates).map(p => p.expr)].flatMap(subqueries).concat(on, limitSubqueries(n));
-  const joins = [];
-  if (n.type === 'LogicalProjection' && c?.type === 'LogicalLimit') { // the joins of the limit come first
-    const own = limitSubqueries(c).length;
-    c = list(c.children)[0];
-    for (let i = 0; i < own; i++) c = list(c?.children)[0];
+  if (n.type === 'LogicalLimit') return; // the projection above does it
+  const subs = [...list(n.expressions), ...list(n.columns), ...list(n.predicates).map(p => p.expr)].flatMap(subqueries).concat(on);
+  const shared = []; // ORDER BY 1 is the select item itself and uses its join: [copy, original]
+  if (c?.type === 'LogicalLimit') { // its joins are above those of the select list
+    const items = list(n.expressions), limit = c;
+    for (const e of list(limit.sort_exprs)) {
+      const item = items.find(i => JSON.stringify(i) === JSON.stringify(e));
+      if (item) subqueries(e).forEach((s, i) => shared.push([s.e, subqueries(item)[i].e]));
+      else subs.push(...subqueries(e));
+    }
+    subs.push(...[limit.offset, limit.limit].flatMap(subqueries));
+    c = list(limit.children)[0];
   }
-  if (c?.type === 'LogicalDistinct') c = list(c.children)[0];
-  while (joins.length < subs.length && aliasName(c?.output_alias)) { joins.unshift(c); c = list(c.children)[0]; }
+  const joins = [];
+  while (joins.length < subs.length && c) {
+    if (aliasName(c.output_alias)) joins.unshift(c);
+    else if (c.type !== 'LogicalDistinct') break;
+    c = list(c.children)[0];
+  }
   const isMark = j => j.type === 'LogicalMarkJoin' || j.join_type === 'MARK';
   if (joins.length !== subs.length || subs.some((s, i) => s.mark !== isMark(joins[i]))) return;
   subs.forEach((s, i) => labels.set(s.e, aliasName(joins[i].output_alias)));
+  shared.forEach(([copy, original]) => labels.set(copy, labels.get(original)));
 }
 
 function expr(e, nested) {

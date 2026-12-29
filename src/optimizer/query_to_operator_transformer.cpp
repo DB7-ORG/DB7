@@ -128,7 +128,7 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
   }
 
   // GROUP BY
-  if (RequireAggregation(node)) {
+  if (binder::GroupingChecker::IsGrouped(node, node->GetDepth())) {
     OPTIMIZER_LOG_TRACE("Handling aggregation in SelectStatement ...");
 
     const auto group_by = node->GetSelectGroupBy();
@@ -164,17 +164,35 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
 
   if (node->GetSelectWith().size() != 0) { throw OPTIMIZER_EXCEPTION("WITH not supported"); }
 
-  if (node->GetSelectOrderBy() != nullptr) { throw OPTIMIZER_EXCEPTION("ORDER BY not supported"); }
-
-  // LIMIT and OFFSET. LIMIT (SELECT ...) is a scalar subquery like any other: its join adds the
-  // number to every row.
-  if (const auto limit = node->GetSelectLimit(); limit != nullptr) {
-    if (limit->GetOffset() != nullptr) AddSubqueryJoins(limit->GetOffset());
-    if (limit->GetLimit() != nullptr) AddSubqueryJoins(limit->GetLimit());
-    Wrap(LogicalLimit::Make(arena_, limit->GetOffset(), limit->GetLimit(), {}, {}));
+  // ORDER BY, LIMIT and OFFSET. Below the projection, because ORDER BY can use any column.
+  if (node->GetSelectOrderBy() != nullptr || node->GetSelectLimit() != nullptr) {
+    AddLimit(node->GetSelectOrderBy(), node->GetSelectLimit());
   }
 
   Wrap(LogicalProjection::Make(arena_, std::move(output)));
+}
+
+void QueryToOperatorTransformer::AddLimit(ManagedPointer<parser::OrderByDescription> order_by,
+                                          ManagedPointer<parser::LimitDescription> limit) {
+  std::vector<ManagedPointer<parser::AbstractExpression>> sort_exprs;
+  std::vector<OrderByOrderingType> sort_directions;
+  if (order_by != nullptr) {
+    sort_exprs = order_by->GetOrderByExpressions();
+    for (const auto type : order_by->GetOrderByTypes()) {
+      sort_directions.push_back(type == parser::kOrderAsc ? OrderByOrderingType::ASC
+                                                          : OrderByOrderingType::DESC);
+    }
+  }
+  const auto count = limit == nullptr ? nullptr : limit->GetLimit();
+  const auto offset = limit == nullptr ? nullptr : limit->GetOffset();
+
+  // LIMIT (SELECT ...) is a scalar subquery like any other: its join adds the number to every row.
+  for (const auto &expr : sort_exprs) AddSubqueryJoins(expr);
+  if (offset != nullptr) AddSubqueryJoins(offset);
+  if (count != nullptr) AddSubqueryJoins(count);
+
+  Wrap(
+      LogicalLimit::Make(arena_, offset, count, std::move(sort_exprs), std::move(sort_directions)));
 }
 
 void QueryToOperatorTransformer::Visit(ManagedPointer<parser::TableRef> node) {
@@ -254,6 +272,8 @@ void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::Abstrac
 void QueryToOperatorTransformer::AddSubqueryJoin(
     ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type) {
   DB7_ASSERT(output_expr_ != nullptr, "A subquery join needs a left side");
+  // One join per subquery, also if two clauses share the expression, like in ORDER BY 1.
+  if (subquery_aliases_.count(subquery.Get()) > 0) return;
   const auto select = subquery->GetSubselect();
   const size_t id = subquery_aliases_.size() + 1;
   // The top bit keeps it apart from the serials that the binder gives to tables
@@ -384,15 +404,6 @@ void QueryToOperatorTransformer::AddJoin(parser::JoinType type,
   children.push_back(std::move(left));
   children.push_back(std::move(right));
   output_expr_ = std::make_unique<OperatorNode>(make_join(), std::move(children), arena_);
-}
-
-bool QueryToOperatorTransformer::RequireAggregation(ManagedPointer<parser::SelectStatement> op) {
-  if (op->GetSelectGroupBy() != nullptr) { return true; }
-
-  const auto &columns = op->GetSelectColumns();
-  return std::any_of(columns.begin(), columns.end(), [&](const auto &expr) {
-    return binder::GroupingChecker::ContainsAggregate(expr, op->GetDepth());
-  });
 }
 
 } // namespace db7::optimizer

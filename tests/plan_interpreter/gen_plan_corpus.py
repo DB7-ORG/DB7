@@ -42,10 +42,11 @@ def copy(query):
     return f"COPY ({query}\n) TO STDOUT;"
 
 
-def run(tables_sql, table_names, queries, reverse=False):
+def run(tables_sql, table_names, queries, row_order=None, setting=None):
     """Returns the column names and types of the tables, and one (error message, rows) per COPY.
 
-    reverse stores the rows of the tables in the opposite order and groups by sorting.
+    row_order stores the rows of the tables in another order, and setting makes Postgres run the
+    queries in another way. Neither may change an answer, unless more than one is right.
     """
     script = [
         "\\set ON_ERROR_ROLLBACK on",
@@ -56,13 +57,14 @@ def run(tables_sql, table_names, queries, reverse=False):
         "SET LOCAL search_path = main;",
         tables_sql,
     ]
-    if reverse:
-        script.append("SET LOCAL enable_hashagg = off;")
+    if setting:
+        script.append(f"SET LOCAL {setting};")
+    if row_order:
         for table in table_names:
-            script += [f"CREATE TEMP TABLE reversed ON COMMIT DROP AS SELECT * FROM {table};",
+            script += [f"CREATE TEMP TABLE old ON COMMIT DROP AS SELECT * FROM {table};",
                        f"TRUNCATE {table};",
-                       f"INSERT INTO {table} SELECT * FROM reversed ORDER BY ctid DESC;",
-                       "DROP TABLE reversed;"]
+                       f"INSERT INTO {table} SELECT * FROM old ORDER BY {row_order};",
+                       "DROP TABLE old;"]
     for table in table_names:
         script += [
             f"\\echo {MARK} columns",
@@ -100,6 +102,16 @@ def run(tables_sql, table_names, queries, reverse=False):
     return columns, list(zip(errors, answers))
 
 
+def has_order_by(query):
+    """Whether the query itself has an ORDER BY, not only a subquery in it."""
+    query = re.sub(r"'(?:[^']|'')*'", "''", query)
+    while True:
+        shorter = re.sub(r"\([^()]*\)", "", query)
+        if shorter == query:
+            return re.search(r"\border\s+by\b", query, re.IGNORECASE) is not None
+        query = shorter
+
+
 def c_string(text):
     text = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
     return f'"{text}"'
@@ -110,7 +122,10 @@ def main():
     table_names = re.findall(r"CREATE TABLE (\w+)", tables_sql)
     queries, own = read_queries()
     columns, answers = run(tables_sql, table_names, queries)
-    _, reversed_answers = run(tables_sql, table_names, queries, reverse=True)
+    others = [run(tables_sql, table_names, queries, row_order, setting)[1]
+              for row_order, setting in (("ctid DESC", "enable_hashagg = off"),
+                                         ("md5(ctid::text)", "enable_sort = off"),
+                                         ("md5(ctid::text) DESC", None))]
 
     out = [
         "// Made by gen_plan_corpus.py from the answers of a real Postgres. Don't edit.",
@@ -125,27 +140,33 @@ def main():
         out.append(f"{{{c_string(name)}, {c_string(chr(10).join(cols))}, "
                    f"{c_string(chr(10).join(rows))}, {len(rows)}}},")
     out += ["};", "", "const PlanCase kPlanCases[] = {",
-            "// {name, sql, rows, number of rows}, or {name, sql, nullptr, 0, error message}"]
-    counts = {"rows": 0, "error": 0, "left out": 0, "with any order": 0}
+            "// {name, sql, rows, number of rows, whether their order matters}, or",
+            "// {name, sql, nullptr, 0, false, error message}"]
+    counts = {"rows": 0, "error": 0, "left out": 0, "with any order": 0, "in order": 0}
     first = len(table_names)
-    for i, (sql, (error, rows), (other_error, other_rows)) in enumerate(
-            zip(queries, answers[first:], reversed_answers[first:])):
+    for i, sql in enumerate(queries):
+        error, rows = answers[first + i]
+        other_answers = [other[first + i] for other in others]
         name = f"p{i + 1:03}" if i < own else f"corpus{i - own + 1:04}"
         if error and NO_ANSWER in error:
             counts["left out"] += 1
-        elif bool(error) != bool(other_error) or (not error and
-                                                  sorted(rows) != sorted(other_rows)):
+        elif any(bool(error) != bool(other_error) or
+                 (not error and sorted(rows) != sorted(other_rows))
+                 for other_error, other_rows in other_answers):
             # like LIMIT without ORDER BY: more than one answer is right
             counts["with any order"] += 1
             if i < own:
                 print(f"left out, the answer depends on the order of the rows: {sql}")
         elif error:
             counts["error"] += 1
-            out.append(f'{{"{name}", {c_string(sql)}, nullptr, 0, {c_string(error)}}},')
+            out.append(f'{{"{name}", {c_string(sql)}, nullptr, 0, false, {c_string(error)}}},')
         else:
             counts["rows"] += 1
-            text = c_string("\n".join(rows))
-            out.append(f'{{"{name}", {c_string(sql)}, {c_string(chr(10).join(rows))}, {len(rows)}}},')
+            # With equal sort keys, more than one order is right. Then the runs differ.
+            in_order = has_order_by(sql) and all(rows == other_rows for _, other_rows in other_answers)
+            counts["in order"] += in_order
+            out.append(f'{{"{name}", {c_string(sql)}, {c_string(chr(10).join(rows))}, {len(rows)}, '
+                       f'{"true" if in_order else "false"}}},')
     out += ["};", "// clang-format on", ""]
     (HERE / "plan_corpus.inc").write_text("\n".join(out))
     print(f"{len(queries)} queries: " + ", ".join(f"{n} {what}" for what, n in counts.items()))

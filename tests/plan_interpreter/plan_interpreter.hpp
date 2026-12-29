@@ -395,9 +395,10 @@ private:
     return Filter(std::move(result), aggregate.GetHaving(), outer);
   }
 
-  /** Skips OFFSET rows and keeps LIMIT rows. */
+  /** Sorts, then skips OFFSET rows and keeps LIMIT rows. */
   Rows Limit(const optimizer::LogicalLimit &limit, Rows rows, const Scope *outer) {
     if (rows.empty()) return rows;
+    rows = Sort(limit, std::move(rows), outer);
 
     // Both are the same for every row, so any row can be used. NULL counts as not given.
     const auto row_count = [&](Expr expr, i64 not_given) {
@@ -410,6 +411,32 @@ private:
     const i64 begin = std::min(row_count(limit.GetOffset(), 0), size);
     const i64 count = std::min(row_count(limit.GetLimit(), size), size - begin);
     return Rows(rows.begin() + begin, rows.begin() + begin + count);
+  }
+
+  Rows Sort(const optimizer::LogicalLimit &limit, Rows rows, const Scope *outer) {
+    const auto &exprs = limit.GetSortExpressions();
+    if (exprs.empty()) return rows;
+
+    std::vector<std::pair<std::vector<Value>, Row>> keyed;
+    for (auto &row : rows) {
+      std::vector<Value> key;
+      for (const auto &expr : exprs) key.push_back(Eval(expr, {&row, outer}));
+      keyed.emplace_back(std::move(key), std::move(row));
+    }
+    std::stable_sort(keyed.begin(), keyed.end(), [&](const auto &a, const auto &b) {
+      for (size_t i = 0; i < exprs.size(); i++) {
+        const Value &x = a.first[i], &y = b.first[i];
+        const int order = IsNull(x) || IsNull(y) ? IsNull(x) - IsNull(y) : Compare(x, y);
+        if (order == 0) continue;
+        const bool is_asc = limit.GetSortDirections()[i] == optimizer::OrderByOrderingType::ASC;
+        return is_asc == (order < 0);
+      }
+      return false;
+    });
+
+    Rows result;
+    for (auto &[key, row] : keyed) result.push_back(std::move(row));
+    return result;
   }
 
   /** Inner, left, right, full outer and semi join. */
@@ -682,8 +709,11 @@ private:
 
     // The rest takes two operands, and is NULL if one of them is.
     if (expr->GetChildrenSize() != 2) throw Unsupported(type);
-    const Value a = arg(0), b = arg(1);
+    // Like Postgres, an operand that fails doesn't matter if the other one is NULL.
+    const Value a = TryEval(expr->GetChild(0), scope), b = TryEval(expr->GetChild(1), scope);
     if (IsNull(a) || IsNull(b)) return kNull;
+    Read(a);
+    Read(b);
     switch (type) {
     case Type::COMPARE_EQUAL: return Compare(a, b) == 0;
     case Type::COMPARE_NOT_EQUAL: return Compare(a, b) != 0;

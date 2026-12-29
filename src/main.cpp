@@ -765,10 +765,9 @@ void CreateTable(Identifier table, std::string sql, binder::BindNodeVisitor &vis
 
 int main() {
   std::string sql = R"(
-                      SELECT u.id, o.id
-                      FROM users u JOIN orders o
-                        ON o.user_id = u.id
-                        AND EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id AND c.age = o.total)
+                      SELECT u.id
+                      FROM users u
+                      WHERE (SELECT u1.id FROM users u1 LIMIT 1) = (SELECT u2.id FROM orders u2 LIMIT 1)
                     )";
   storage::StorageManager storage(".data");
 

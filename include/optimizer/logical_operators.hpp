@@ -336,7 +336,8 @@ private:
   // a negative number is an error.
   ManagedPointer<parser::AbstractExpression> offset_;
   ManagedPointer<parser::AbstractExpression> limit_;
-  // One direction per sort expression. Both are empty when there is no ORDER BY.
+  // One direction per sort expression. Both are empty when there is no ORDER BY. NULL is larger
+  // than every other value: last in ASC, first in DESC.
   std::vector<ManagedPointer<parser::AbstractExpression>> sort_exprs_;
   std::vector<OrderByOrderingType> sort_directions_;
 
