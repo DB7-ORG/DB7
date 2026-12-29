@@ -1,7 +1,7 @@
 #pragma once
 
 #include "common.hpp"
-#include "expressions/abstract_expression.hpp"
+#include "expressions/column_value_expression.hpp"
 #include "shared/managed_pointer.hpp"
 #include "sql_statement.hpp"
 #include "table_ref.hpp"
@@ -331,7 +331,8 @@ private:
   // The depth of the SELECT statement
   int depth_{-1};
 
-  bool is_correlated_{false};
+  // Columns that it uses from the query directly around it. Set by the binder.
+  std::vector<OuterColumn> outer_columns_;
 
   // A colletion of the temporary tables (CTEs) available to this SELECT
   std::vector<std::unique_ptr<TableRef>> with_table_;
@@ -343,6 +344,9 @@ private:
 
   /** @param depth Depth of the SELECT statement */
   void SetDepth(int depth) { depth_ = depth; }
+
+  /** @param columns that it uses from the query directly around it */
+  void SetOuterColumns(std::vector<OuterColumn> columns) { outer_columns_ = std::move(columns); }
   /*
    * TODO(WAN): old system says, add union_order and union_limit
    */
@@ -413,9 +417,11 @@ public:
   /** @return The depth of the SELECT statement */
   int GetDepth() const { return depth_; }
 
-  void SetCorrelated(bool is_correlated) { is_correlated_ = is_correlated; }
+  /** @return true if it uses a column of the query directly around it */
+  bool IsCorrelated() const { return !outer_columns_.empty(); }
 
-  bool IsCorrelated() const { return is_correlated_; }
+  /** @return columns that it uses from the query directly around it */
+  const std::vector<OuterColumn> &GetOuterColumns() const { return outer_columns_; }
 
   /**
    * Adds a select statement child as a UNION target.

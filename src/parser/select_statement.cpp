@@ -179,7 +179,7 @@ std::unique_ptr<SelectStatement> SelectStatement::Copy() {
       order_by_ == nullptr ? nullptr : order_by_->Copy(),
       limit_ == nullptr ? nullptr : limit_->Copy(), std::move(new_with_tables));
   select->SetDepth(depth_);
-  select->SetCorrelated(is_correlated_);
+  select->SetOuterColumns(outer_columns_);
   return select;
 }
 

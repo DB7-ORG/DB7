@@ -180,7 +180,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
 
   GroupingChecker::Check(node, context_->GetDepth());
 
-  node->SetCorrelated(context_->IsCorrelated());
+  node->SetOuterColumns(context_->GetOuterColumns());
 
   context_ = context_->GetUpperContext();
 }
@@ -305,7 +305,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
       }
     }
     context_->CheckNotHidden(expr);
-    context_->MarkCorrelated(expr->GetDepth());
+    context_->AddOuterColumn(expr);
   }
 }
 

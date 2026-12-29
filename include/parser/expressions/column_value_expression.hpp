@@ -11,6 +11,13 @@
 
 namespace db7::parser {
 
+/** A column that a query uses from the query directly around it. */
+struct OuterColumn {
+  AliasType table;
+  catalog::col_oid_t column;
+  SqlType type;
+};
+
 class ColumnValueExpression : public AbstractExpression {
 private:
   /** Table name. */

@@ -1,5 +1,6 @@
 #include "binder/binder_context.hpp"
 #include "catalog/catalog_accessor.hpp"
+#include "catalog/entries/table_catalog_entry_base.hpp"
 #include "catalog/objects/column_list.hpp"
 #include "parser/create_statements/create_statement.hpp"
 #include "parser/expressions/column_value_expression.hpp"
@@ -397,11 +398,17 @@ void BinderContext::CheckNotHidden(ManagedPointer<parser::ColumnValueExpression>
   }
 }
 
-void BinderContext::MarkCorrelated(const int column_depth) {
-  if (column_depth >= depth_) return; // one of this query's own columns
+void BinderContext::AddOuterColumn(ManagedPointer<parser::ColumnValueExpression> column) {
+  const int owner = column->GetDepth();
+  if (owner >= depth_) return; // one of this query's own columns
   auto query = ManagedPointer(this);
-  while (query->depth_ > column_depth + 1) query = query->GetUpperContext();
-  query->is_correlated_ = true;
+  while (query->depth_ > owner + 1) query = query->GetUpperContext();
+
+  for (const auto &c : query->outer_columns_) {
+    if (c.table == column->GetTableAlias() && c.column == column->GetColumnOid()) return;
+  }
+  query->outer_columns_.push_back(
+      {column->GetTableAlias(), column->GetColumnOid(), column->GetReturnValueType()});
 }
 
 // The position of the column with this name, or nullopt. Throws if there is more than one.

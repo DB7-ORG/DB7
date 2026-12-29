@@ -1,7 +1,8 @@
 #pragma once
 
-#include "catalog/entries/table_catalog_entry.hpp"
+#include "catalog/catalog_accessor.hpp"
 #include "parser/expressions/abstract_expression.hpp"
+#include "parser/expressions/column_value_expression.hpp"
 #include "shared/managed_pointer.hpp"
 
 #include <unordered_map>
@@ -64,7 +65,10 @@ private:
    */
   int depth_ = 0;
 
-  bool is_correlated_ = false;
+  /**
+   * Columns of the query directly around this one that this query uses
+   */
+  std::vector<parser::OuterColumn> outer_columns_;
 
 public:
   explicit BinderContext(ManagedPointer<BinderContext> upper_context)
@@ -312,9 +316,14 @@ public:
    */
   parser::AliasType FindTableAlias(const Identifier &alias_name);
 
-  void MarkCorrelated(int column_depth);
+  /**
+   * Record that this query uses a column. If it belongs to an outer query, it is saved in the query
+   * directly inside its owner.
+   */
+  void AddOuterColumn(ManagedPointer<parser::ColumnValueExpression> column);
 
-  bool IsCorrelated() const { return is_correlated_; }
+  /** @return columns of the query directly around this one that this query uses */
+  const std::vector<parser::OuterColumn> &GetOuterColumns() const { return outer_columns_; }
 
 private:
   static std::optional<size_t> FindNestedColumn(const std::vector<NestedColumn> &columns,
