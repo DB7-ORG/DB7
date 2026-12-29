@@ -193,6 +193,8 @@ private:
   static std::unique_ptr<OrderByDescription> OrderByTransform(ParseResult *parse_result,
                                                               List *order);
   static ManagedPointer<AbstractExpression> WhereTransform(ParseResult *parse_result, Node *root);
+  static std::unique_ptr<LimitDescription> LimitTransform(ParseResult *parse_result,
+                                                          SelectStmt *root);
   static std::vector<std::unique_ptr<TableRef>> WithTransform(ParseResult *parse_result,
                                                               WithClause *root);
 

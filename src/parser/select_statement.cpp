@@ -38,16 +38,25 @@ DEFINE_JSON_BODY_DECLARATIONS(OrderByDescription);
 
 nlohmann::json LimitDescription::ToJson() const {
   nlohmann::json j;
-  j["limit"] = limit_;
-  j["offset"] = offset_;
+  j["limit"] = limit_ == nullptr ? nlohmann::json(nullptr) : limit_->ToJson();
+  j["offset"] = offset_ == nullptr ? nlohmann::json(nullptr) : offset_->ToJson();
   return j;
 }
 
 std::vector<std::unique_ptr<AbstractExpression>>
 LimitDescription::FromJson(const nlohmann::json &j) {
   std::vector<std::unique_ptr<AbstractExpression>> exprs;
-  limit_ = j.at("limit").get<int64_t>();
-  offset_ = j.at("offset").get<int64_t>();
+  const auto read = [&](const nlohmann::json &json) -> ManagedPointer<AbstractExpression> {
+    if (json.is_null()) return nullptr;
+    auto expr = DeserializeExpression(json);
+    const auto result = ManagedPointer(expr.result_);
+    exprs.emplace_back(std::move(expr.result_));
+    exprs.insert(exprs.end(), std::make_move_iterator(expr.non_owned_exprs_.begin()),
+                 std::make_move_iterator(expr.non_owned_exprs_.end()));
+    return result;
+  };
+  limit_ = read(j.at("limit"));
+  offset_ = read(j.at("offset"));
   return exprs;
 }
 

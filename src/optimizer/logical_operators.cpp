@@ -481,7 +481,8 @@ LogicalAggregateAndGroupBy::FromJson(const nlohmann::json &j) {
 // LogicalLimit
 //===--------------------------------------------------------------------===//
 
-Operator LogicalLimit::Make(QueryArena &arena_, size_t offset, size_t limit,
+Operator LogicalLimit::Make(QueryArena &arena_, ManagedPointer<parser::AbstractExpression> offset,
+                            ManagedPointer<parser::AbstractExpression> limit,
                             std::vector<ManagedPointer<parser::AbstractExpression>> &&sort_exprs,
                             std::vector<OrderByOrderingType> &&sort_directions) {
   auto op = arena_.New<LogicalLimit>();
@@ -495,8 +496,8 @@ Operator LogicalLimit::Make(QueryArena &arena_, size_t offset, size_t limit,
 nlohmann::json LogicalLimit::ToJson() const {
   nlohmann::json j;
   j["type"] = kName;
-  j["offset"] = offset_;
-  j["limit"] = limit_;
+  j["offset"] = offset_ == nullptr ? nlohmann::json(nullptr) : offset_->ToJson();
+  j["limit"] = limit_ == nullptr ? nlohmann::json(nullptr) : limit_->ToJson();
   j["sort_exprs"] = ExprsToJson(sort_exprs_);
   j["sort_directions"] = sort_directions_;
   return j;
@@ -505,8 +506,8 @@ nlohmann::json LogicalLimit::ToJson() const {
 std::vector<std::unique_ptr<parser::AbstractExpression>>
 LogicalLimit::FromJson(const nlohmann::json &j) {
   std::vector<std::unique_ptr<parser::AbstractExpression>> exprs;
-  offset_ = j.at("offset").get<size_t>();
-  limit_ = j.at("limit").get<size_t>();
+  if (!j.at("offset").is_null()) offset_ = ExprFromJson(j.at("offset"), exprs);
+  if (!j.at("limit").is_null()) limit_ = ExprFromJson(j.at("limit"), exprs);
   sort_exprs_ = ExprsFromJson(j.at("sort_exprs"), exprs);
   sort_directions_ = j.at("sort_directions").get<std::vector<OrderByOrderingType>>();
   return exprs;

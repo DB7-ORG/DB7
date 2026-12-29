@@ -245,6 +245,9 @@ private:
       return result;
     }
 
+    case Op::LOGICAL_LIMIT:
+      return Limit(*As<optimizer::LogicalLimit>(node), Execute(children[0], outer), outer);
+
     case Op::LOGICAL_QUERY_DERIVED_GET: {
       const auto get = As<optimizer::LogicalQueryDerivedGet>(node);
       Rows result;
@@ -390,6 +393,23 @@ private:
       result.push_back(std::move(row));
     }
     return Filter(std::move(result), aggregate.GetHaving(), outer);
+  }
+
+  /** Skips OFFSET rows and keeps LIMIT rows. */
+  Rows Limit(const optimizer::LogicalLimit &limit, Rows rows, const Scope *outer) {
+    if (rows.empty()) return rows;
+
+    // Both are the same for every row, so any row can be used. NULL counts as not given.
+    const auto row_count = [&](Expr expr, i64 not_given) {
+      const Value value = expr == nullptr ? kNull : Eval(expr, {&rows[0], outer});
+      if (IsNull(value)) return not_given;
+      if (std::get<i64>(value) < 0) throw ExecutionError("LIMIT and OFFSET must not be negative");
+      return std::get<i64>(value);
+    };
+    const i64 size = static_cast<i64>(rows.size());
+    const i64 begin = std::min(row_count(limit.GetOffset(), 0), size);
+    const i64 count = std::min(row_count(limit.GetLimit(), size), size - begin);
+    return Rows(rows.begin() + begin, rows.begin() + begin + count);
   }
 
   /** Inner, left, right, full outer and semi join. */

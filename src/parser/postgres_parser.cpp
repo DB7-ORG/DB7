@@ -833,23 +833,6 @@ PostgresParser::ValueTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, A_Con
   }
 }
 
-// Reads an integer constant from LIMIT/OFFSET, or returns fallback
-// for a missing clause or LIMIT ALL / LIMIT NULL.
-static int64_t LimitValue(Node *node, int64_t fallback) {
-  if (node == nullptr) { return fallback; }
-  if (nodeTag(node) != T_A_Const) {
-    throw PARSER_EXCEPTION("LIMIT/OFFSET must be an integer constant");
-  }
-  auto *c = reinterpret_cast<A_Const *>(node);
-  if (c->isnull) { return fallback; }
-  switch (nodeTag(&c->val)) {
-  case T_Integer: return PgIntVal(&c->val);
-  case T_Float: // integers too large for int32 arrive as T_Float
-    return std::stoll(c->val.fval.fval);
-  default: throw PARSER_EXCEPTION("LIMIT/OFFSET must be an integer constant");
-  }
-}
-
 std::unique_ptr<SelectStatement> PostgresParser::SelectTransform(ParseResult *parse_result,
                                                                  SelectStmt *root) {
   std::unique_ptr<SelectStatement> result{};
@@ -868,15 +851,11 @@ std::unique_ptr<SelectStatement> PostgresParser::SelectTransform(ParseResult *pa
     auto where = WhereTransform(parse_result, root->whereClause);
     auto with = WithTransform(parse_result, root->withClause);
 
-    int64_t limit = LimitValue(root->limitCount, LimitDescription::NO_LIMIT);
-    int64_t offset = LimitValue(root->limitOffset, LimitDescription::NO_OFFSET);
-    auto limit_desc = limit != LimitDescription::NO_LIMIT || offset != LimitDescription::NO_OFFSET
-                          ? std::make_unique<LimitDescription>(limit, offset)
-                          : nullptr;
+    auto limit = LimitTransform(parse_result, root);
 
     result = std::make_unique<SelectStatement>(std::move(target), select_distinct, std::move(from),
                                                where, std::move(groupby), std::move(orderby),
-                                               std::move(limit_desc), std::move(with));
+                                               std::move(limit), std::move(with));
     break;
   }
   default: {
@@ -974,6 +953,9 @@ std::unique_ptr<OrderByDescription> PostgresParser::OrderByTransform(ParseResult
       ThrowUnsupported("OrderByTransform", "ORDER BY item type", static_cast<int>(nodeTag(temp)));
     }
     auto *sort = reinterpret_cast<SortBy *>(temp);
+    if (sort->sortby_nulls != SORTBY_NULLS_DEFAULT) {
+      throw PARSER_EXCEPTION("NULLS FIRST / NULLS LAST is not supported");
+    }
 
     switch (sort->sortby_dir) {
     case SORTBY_DESC: types.emplace_back(kOrderDesc); break;
@@ -1000,6 +982,27 @@ ManagedPointer<AbstractExpression> PostgresParser::WhereTransform(ParseResult *p
   auto result = ManagedPointer(expr);
   parse_result->AddExpression(std::move(expr));
   return result;
+}
+
+// Postgres.SelectStmt.limitCount and limitOffset -> noisepage.LimitDescription
+std::unique_ptr<LimitDescription> PostgresParser::LimitTransform(ParseResult *parse_result,
+                                                                 SelectStmt *root) {
+  if (root->limitOption == LIMIT_OPTION_WITH_TIES) {
+    throw PARSER_EXCEPTION("FETCH FIRST ... WITH TIES is not supported");
+  }
+  // LIMIT ALL and LIMIT NULL are the same as no LIMIT
+  const auto transform = [&](Node *node) -> ManagedPointer<AbstractExpression> {
+    if (node == nullptr) return nullptr;
+    if (nodeTag(node) == T_A_Const && reinterpret_cast<A_Const *>(node)->isnull) return nullptr;
+    auto expr = ExprTransform(parse_result, node, nullptr);
+    const auto result = ManagedPointer(expr);
+    parse_result->AddExpression(std::move(expr));
+    return result;
+  };
+  const auto limit = transform(root->limitCount);
+  const auto offset = transform(root->limitOffset);
+  if (limit == nullptr && offset == nullptr) return nullptr;
+  return std::make_unique<LimitDescription>(limit, offset);
 }
 
 // Postgres.JoinExpr -> noisepage.JoinDefinition

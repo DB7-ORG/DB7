@@ -190,6 +190,8 @@ private:
   void CheckInSubquery(ManagedPointer<parser::ComparisonExpression> expr);
 
   void CoerceToBoolean(ManagedPointer<parser::AbstractExpression> expr, const char *where);
+
+  void BindRowCount(ManagedPointer<parser::AbstractExpression> expr, const char *where);
 };
 } // namespace binder
 } // namespace db7

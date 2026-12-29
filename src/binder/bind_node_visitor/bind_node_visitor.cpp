@@ -650,6 +650,39 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::JoinDefinition> node) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::LimitDescription> node) {
   BINDER_LOG_TRACE("Visiting LimitDescription ...");
   SqlNodeVisitor::Visit(node);
+  if (node->GetLimit() != nullptr) BindRowCount(node->GetLimit(), "LIMIT");
+  if (node->GetOffset() != nullptr) BindRowCount(node->GetOffset(), "OFFSET");
+}
+
+// Binds the argument of LIMIT or OFFSET. It must be one number that is known before this query has
+// its first row, so it can use subqueries and outer queries, but not the tables of this query.
+void BindNodeVisitor::BindRowCount(ManagedPointer<parser::AbstractExpression> expr,
+                                   const char *where) {
+  const bool is_constant = expr->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT;
+  if (is_constant) sherpa_->SetDesiredType(expr, SqlType(SqlTypeId::BigInt)); // also LIMIT '2'
+
+  context_->HideTables(0, context_->GetTableCount());
+  expr->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  context_->ShowTables();
+  expr->DeriveDepth();
+  expr->DeriveSubqueryFlag();
+
+  if (GroupingChecker::ContainsAggregate(expr, context_->GetDepth())) {
+    throw BINDER_EXCEPTION(fmt::format("aggregate functions are not allowed in {}", where),
+                           ErrorCode::ERRCODE_GROUPING_ERROR);
+  }
+  if (!IsIntegral(expr->GetReturnValueType().GetTypeId())) {
+    throw BINDER_EXCEPTION(fmt::format("argument of {} must be an integer, not {}", where,
+                                       SqlTypeName(expr->GetReturnValueType())),
+                           ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  }
+  if (is_constant) {
+    const auto constant = expr.CastManagedPointerTo<parser::ConstantValueExpression>();
+    if (!constant->IsNull() && constant->GetInteger().val_ < 0) {
+      throw BINDER_EXCEPTION(fmt::format("{} must not be negative", where),
+                             ErrorCode::ERRCODE_INVALID_ROW_COUNT_IN_LIMIT_CLAUSE);
+    }
+  }
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::OrderByDescription> node) {

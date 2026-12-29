@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Asks Postgres for the answers that tests/plan_test.cpp expects.
+"""Asks Postgres for the answers that plan_test.cpp expects.
 
 Reads plan_tables.sql, plan_queries.sql and the valid queries of binder_corpus.inc, and writes
 plan_corpus.inc. Run it after changing one of them:
 
-    python3 tests/gen_plan_corpus.py
+    python3 tests/plan_interpreter/gen_plan_corpus.py
 
 Needs psql and a running Postgres. Which one is up to the usual variables (PGHOST, PGUSER,
 PGDATABASE, ...). Everything happens in a transaction that is rolled back, so nothing stays behind.
@@ -29,7 +29,7 @@ def read_queries():
             queries.append(line)
     own = len(queries)
     case = re.compile(r'\{"q\d+", ("(?:[^"\\]|\\.)*"), (nullptr|")')
-    for line in (HERE / "binder_corpus.inc").read_text().splitlines():
+    for line in (HERE.parent / "binder_corpus.inc").read_text().splitlines():
         match = case.match(line)
         if match and match[2] != "nullptr":
             queries.append(ast.literal_eval(match[1]))
@@ -42,8 +42,11 @@ def copy(query):
     return f"COPY ({query}\n) TO STDOUT;"
 
 
-def run(tables_sql, table_names, queries):
-    """Returns the column names and types of the tables, and one (error message, rows) per COPY."""
+def run(tables_sql, table_names, queries, reverse=False):
+    """Returns the column names and types of the tables, and one (error message, rows) per COPY.
+
+    reverse stores the rows of the tables in the opposite order and groups by sorting.
+    """
     script = [
         "\\set ON_ERROR_ROLLBACK on",
         "\\pset format unaligned",
@@ -53,6 +56,13 @@ def run(tables_sql, table_names, queries):
         "SET LOCAL search_path = main;",
         tables_sql,
     ]
+    if reverse:
+        script.append("SET LOCAL enable_hashagg = off;")
+        for table in table_names:
+            script += [f"CREATE TEMP TABLE reversed ON COMMIT DROP AS SELECT * FROM {table};",
+                       f"TRUNCATE {table};",
+                       f"INSERT INTO {table} SELECT * FROM reversed ORDER BY ctid DESC;",
+                       "DROP TABLE reversed;"]
     for table in table_names:
         script += [
             f"\\echo {MARK} columns",
@@ -100,6 +110,7 @@ def main():
     table_names = re.findall(r"CREATE TABLE (\w+)", tables_sql)
     queries, own = read_queries()
     columns, answers = run(tables_sql, table_names, queries)
+    _, reversed_answers = run(tables_sql, table_names, queries, reverse=True)
 
     out = [
         "// Made by gen_plan_corpus.py from the answers of a real Postgres. Don't edit.",
@@ -115,11 +126,19 @@ def main():
                    f"{c_string(chr(10).join(rows))}, {len(rows)}}},")
     out += ["};", "", "const PlanCase kPlanCases[] = {",
             "// {name, sql, rows, number of rows}, or {name, sql, nullptr, 0, error message}"]
-    counts = {"rows": 0, "error": 0, "left out": 0}
-    for i, (sql, (error, rows)) in enumerate(zip(queries, answers[len(table_names):])):
+    counts = {"rows": 0, "error": 0, "left out": 0, "with any order": 0}
+    first = len(table_names)
+    for i, (sql, (error, rows), (other_error, other_rows)) in enumerate(
+            zip(queries, answers[first:], reversed_answers[first:])):
         name = f"p{i + 1:03}" if i < own else f"corpus{i - own + 1:04}"
         if error and NO_ANSWER in error:
             counts["left out"] += 1
+        elif bool(error) != bool(other_error) or (not error and
+                                                  sorted(rows) != sorted(other_rows)):
+            # like LIMIT without ORDER BY: more than one answer is right
+            counts["with any order"] += 1
+            if i < own:
+                print(f"left out, the answer depends on the order of the rows: {sql}")
         elif error:
             counts["error"] += 1
             out.append(f'{{"{name}", {c_string(sql)}, nullptr, 0, {c_string(error)}}},')

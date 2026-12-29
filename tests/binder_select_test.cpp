@@ -943,8 +943,6 @@ const SelectCase kOrderByCases[] = {
      "non-integer constant in ORDER BY"},
     {"PositionIsText", "SELECT id FROM users ORDER BY 'id'", false,
      "non-integer constant in ORDER BY"},
-    {"LimitText", "SELECT id FROM users LIMIT 'x'", false, ""},
-    {"LimitColumn", "SELECT id FROM users LIMIT age", false, ""},
     // a position is never ambiguous
     {"PositionOfDuplicateName", "SELECT id AS x, age AS x FROM users ORDER BY 2", true},
     // ORDER BY 1 means the select item itself. Binding that a second time reads the 5 (which
@@ -961,6 +959,74 @@ const SelectCase kOrderByCases[] = {
      "SELECT id IN (SELECT 5 FROM orders ORDER BY 1) FROM users ORDER BY 1", true},
 };
 INSTANTIATE_TEST_SUITE_P(OrderBy, BinderSelectTest, ::testing::ValuesIn(kOrderByCases), CaseName);
+
+// LIMIT and OFFSET take one integer that is known before the query has its first row. The simple
+// cases are in OrderBy/.
+const SelectCase kLimitCases[] = {
+    {"Expression", "SELECT id FROM users LIMIT 1 + 1 OFFSET 2 * 3", true},
+    {"Case", "SELECT id FROM users LIMIT CASE WHEN 1 = 1 THEN 2 ELSE 3 END", true},
+    {"QuotedNumber", "SELECT id FROM users LIMIT '2' OFFSET '1'", true},
+    {"Cast", "SELECT id FROM users LIMIT '2'::bigint", true},
+    {"NullExpression", "SELECT id FROM users LIMIT NULL::int", true},
+
+    {"Subquery", "SELECT id FROM users LIMIT (SELECT 1)", true},
+    {"SubqueryAggregate", "SELECT id FROM users LIMIT (SELECT count(*) FROM orders)", true},
+    {"SubqueryInOffset", "SELECT id FROM users OFFSET (SELECT min(id) FROM orders)", true},
+    {"SubqueryInExpression", "SELECT id FROM users LIMIT (SELECT max(id) FROM orders) - 1", true},
+    {"SubqueryWithLimit",
+     "SELECT id FROM users LIMIT (SELECT id FROM orders ORDER BY id LIMIT (SELECT 1))", true},
+    // the same table again is another table
+    {"SubqueryOnSameTable", "SELECT id FROM users LIMIT (SELECT max(id) FROM users)", true},
+    {"SubqueryHidesAlias", "SELECT id FROM users u LIMIT (SELECT max(u.id) FROM orders u)", true},
+    {"WithoutFrom", "SELECT 1 LIMIT (SELECT count(*) FROM users)", true},
+    {"Grouped", "SELECT age, count(*) FROM users GROUP BY age LIMIT (SELECT 2)", true},
+
+    // a column of an outer query is one value while this query runs
+    {"OuterColumn", "SELECT id, (SELECT o.id FROM orders o LIMIT 1 OFFSET u.id) FROM users u",
+     true},
+    {"OuterColumnInLateral",
+     "SELECT u.id, r.id FROM users u, LATERAL (SELECT o.id FROM orders o LIMIT u.id) r", true},
+    {"OuterColumnInSubquery",
+     "SELECT u.id, r.id FROM users u, LATERAL (SELECT o.id FROM orders o LIMIT "
+     "(SELECT count(*) FROM orders p WHERE p.user_id = u.id)) r",
+     true},
+    {"GroupedOuterColumn",
+     "SELECT age, (SELECT o.id FROM orders o LIMIT u.age) FROM users u GROUP BY age", true},
+
+    {"OwnColumn", "SELECT id FROM users LIMIT age", false, "invalid reference"},
+    {"OwnColumnInOffset", "SELECT id FROM users OFFSET age", false, "invalid reference"},
+    {"OwnColumnInExpression", "SELECT id FROM users LIMIT age + 1", false, "invalid reference"},
+    {"OwnColumnInSubquery", "SELECT id FROM users u LIMIT (SELECT u.id)", false,
+     "invalid reference"},
+    {"OwnColumnDeeper",
+     "SELECT id FROM users u LIMIT (SELECT 1 WHERE EXISTS (SELECT 1 FROM orders o "
+     "WHERE o.user_id = u.id))",
+     false, "invalid reference"},
+    {"OwnColumnInsideOuterQuery", "SELECT id, (SELECT o.id FROM orders o LIMIT o.id) FROM users u",
+     false, "invalid reference"},
+    {"SelectAlias", "SELECT id AS x FROM users LIMIT x", false, "does not exist"},
+    {"MissingColumn", "SELECT id FROM users LIMIT nope", false, "does not exist"},
+
+    {"Aggregate", "SELECT count(*) FROM users LIMIT count(*)", false, "not allowed in LIMIT"},
+    {"AggregateInOffset", "SELECT count(*) FROM users OFFSET count(*)", false,
+     "not allowed in OFFSET"},
+    {"UngroupedOuterColumn",
+     "SELECT age, (SELECT o.id FROM orders o LIMIT u.id) FROM users u GROUP BY age", false,
+     "ungrouped column"},
+
+    {"Text", "SELECT id FROM users LIMIT 'x'", false, ""},
+    {"Boolean", "SELECT id FROM users LIMIT TRUE", false, ""},
+    {"BooleanExpression", "SELECT id FROM users LIMIT 1 = 1", false, "must be an integer"},
+    {"TextSubquery", "SELECT id FROM users LIMIT (SELECT name FROM users)", false,
+     "must be an integer"},
+    {"TextInOffset", "SELECT id FROM users OFFSET (SELECT 'x')", false, "must be an integer"},
+    {"SubqueryTwoColumns", "SELECT id FROM users LIMIT (SELECT id, total FROM orders)", false,
+     "one column"},
+    // Postgres only checks this when the query runs, but the value is already known here
+    {"Negative", "SELECT id FROM users LIMIT -1", false, "LIMIT must not be negative"},
+    {"NegativeOffset", "SELECT id FROM users OFFSET -1", false, "OFFSET must not be negative"},
+};
+INSTANTIATE_TEST_SUITE_P(Limit, BinderSelectTest, ::testing::ValuesIn(kLimitCases), CaseName);
 
 // -------------------------------------------------------------------------
 // Subqueries in FROM
@@ -1520,10 +1586,9 @@ const SelectCase kUnsupportedCases[] = {
     {"Cube", "SELECT age FROM users GROUP BY CUBE (age)", false, ""},
     {"EmptyGroupBy", "SELECT count(*) FROM users GROUP BY ()", false, ""},
 
-    {"LimitExpression", "SELECT id FROM users LIMIT 1 + 1", false,
-     "LIMIT/OFFSET must be an integer constant"},
-    {"LimitSubquery", "SELECT id FROM users LIMIT (SELECT 1)", false,
-     "LIMIT/OFFSET must be an integer constant"},
+    {"NullsFirst", "SELECT id FROM users ORDER BY age NULLS FIRST", false, "not supported"},
+    {"FetchWithTies", "SELECT id FROM users ORDER BY id FETCH FIRST 5 ROWS WITH TIES", false,
+     "not supported"},
     {"OrderByUsing", "SELECT id FROM users ORDER BY id USING <", false, "sort direction"},
 
     {"IsTrue", "SELECT id FROM users WHERE active IS TRUE", false, ""},
@@ -1573,6 +1638,10 @@ const SelectCase kDb7ChoicesCases[] = {
     // DECIMAL is limited to 38 digits
     {"DecimalPrecisionAbove38", "SELECT 1::decimal(39)", false, "precision"},
     {"DecimalScaleAbovePrecision", "SELECT 1::decimal(5, 10)", false, "precision"},
+    // Postgres rounds these to an integer
+    {"LimitDecimal", "SELECT id FROM users LIMIT 2.5", false, ""},
+    {"LimitAverage", "SELECT id FROM users LIMIT (SELECT avg(id) FROM users)", false,
+     "must be an integer"},
     // DECIMAL is stored in 64 bits, which is 18 digits. This needs 19 for the BIGINT and 10 more.
     {"ComparisonNeeds29Digits", "SELECT id FROM users WHERE age::bigint = 1::decimal(18, 10)",
      false, "not supported yet"},
@@ -1589,8 +1658,6 @@ INSTANTIATE_TEST_SUITE_P(Db7Choices, BinderSelectTest, ::testing::ValuesIn(kDb7C
 const SelectCase kIgnoredCases[] = {
     {"WindowOverAggregate", "SELECT sum(age) OVER (PARTITION BY name) FROM users", false, ""},
     {"AggregateFilter", "SELECT count(*) FILTER (WHERE age > 1) FROM users", false, ""},
-    {"NullsFirst", "SELECT id FROM users ORDER BY age NULLS FIRST", false, ""},
-    {"FetchWithTies", "SELECT id FROM users ORDER BY id FETCH FIRST 5 ROWS WITH TIES", false, ""},
     {"ForUpdate", "SELECT id FROM users FOR UPDATE", false, ""},
     {"SelectInto", "SELECT id INTO new_table FROM users", false, ""},
     {"ArrayType", "SELECT NULL::int[]", false, ""},
@@ -1607,9 +1674,6 @@ const SelectCase kGapCases[] = {
      ""},
     // j hides u and o
     {"JoinAliasHidesTables", "SELECT u.name FROM (users u JOIN orders o ON TRUE) AS j", false, ""},
-    // Postgres only checks this when the query runs, but the value is already known here
-    {"LimitNegative", "SELECT id FROM users LIMIT -1", false, ""},
-    {"OffsetNegative", "SELECT id FROM users OFFSET -1", false, ""},
     // ValueTransform: std::stoll throws out_of_range; Postgres makes this a numeric
     {"IntegerAboveBigInt", "SELECT 9223372036854775808", true},
     // ColumnDefinition only looks at the last part of nope.int4

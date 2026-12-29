@@ -144,6 +144,100 @@ SELECT id FROM users WHERE id BETWEEN 2 AND 4
 SELECT id FROM users ORDER BY id LIMIT 2
 SELECT id FROM users ORDER BY id DESC LIMIT 2 OFFSET 1
 SELECT id, (SELECT o.total FROM orders o WHERE o.user_id = u.id ORDER BY o.id LIMIT 1) FROM users u
+SELECT id FROM users LIMIT 0
+SELECT id FROM users LIMIT 100
+SELECT id FROM users OFFSET 100
+SELECT id FROM users ORDER BY id OFFSET 4
+SELECT id, age FROM users ORDER BY age, id LIMIT 5
+SELECT id, age FROM users ORDER BY age DESC, id LIMIT 2
+SELECT id FROM users ORDER BY age DESC, id DESC LIMIT 3 OFFSET 1
+SELECT name FROM users ORDER BY age * -1, id LIMIT 2
+SELECT age + 1 AS x FROM users ORDER BY x, id LIMIT 2
+SELECT DISTINCT age FROM users ORDER BY age DESC LIMIT 2
+SELECT DISTINCT age FROM users ORDER BY 1 LIMIT 2 OFFSET 1
+SELECT age, count(*) FROM users GROUP BY age ORDER BY count(*) DESC LIMIT 1
+SELECT age FROM users GROUP BY age HAVING count(*) = 1 ORDER BY age LIMIT 2
+SELECT 7 FROM users ORDER BY count(*) LIMIT 5
+SELECT count(*) FROM users LIMIT 1 OFFSET 1
+SELECT id FROM users u ORDER BY (SELECT count(*) FROM orders o WHERE o.user_id = u.id) DESC, id LIMIT 3
+SELECT id, (SELECT count(*) FROM orders o WHERE o.user_id = u.id) AS n FROM users u ORDER BY n DESC, id LIMIT 3
+SELECT id, (SELECT count(*) FROM orders o WHERE o.user_id = u.id) FROM users u ORDER BY 2, 1 DESC LIMIT 3
+SELECT DISTINCT (SELECT count(*) FROM orders o WHERE o.user_id = u.id) FROM users u ORDER BY 1 DESC LIMIT 2
+SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id) ORDER BY id DESC LIMIT 2
+SELECT d.id FROM (SELECT id FROM users ORDER BY id DESC LIMIT 2) d WHERE d.id < 6
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id ORDER BY o.id DESC, u.id LIMIT 3
+SELECT id FROM users WHERE EXISTS (SELECT 1 FROM orders LIMIT 0)
+
+-- expressions and subqueries in LIMIT and OFFSET
+SELECT id FROM users ORDER BY id LIMIT 1 + 1 OFFSET 2 * 1
+SELECT id FROM users ORDER BY id LIMIT '2'
+SELECT id FROM users ORDER BY id LIMIT NULL::int OFFSET 4
+SELECT id FROM users ORDER BY id LIMIT 2 OFFSET NULL::int
+SELECT id FROM users ORDER BY id LIMIT CASE WHEN 1 = 2 THEN 1 ELSE 4 END
+SELECT id FROM users ORDER BY id LIMIT 1 - 5
+SELECT id FROM users ORDER BY id OFFSET 1 - 5
+SELECT id FROM users ORDER BY id LIMIT 1 / 0
+SELECT id FROM users ORDER BY id LIMIT (SELECT 2)
+SELECT id FROM users ORDER BY id LIMIT (SELECT count(*) FROM customer) OFFSET (SELECT 1)
+SELECT id FROM users ORDER BY id LIMIT (SELECT count(*) FROM orders) - 5
+SELECT id FROM users ORDER BY id LIMIT (SELECT count(*) FROM no_rows)
+SELECT id FROM users ORDER BY id LIMIT (SELECT x FROM no_rows)
+SELECT id FROM users ORDER BY id LIMIT 2 OFFSET (SELECT x FROM no_rows)
+SELECT id FROM users ORDER BY id LIMIT (SELECT id FROM orders)
+SELECT id FROM users ORDER BY id LIMIT (SELECT id FROM orders ORDER BY id DESC LIMIT 1 OFFSET (SELECT 5))
+SELECT id FROM users ORDER BY id LIMIT (SELECT max(u.id) - 4 FROM users u)
+SELECT 1 FROM users LIMIT (SELECT 3)
+SELECT 1 LIMIT (SELECT 0)
+SELECT 1 LIMIT (SELECT count(*) FROM users) OFFSET (SELECT 0)
+SELECT age, count(*) FROM users GROUP BY age ORDER BY age LIMIT (SELECT 2) OFFSET (SELECT 1)
+SELECT DISTINCT age FROM users ORDER BY age LIMIT (SELECT 2) OFFSET 1
+SELECT count(*) FROM users LIMIT (SELECT 1) OFFSET (SELECT 1)
+SELECT id, (SELECT max(id) FROM orders) FROM users u WHERE age > (SELECT 20) ORDER BY (SELECT u.age), id LIMIT (SELECT 3) OFFSET (SELECT 1)
+SELECT d.id, c.id FROM (SELECT id FROM users ORDER BY id LIMIT (SELECT 2)) d, customer c
+SELECT d.n FROM (SELECT count(*) AS n FROM (SELECT 1 FROM users LIMIT (SELECT 4)) e) d
+SELECT id FROM users WHERE EXISTS (SELECT 1 FROM orders LIMIT (SELECT 0))
+SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id OFFSET (SELECT 1))
+
+-- LIMIT and OFFSET that use an outer query
+SELECT u.id, (SELECT o.id FROM orders o ORDER BY o.id LIMIT 1 OFFSET u.id) FROM users u
+SELECT u.id, (SELECT o.id FROM orders o ORDER BY o.id LIMIT 1 OFFSET u.age / 10) FROM users u
+SELECT u.id, d.id FROM users u, LATERAL (SELECT o.id FROM orders o ORDER BY o.id LIMIT u.id) d
+SELECT u.id, d.id FROM users u LEFT JOIN LATERAL (SELECT o.id FROM orders o ORDER BY o.id LIMIT u.id - 1) d ON true
+SELECT u.id, d.id FROM users u, LATERAL (SELECT o.id FROM orders o ORDER BY o.id LIMIT (SELECT count(*) FROM orders p WHERE p.user_id = u.id)) d
+SELECT u.id, d.id FROM users u LEFT JOIN LATERAL (SELECT o.id FROM orders o WHERE o.user_id = u.id ORDER BY o.total DESC LIMIT (SELECT 1)) d ON true
+SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders o LIMIT u.id - 1)
+SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id LIMIT (SELECT u.id - 1))
+SELECT id, (SELECT count(*) FROM (SELECT 1 FROM orders LIMIT u.id) d) FROM users u
+SELECT age, (SELECT o.id FROM orders o ORDER BY o.id LIMIT 1 OFFSET u.age / 10) FROM users u GROUP BY age
+
+-- the same without ORDER BY, which isn't supported yet. Only the number of rows can be tested then:
+-- which rows LIMIT keeps is up to the database.
+SELECT 1 FROM users LIMIT 2
+SELECT 1 FROM users OFFSET 4
+SELECT 1 FROM users LIMIT 3 OFFSET 4
+SELECT 1 FROM users LIMIT 1 + 1 OFFSET 2 * 1
+SELECT 1 FROM users LIMIT NULL::int OFFSET 4
+SELECT 1 FROM users LIMIT 2 OFFSET NULL::int
+SELECT 1 FROM users LIMIT 1 - 5
+SELECT 1 FROM users OFFSET 1 - 5
+SELECT 1 FROM users LIMIT 1 / 0
+SELECT 1 FROM users LIMIT (SELECT count(*) FROM customer) OFFSET (SELECT 1)
+SELECT 1 FROM users LIMIT (SELECT count(*) FROM orders) - 5
+SELECT 1 FROM users LIMIT (SELECT x FROM no_rows)
+SELECT 1 FROM users LIMIT 2 OFFSET (SELECT x FROM no_rows)
+SELECT 1 FROM users LIMIT (SELECT id FROM orders)
+SELECT 1 FROM users LIMIT (SELECT max(id) FROM orders LIMIT (SELECT 1)) - 4
+SELECT 1 FROM users u WHERE age > (SELECT 20) LIMIT (SELECT 3) OFFSET (SELECT 2)
+SELECT count(*) FROM (SELECT DISTINCT age FROM users LIMIT (SELECT 2) OFFSET 1) d
+SELECT count(*) FROM (SELECT age, count(*) FROM users GROUP BY age LIMIT (SELECT 3)) d
+SELECT count(*) FROM (SELECT id FROM users LIMIT (SELECT 2)) d, customer c
+SELECT u.id, (SELECT 7 FROM orders o LIMIT 1 OFFSET u.id + 3) FROM users u
+SELECT u.id, (SELECT 7 FROM orders o LIMIT 1 OFFSET u.age / 5) FROM users u
+SELECT u.id, d.x FROM users u, LATERAL (SELECT 7 AS x FROM orders o LIMIT u.id) d
+SELECT u.id, d.x FROM users u LEFT JOIN LATERAL (SELECT 7 AS x FROM orders o LIMIT u.id - 1) d ON true
+SELECT u.id, d.x FROM users u, LATERAL (SELECT 7 AS x FROM orders o LIMIT (SELECT count(*) FROM orders p WHERE p.user_id = u.id)) d
+SELECT u.id, d.x FROM users u, LATERAL (SELECT 7 AS x FROM orders o OFFSET (SELECT count(*) + 5 FROM orders p WHERE p.user_id = u.id)) d
+SELECT age, (SELECT 7 FROM orders o LIMIT 1 OFFSET u.age / 5) FROM users u GROUP BY age
 
 -- subqueries in ON
 SELECT u.id, o.id FROM users u JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id AND c.age = o.total)

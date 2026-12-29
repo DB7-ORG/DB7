@@ -173,6 +173,10 @@ private:
       if (group_by->GetHaving() != nullptr) fn(group_by->GetHaving(), level);
     }
     for (const auto &expr : OrderByWithoutSelectItems(node)) fn(expr, level);
+    if (const auto limit = node->GetSelectLimit(); limit != nullptr) {
+      if (limit->GetLimit() != nullptr) fn(limit->GetLimit(), level);
+      if (limit->GetOffset() != nullptr) fn(limit->GetOffset(), level);
+    }
   }
 
   template <typename F>

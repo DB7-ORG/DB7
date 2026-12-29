@@ -332,20 +332,23 @@ public:
   static constexpr OperatorType kType = OperatorType::LOGICAL_LIMIT;
 
 private:
-  size_t offset_ = 0;
-  size_t limit_ = 0;
+  // nullptr = no OFFSET / no LIMIT. The value is the same for every row. NULL counts as not given,
+  // a negative number is an error.
+  ManagedPointer<parser::AbstractExpression> offset_;
+  ManagedPointer<parser::AbstractExpression> limit_;
   // One direction per sort expression. Both are empty when there is no ORDER BY.
   std::vector<ManagedPointer<parser::AbstractExpression>> sort_exprs_;
   std::vector<OrderByOrderingType> sort_directions_;
 
 public:
-  static Operator Make(QueryArena &arena_, size_t offset, size_t limit,
+  static Operator Make(QueryArena &arena_, ManagedPointer<parser::AbstractExpression> offset,
+                       ManagedPointer<parser::AbstractExpression> limit,
                        std::vector<ManagedPointer<parser::AbstractExpression>> &&sort_exprs,
                        std::vector<OrderByOrderingType> &&sort_directions);
 
-  size_t GetOffset() const { return offset_; }
+  ManagedPointer<parser::AbstractExpression> GetOffset() const { return offset_; }
 
-  size_t GetLimit() const { return limit_; }
+  ManagedPointer<parser::AbstractExpression> GetLimit() const { return limit_; }
 
   const std::vector<ManagedPointer<parser::AbstractExpression>> &GetSortExpressions() const {
     return sort_exprs_;

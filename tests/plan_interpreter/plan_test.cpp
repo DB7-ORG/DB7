@@ -321,6 +321,56 @@ TEST_P(PlanTest, SameRowsAsPostgres) {
   FAIL() << message << "(also in " << kFailureFile << ")";
 }
 
+// Where the joins of LIMIT subqueries go. The rows are checked above.
+class PlanShapeTest : public PlanFixture {
+protected:
+  static std::string Plan(const std::string &sql) {
+    std::string plan;
+    RunQuery(sql, &plan);
+    return "\n" + plan;
+  }
+};
+
+TEST_F(PlanShapeTest, ConstantLimitNeedsNoJoin) {
+  EXPECT_EQ(Plan("SELECT id FROM users LIMIT 2 OFFSET 1 + 1"), R"(
+LogicalProjection
+  LogicalLimit
+    LogicalGet users users
+)");
+}
+
+TEST_F(PlanShapeTest, LimitAllIsNoLimit) {
+  EXPECT_EQ(Plan("SELECT id FROM users LIMIT ALL OFFSET NULL"), R"(
+LogicalProjection
+  LogicalGet users users
+)");
+}
+
+// Above DISTINCT, so that DISTINCT doesn't see the extra column.
+TEST_F(PlanShapeTest, SubqueryInLimitIsASingleJoin) {
+  EXPECT_EQ(Plan("SELECT DISTINCT age FROM users LIMIT (SELECT count(*) FROM orders)"), R"(
+LogicalProjection
+  LogicalLimit
+    LogicalSingleJoin adds subquery#1
+      LogicalDistinct
+        LogicalGet users users
+      LogicalProjection
+        LogicalAggregateAndGroupBy
+          LogicalGet orders orders
+)");
+}
+
+TEST_F(PlanShapeTest, OuterColumnInLimitIsADependentJoin) {
+  EXPECT_EQ(Plan("SELECT (SELECT o.id FROM orders o LIMIT 1 OFFSET u.id) FROM users u"), R"(
+LogicalProjection
+  LogicalDependentJoin [SINGLE] adds subquery#1
+    LogicalGet users u
+    LogicalProjection
+      LogicalLimit
+        LogicalGet orders o
+)");
+}
+
 INSTANTIATE_TEST_SUITE_P(Postgres, PlanTest, ::testing::ValuesIn(kPlanCases),
                          [](const auto &info) { return std::string(info.param.name); });
 

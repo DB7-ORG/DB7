@@ -162,13 +162,17 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
     Wrap(LogicalDistinct::Make(arena_, std::move(columns)));
   }
 
-  // LIMIT
-  if (node->GetSelectLimit() != nullptr || node->GetSelectWith().size() != 0) {
-    OPTIMIZER_LOG_TRACE("Handling aggregation in SelectStatement ...");
-    throw OPTIMIZER_EXCEPTION("Limit/ With not supported");
-  }
+  if (node->GetSelectWith().size() != 0) { throw OPTIMIZER_EXCEPTION("WITH not supported"); }
 
   if (node->GetSelectOrderBy() != nullptr) { throw OPTIMIZER_EXCEPTION("ORDER BY not supported"); }
+
+  // LIMIT and OFFSET. LIMIT (SELECT ...) is a scalar subquery like any other: its join adds the
+  // number to every row.
+  if (const auto limit = node->GetSelectLimit(); limit != nullptr) {
+    if (limit->GetOffset() != nullptr) AddSubqueryJoins(limit->GetOffset());
+    if (limit->GetLimit() != nullptr) AddSubqueryJoins(limit->GetLimit());
+    Wrap(LogicalLimit::Make(arena_, limit->GetOffset(), limit->GetLimit(), {}, {}));
+  }
 
   Wrap(LogicalProjection::Make(arena_, std::move(output)));
 }

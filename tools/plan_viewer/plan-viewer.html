@@ -112,8 +112,14 @@ function labelSubqueries(n) {
   }
   const on = list(n.join_predicates).map(p => p.expr).flatMap(subqueries);
   if (on.length) c = list(n.children)[1]; // subqueries in ON are joined to the right side
-  const subs = [...list(n.expressions), ...list(n.columns), ...list(n.predicates).map(p => p.expr)].flatMap(subqueries).concat(on);
+  const limitSubqueries = l => [...list(l.sort_exprs), l.offset, l.limit].flatMap(subqueries);
+  const subs = [...list(n.expressions), ...list(n.columns), ...list(n.predicates).map(p => p.expr)].flatMap(subqueries).concat(on, limitSubqueries(n));
   const joins = [];
+  if (n.type === 'LogicalProjection' && c?.type === 'LogicalLimit') { // the joins of the limit come first
+    const own = limitSubqueries(c).length;
+    c = list(c.children)[0];
+    for (let i = 0; i < own; i++) c = list(c?.children)[0];
+  }
   if (c?.type === 'LogicalDistinct') c = list(c.children)[0];
   while (joins.length < subs.length && aliasName(c?.output_alias)) { joins.unshift(c); c = list(c.children)[0]; }
   const isMark = j => j.type === 'LogicalMarkJoin' || j.join_type === 'MARK';
@@ -154,8 +160,8 @@ function facts(n) {
   if (aliasName(n.output_alias)) f.push(['adds', aliasName(n.output_alias)]); // column added by a mark, single or dependent join
   if (list(n.predicates).length) f.push(['where', preds(n.predicates)]);
   if (list(n.having).length) f.push(['having', preds(n.having)]);
-  if ('limit' in n) f.push(['limit', String(n.limit)]);
-  if (n.offset) f.push(['offset', String(n.offset)]);
+  if (n.limit != null) f.push(['limit', expr(n.limit)]);
+  if (n.offset != null) f.push(['offset', expr(n.offset)]);
   if (list(n.sort_exprs).length) f.push(['order by', n.sort_exprs.map((e, i) => expr(e) + (n.sort_directions?.[i] === 1 ? ' DESC' : '')).join(', ')]);
   if (n.is_for_update) f.push(['lock', 'FOR UPDATE']);
   const info = n.create_info, made = info && (info.table_name ?? info.name);

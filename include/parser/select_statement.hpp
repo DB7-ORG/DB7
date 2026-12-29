@@ -122,24 +122,17 @@ DEFINE_JSON_HEADER_DECLARATIONS(OrderByDescription);
 class LimitDescription {
 
 private:
-  i64 limit_;
-  i64 offset_;
+  ManagedPointer<AbstractExpression> limit_;
+  ManagedPointer<AbstractExpression> offset_;
 
 public:
   /**
-   * Denotes that there is no limit.
+   * @param limit number of rows to return, nullptr for all
+   * @param offset number of rows to skip first, nullptr for none
    */
-  static constexpr int NO_LIMIT = -1;
-  /**
-   * Denotes that there is no offset.
-   */
-  static constexpr int NO_OFFSET = -1;
-
-  /**
-   * @param limit limit
-   * @param offset offset
-   */
-  LimitDescription(int64_t limit, int64_t offset) : limit_(limit), offset_(offset) {}
+  LimitDescription(ManagedPointer<AbstractExpression> limit,
+                   ManagedPointer<AbstractExpression> offset)
+      : limit_(limit), offset_(offset) {}
 
   /**
    * Default constructor for deserialization
@@ -162,31 +155,35 @@ public:
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) { v->Visit(ManagedPointer(this)); }
 
   /**
-   * @return limit
+   * @return number of rows to return, nullptr for all. If it is NULL when the query runs: also all
    */
-  int64_t GetLimit() { return limit_; }
+  ManagedPointer<AbstractExpression> GetLimit() const { return limit_; }
 
   /**
-   * @return offset
+   * @return number of rows to skip first, nullptr for none. If it is NULL when the query runs: also
+   * none
    */
-  int64_t GetOffset() { return offset_; }
+  ManagedPointer<AbstractExpression> GetOffset() const { return offset_; }
 
   /**
    * @return the hashed value of this Limit description
    */
   hash_t Hash() const {
-    hash_t hash = HashUtil::Hash(limit_);
-    hash = HashUtil::CombineHashes(hash, HashUtil::Hash(offset_));
+    hash_t hash = HashUtil::Hash(limit_ != nullptr);
+    if (limit_ != nullptr) hash = HashUtil::CombineHashes(hash, limit_->Hash());
+    if (offset_ != nullptr) hash = HashUtil::CombineHashes(hash, offset_->Hash());
     return hash;
   }
   /**
    * Logical equality check.
    * @param rhs other
-   * @return true if the two GroupByDescriptions are logically equal
+   * @return true if the two LimitDescriptions are logically equal
    */
   bool operator==(const LimitDescription &rhs) const {
-    if (limit_ != rhs.limit_) return false;
-    return offset_ == rhs.offset_;
+    if ((limit_ == nullptr) != (rhs.limit_ == nullptr)) return false;
+    if ((offset_ == nullptr) != (rhs.offset_ == nullptr)) return false;
+    return (limit_ == nullptr || *limit_ == *rhs.limit_) &&
+           (offset_ == nullptr || *offset_ == *rhs.offset_);
   }
 
   /**
