@@ -304,6 +304,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ColumnValueExpression> expr) 
                                ErrorCode::ERRCODE_UNDEFINED_TABLE);
       }
     }
+    context_->CheckNotHidden(expr);
     context_->MarkCorrelated(expr->GetDepth());
   }
 }
@@ -619,11 +620,23 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::GroupByDescription> node) {
 void BindNodeVisitor::Visit(ManagedPointer<parser::JoinDefinition> node) {
   BINDER_LOG_TRACE("Visiting JoinDefinition ...");
   SqlNodeVisitor::Visit(node);
-  // The columns in join condition can only bind to the join tables
+  const auto type = node->GetJoinType();
+
+  const size_t left_begin = context_->GetTableCount();
   node->GetLeftTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  const size_t left_end = context_->GetTableCount();
+
+  // RIGHT and FULL JOIN keep right rows that have no left row, so LATERAL can't read the left side.
+  const bool hide_left = type == parser::JoinType::RIGHT || type == parser::JoinType::OUTER;
+  if (hide_left) context_->HideTables(left_begin, left_end);
   node->GetRightTable()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  if (hide_left) context_->ShowTables();
+
   if (node->GetJoinCondition() != nullptr) {
+    // ON can only use the two sides of its own join, not the tables written before it.
+    context_->HideTables(0, left_begin);
     node->GetJoinCondition()->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    context_->ShowTables();
     CoerceToBoolean(node->GetJoinCondition(), "JOIN/ON");
     if (GroupingChecker::ContainsAggregate(node->GetJoinCondition(), context_->GetDepth())) {
       throw BINDER_EXCEPTION("aggregate functions are not allowed in JOIN conditions",

@@ -1133,6 +1133,68 @@ const SelectCase kLateralCases[] = {
 };
 INSTANTIATE_TEST_SUITE_P(Lateral, BinderSelectTest, ::testing::ValuesIn(kLateralCases), CaseName);
 
+// Which tables a join can use, while it is being bound
+const SelectCase kJoinScopeCases[] = {
+    // the right side must give rows even without a u, so it can't depend on u
+    {"RightJoinLateral", "SELECT 1 FROM users u RIGHT JOIN LATERAL (SELECT u.id AS x) r ON TRUE",
+     false, "invalid reference"},
+    {"FullJoinLateral", "SELECT 1 FROM users u FULL JOIN LATERAL (SELECT u.id AS x) r ON TRUE",
+     false, "invalid reference"},
+    {"RightJoinLateralUnqualified",
+     "SELECT 1 FROM users RIGHT JOIN LATERAL (SELECT age AS x) r ON TRUE", false,
+     "invalid reference"},
+    {"RightJoinLateralDeeper",
+     "SELECT 1 FROM users u RIGHT JOIN LATERAL (SELECT q.x FROM (SELECT u.id AS x) q) r ON TRUE",
+     false, "invalid reference"},
+    {"RightJoinOfLeftJoinLateral",
+     "SELECT 1 FROM users u RIGHT JOIN (orders o LEFT JOIN LATERAL (SELECT u.id AS x) r ON TRUE) "
+     "ON u.id = o.user_id",
+     false, "invalid reference"},
+    // ON sees only the two sides of its own join
+    {"OnReadsEarlierListItem", "SELECT 1 FROM users x, users u JOIN orders o ON o.user_id = x.id",
+     false, "invalid reference"},
+    {"OnInParenthesesReadsOutside",
+     "SELECT 1 FROM users u JOIN (orders o JOIN users b ON b.id = u.id) ON TRUE", false,
+     "invalid reference"},
+    {"OnOfInnerLeftJoinReadsOutside",
+     "SELECT 1 FROM users u LEFT JOIN (orders o LEFT JOIN users b ON b.id = u.id) "
+     "ON o.user_id = u.id",
+     false, "invalid reference"},
+    {"SubqueryInOnReadsOutside",
+     "SELECT 1 FROM users x, users u JOIN orders o ON EXISTS "
+     "(SELECT 1 FROM orders p WHERE p.user_id = x.id)",
+     false, "invalid reference"},
+
+    // the left side can be used again after the right side
+    {"RightJoinOn", "SELECT u.id FROM users u RIGHT JOIN orders o ON o.user_id = u.id", true},
+    {"LateralAfterRightJoin",
+     "SELECT 1 FROM users u RIGHT JOIN orders o ON o.user_id = u.id "
+     "LEFT JOIN LATERAL (SELECT u.age AS x) r ON TRUE",
+     true},
+    {"NestedRightJoins",
+     "SELECT u.id FROM users u RIGHT JOIN (users x RIGHT JOIN orders o ON o.user_id = x.id) "
+     "ON u.id = o.user_id",
+     true},
+    // x isn't part of the right join, so it stays visible
+    {"RightJoinLateralReadsEarlierTable",
+     "SELECT 1 FROM users x, (orders o RIGHT JOIN LATERAL (SELECT x.age AS y) r ON o.total = r.y)",
+     true},
+    {"RightJoinLateralReadsOuterQuery",
+     "SELECT id FROM users u WHERE EXISTS "
+     "(SELECT 1 FROM orders o RIGHT JOIN LATERAL (SELECT u.age AS x) r ON o.total = r.x)",
+     true},
+    {"OnReadsOuterQuery",
+     "SELECT id FROM users u WHERE EXISTS "
+     "(SELECT 1 FROM orders o JOIN orders p ON p.user_id = u.id)",
+     true},
+    // the inner u is the orders table
+    {"SameAliasInside",
+     "SELECT 1 FROM users u RIGHT JOIN LATERAL (SELECT u.id AS x FROM orders u) r ON r.x = u.id",
+     true},
+};
+INSTANTIATE_TEST_SUITE_P(JoinScope, BinderSelectTest, ::testing::ValuesIn(kJoinScopeCases),
+                         CaseName);
+
 // -------------------------------------------------------------------------
 // Subqueries in expressions
 // -------------------------------------------------------------------------
@@ -1565,17 +1627,6 @@ const SelectCase kGapCases[] = {
     {"OrderByAmbiguousName", "SELECT u.id, o.id FROM users u, orders o ORDER BY id", false, ""},
     // after DISTINCT there is no single id left to sort by
     {"DistinctOrderByOther", "SELECT DISTINCT age FROM users ORDER BY id", false, ""},
-
-    // ON sees only the two sides of its own join
-    {"OnReadsEarlierListItem", "SELECT 1 FROM users x, users u JOIN orders o ON o.user_id = x.id",
-     false, ""},
-    {"OnInParenthesesReadsOutside",
-     "SELECT 1 FROM users u JOIN (orders o JOIN users b ON b.id = u.id) ON TRUE", false, ""},
-    // the right side must give rows even without a u, so it can't depend on u
-    {"RightJoinLateral", "SELECT 1 FROM users u RIGHT JOIN LATERAL (SELECT u.id AS x) r ON TRUE",
-     false, ""},
-    {"FullJoinLateral", "SELECT 1 FROM users u FULL JOIN LATERAL (SELECT u.id AS x) r ON TRUE",
-     false, ""},
 
     // a quoted constant takes the type of the subquery's column
     {"InQuotedInt", "SELECT id FROM users WHERE '5' IN (SELECT total FROM orders)", true},

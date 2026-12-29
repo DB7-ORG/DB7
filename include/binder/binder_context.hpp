@@ -5,6 +5,8 @@
 #include "shared/managed_pointer.hpp"
 
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace db7 {
 
@@ -36,6 +38,11 @@ private:
    * Tracks the order in which tables were entered
    */
   std::vector<Identifier> from_order_;
+
+  /**
+   * Parts of from_order_ that can't be used at the moment, as [begin, end). See HideTables.
+   */
+  std::vector<std::pair<size_t, size_t>> hidden_tables_;
 
   /**
    * Map the table alias to maps which is from table alias to the value type
@@ -125,6 +132,25 @@ public:
    */
   void AddNewTable(const Identifier &new_table_name,
                    const std::vector<ManagedPointer<parser::ColumnDefinition>> &new_columns);
+
+  /** @return number of tables in FROM so far */
+  size_t GetTableCount() const { return from_order_.size(); }
+
+  /**
+   * Until ShowTables, using a column of these tables is an error. They stay in the context, so the
+   * calls can be nested.
+   * @param begin position of the first table in FROM
+   * @param end position after the last one
+   */
+  void HideTables(size_t begin, size_t end) { hidden_tables_.emplace_back(begin, end); }
+
+  /** Undo the last HideTables */
+  void ShowTables() { hidden_tables_.pop_back(); }
+
+  /**
+   * Throws if a bound column belongs to a table that is hidden, here or in an outer query.
+   */
+  void CheckNotHidden(ManagedPointer<parser::ColumnValueExpression> expr);
 
   /**
    * Check if the current context has any table

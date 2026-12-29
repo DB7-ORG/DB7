@@ -382,6 +382,21 @@ parser::AliasType BinderContext::FindTableAlias(const Identifier &alias_name) {
   return parser::AliasType(alias_name);
 }
 
+void BinderContext::CheckNotHidden(ManagedPointer<parser::ColumnValueExpression> expr) {
+  auto owner = ManagedPointer(this); // the query that has the table in its FROM
+  while (owner->depth_ > expr->GetDepth()) owner = owner->GetUpperContext();
+
+  const Identifier table = expr->GetTableAlias().GetName();
+  for (const auto &[begin, end] : owner->hidden_tables_) {
+    for (size_t i = begin; i < end; i++) {
+      if (owner->from_order_[i] != table) continue;
+      throw BINDER_EXCEPTION(fmt::format("invalid reference to FROM-clause entry for table \"{}\"",
+                                         table.GetIdentifierName()),
+                             ErrorCode::ERRCODE_UNDEFINED_TABLE);
+    }
+  }
+}
+
 void BinderContext::MarkCorrelated(const int column_depth) {
   if (column_depth >= depth_) return; // one of this query's own columns
   auto query = ManagedPointer(this);
