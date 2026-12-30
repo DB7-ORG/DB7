@@ -1,18 +1,32 @@
 #pragma once
 
-#include "parser/expressions/abstract_expression.hpp"
+#include "parser/expressions/constant_value_expression.hpp"
 #include "parser/parse_result.hpp"
 #include "shared/error/error_code.hpp"
 #include "shared/error/exception.hpp"
+#include "shared/managed_pointer.hpp"
+#include "shared/types/sql_type_defs.hpp"
+
+#include <cstdint>
+#include <unordered_set>
+#include <vector>
+
+namespace db7::parser {
+class ParameterValueExpression;
+}
 
 namespace db7::binder {
+
+/** What the binder knows about the whole statement, as opposed to one query in it. */
 class BinderSherpa {
 private:
+  using Parameter = ManagedPointer<parser::ParameterValueExpression>;
+
   const ManagedPointer<parser::ParseResult> parse_result_ = nullptr;
   const ManagedPointer<std::vector<parser::ConstantValueExpression>> parameters_ = nullptr;
   const ManagedPointer<std::vector<SqlType>> desired_parameter_types_ = nullptr;
-  std::unordered_map<uintptr_t, SqlType> desired_expr_types_;
-  identifier_set_t cte_table_names_; // reserved names for cte tables
+  std::unordered_set<uint32_t> fixed_parameters_; // indexes of the ones whose type can't change
+  identifier_set_t cte_table_names_;              // reserved names for cte tables
   parser::alias_oid_t unique_table_alias_serial_num_;
 
 public:
@@ -31,58 +45,25 @@ public:
 
   ManagedPointer<parser::ParseResult> GetParseResult() const { return parse_result_; }
 
-  ManagedPointer<std::vector<parser::ConstantValueExpression>> GetParameters() const {
-    return parameters_;
-  }
+  // Parameters. A query can use $1 many times, but it has only one value, so it can only have one
+  // type. A text $1 has no fixed type at first; the first operand it's used with decides.
 
   /**
-   * @param expr The expression whose type constraints we want to look up.
-   * @return The previously recorded type constraints, or the expression's current return value type
-   * if none exist.
+   * Gives the expression the current type of its parameter, and stores that type for the fast path.
+   * Throws if there is no such parameter.
    */
-  SqlType GetDesiredType(const ManagedPointer<parser::AbstractExpression> expr) const {
-    const auto it = desired_expr_types_.find(reinterpret_cast<uintptr_t>(expr.Get()));
-    if (it != desired_expr_types_.end()) return it->second;
-    return expr->GetReturnValueType();
-  }
+  void BindParameter(Parameter expr);
 
   /**
-   * Set the desired type of expr. The sherpa does not do anything except take note of the request.
-   * @param expr The expression whose type we want to constrain.
-   * @param type The desired type.
+   * Converts the value of a parameter and fixes its type. Throws if it's fixed to another type.
    */
-  void SetDesiredType(const ManagedPointer<parser::AbstractExpression> expr, const SqlType type) {
-    desired_expr_types_[reinterpret_cast<uintptr_t>(expr.Get())] = type;
-  }
+  void ConvertParameter(Parameter expr, const SqlType &type);
 
-  /**
-   * Stash the desired parameter type for fast-path binding
-   * @param parameter_index offset of the parameter in the statement
-   * @param type desired type to cast to on future bindings
-   */
-  void SetDesiredParameterType(const uint32_t parameter_index, const SqlType type) {
-    (*desired_parameter_types_)[parameter_index] = type;
-  }
+  /** From now on this parameter keeps the type it has. */
+  void FixParameterType(Parameter expr);
 
-  /**
-   * Convenience function. Common case of wanting the left and right children to have compatible
-   * types, where one child currently has the correct type and the other child's type must be
-   * derived from the correct child.
-   *
-   * @param left left child of an expression
-   * @param right right child of an expression
-   */
-  void SetDesiredTypePair(ManagedPointer<parser::AbstractExpression> left,
-                          ManagedPointer<parser::AbstractExpression> right);
-
-  /**
-   * Convenience function. Check that the desired type of the child expression matches previously
-   * specified constraints. Throws a BINDER_EXCEPTION if a type constraint fails.
-   *
-   * @param expr The expression to be checked. If no type constraint was imposed before, then the
-   * check will pass.
-   */
-  void CheckDesiredType(ManagedPointer<parser::AbstractExpression> expr) const;
+  /** @return true if ConvertParameter can't change the type anymore */
+  bool IsParameterTypeFixed(Parameter expr) const;
 
   /**
    * Adds a CTE table name to the list of table names.
@@ -120,5 +101,8 @@ public:
     }
     return unique_serial_number;
   }
+
+private:
+  ManagedPointer<parser::ConstantValueExpression> GetValue(Parameter expr) const;
 };
 } // namespace db7::binder

@@ -1,71 +1,45 @@
 #include "binder/binder_sherpa.hpp"
+#include "binder/type_coercion.hpp"
+#include "parser/expressions/parameter_value_expression.hpp"
+
+#include <fmt/format.h>
 
 namespace db7::binder {
-void BinderSherpa::SetDesiredTypePair(const ManagedPointer<parser::AbstractExpression> left,
-                                      const ManagedPointer<parser::AbstractExpression> right) {
-  SqlType left_type;
-  SqlType right_type;
-  bool has_constraints = false;
 
-  // Check if the left type has been constrained.
-  auto it = desired_expr_types_.find(reinterpret_cast<uintptr_t>(left.Get()));
-  if (it != desired_expr_types_.end()) {
-    left_type = it->second;
-    has_constraints = true;
+ManagedPointer<parser::ConstantValueExpression> BinderSherpa::GetValue(const Parameter expr) const {
+  if (parameters_ == nullptr || expr->GetValueIdx() >= parameters_->size()) {
+    throw BINDER_EXCEPTION(fmt::format("there is no parameter ${}", expr->GetValueIdx() + 1),
+                           ErrorCode::ERRCODE_SYNTAX_ERROR);
   }
-
-  // Check if the right type has been constrained.
-  it = desired_expr_types_.find(reinterpret_cast<uintptr_t>(right.Get()));
-  if (it != desired_expr_types_.end()) {
-    right_type = it->second;
-    has_constraints = true;
-  }
-
-  // If neither the left nor the right type has been constrained, operate off the return value type.
-  if (!has_constraints) {
-    left_type = left->GetReturnValueType();
-    right_type = right->GetReturnValueType();
-  }
-
-  // If the types are mismatched, try to convert types accordingly.
-  if (left_type != right_type) {
-    /*
-     * The way we use libpg_query has the following quirks.
-     * - NULL comes in with SqlType::Invalid.
-     * - Dates and timestamps can potentially come in as VARCHAR.
-     * - All small-enough integers come in as INTEGER.
-     *   Too-big integers will come in as BIGINT.
-     */
-
-    auto is_left_maybe_null = left_type.GetTypeId() == SqlTypeId::Invalid;
-    auto is_left_varchar = left_type.GetTypeId() == SqlTypeId::Varchar;
-    auto is_left_integer = left_type.GetTypeId() == SqlTypeId::Integer;
-
-    if (right_type != SqlTypeId::Invalid &&
-        (is_left_maybe_null || is_left_varchar || is_left_integer)) {
-      SetDesiredType(left, right_type);
-    }
-
-    auto is_right_maybe_null = right_type == SqlTypeId::Invalid;
-    auto is_right_varchar = right_type == SqlTypeId::Varchar;
-    auto is_right_integer = right_type == SqlTypeId::Integer;
-
-    if (left_type != SqlTypeId::Invalid &&
-        (is_right_maybe_null || is_right_varchar || is_right_integer)) {
-      SetDesiredType(right, left_type);
-    }
-  }
+  return ManagedPointer(&(*parameters_)[expr->GetValueIdx()]);
 }
 
-void BinderSherpa::CheckDesiredType(const ManagedPointer<parser::AbstractExpression> expr) const {
-  const auto it = desired_expr_types_.find(reinterpret_cast<uintptr_t>(expr.Get()));
-  if (it != desired_expr_types_.end() && it->second != expr->GetReturnValueType()) {
-    // There was a constraint and the expression did not satisfy it. Blow up.
-    throw BINDER_EXCEPTION(
-        fmt::format("BinderSherpa expected expr to have a different type. Expected: {}, Expression "
-                    "type: {}",
-                    SqlTypeToString(it->second), SqlTypeToString(expr->GetReturnValueType())),
-        ErrorCode::ERRCODE_SYNTAX_ERROR);
-  }
+void BinderSherpa::BindParameter(const Parameter expr) {
+  const SqlType type = GetValue(expr)->GetReturnValueType();
+  expr->SetReturnValueType(type);
+  (*desired_parameter_types_)[expr->GetValueIdx()] = type;
 }
+
+void BinderSherpa::ConvertParameter(const Parameter expr, const SqlType &type) {
+  const auto value = GetValue(expr);
+  const SqlType current = value->GetReturnValueType();
+  if (IsParameterTypeFixed(expr) && !SqlType::SameType(current, type)) {
+    throw BINDER_EXCEPTION(fmt::format("parameter ${} is used both as {} and as {}",
+                                       expr->GetValueIdx() + 1, SqlTypeName(current),
+                                       SqlTypeName(type)),
+                           ErrorCode::ERRCODE_AMBIGUOUS_PARAMETER);
+  }
+  TypeCoercion::ConvertConstant(value, type);
+  FixParameterType(expr);
+  BindParameter(expr);
+}
+
+void BinderSherpa::FixParameterType(const Parameter expr) {
+  fixed_parameters_.insert(expr->GetValueIdx());
+}
+
+bool BinderSherpa::IsParameterTypeFixed(const Parameter expr) const {
+  return fixed_parameters_.count(expr->GetValueIdx()) > 0;
+}
+
 } // namespace db7::binder

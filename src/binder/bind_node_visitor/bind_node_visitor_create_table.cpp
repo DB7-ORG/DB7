@@ -1,5 +1,6 @@
 #include "binder/bind_node_visitor.hpp"
 #include "binder/binder_context.hpp"
+#include "binder/binder_scope.hpp"
 #include "catalog/catalog_accessor.hpp"
 #include "catalog/constraints/constraint.hpp"
 #include "catalog/constraints/unique_constraint.hpp"
@@ -263,10 +264,7 @@ bool BindNodeVisitor::CheckTableDoesntExist(ManagedPointer<parser::CreateTableSt
   }
 
   if (catalog_->GetTable(*ns, node->GetTableName())) {
-    if (node->IsIfNotExists()) {
-      context_ = context_->GetUpperContext();
-      return false;
-    }
+    if (node->IsIfNotExists()) { return false; }
     throw BINDER_EXCEPTION(
         fmt::format("relation \"{}\" already exists", node->GetTableName().GetIdentifierName()),
         ErrorCode::ERRCODE_DUPLICATE_TABLE);
@@ -339,11 +337,8 @@ static void ValidateCheckType(ManagedPointer<parser::AbstractExpression> check) 
 void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   BINDER_LOG_TRACE("Visiting CreateStatement ...");
 
-  SqlNodeVisitor::Visit(node);
-
   DB7_ASSERT(context_ == nullptr, "CREATE should be a root (INSERT into CREATE?).");
-  BinderContext context(nullptr);
-  context_ = ManagedPointer(&context);
+  const ContextScope scope(context_);
 
   DB7_ASSERT(node->GetCreateType() == parser::CreateStatement::CreateType::kTable, "invalid type");
 
@@ -363,8 +358,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   for (const auto &col : node->GetColumns()) {
     if (col->GetDefaultExpression() == nullptr) { continue; }
     CheckDefaultContents(col->GetDefaultExpression());
-    col->GetDefaultExpression()->Accept(
-        ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    Bind(col->GetDefaultExpression());
     CheckDefaultType(col);
   }
 
@@ -372,7 +366,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   for (const auto check : node->GetChecks()) {
     DB7_ASSERT(check != nullptr, "Parser cant generate nullptr for this");
     RejectSubqueriesAndAggregates(check, "check constraint");
-    check->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+    Bind(check);
     ValidateCheckType(check);
   }
 
@@ -382,7 +376,5 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
   /** validate foreign keys (foreign keys are matched against keys) */
   const auto columns = node->GetColumns();
   for (const auto fk : node->GetForeignKeys()) { BindForeignKey(node, columns, fk); }
-
-  context_ = context_->GetUpperContext();
 }
 } // namespace db7::binder

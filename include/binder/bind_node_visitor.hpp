@@ -3,7 +3,6 @@
 #include "binder/sql_node_visitor.hpp"
 #include "shared/types/sql_type_defs.hpp"
 
-#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -16,53 +15,15 @@ class TableCatalogEntryBase;
 
 namespace parser {
 class AbstractExpression;
-class AnalyzeStatement;
-class CopyStatement;
-class CreateFunctionStatement;
-class CreateStatement;
-class CreateTableStatement;
-class DeleteStatement;
-class DropStatement;
-class ExecuteStatement;
-class ExplainStatement;
-class InsertStatement;
-class PrepareStatement;
-class SelectStatement;
-class TransactionStatement;
-class UpdateStatement;
-class VariableSetStatement;
-class ForeignKeyDefinition;
-
-// Expressions
-class AggregateExpression;
-class CaseExpression;
-class ColumnValueExpression;
-class ComparisonExpression;
-class ConjunctionExpression;
 class ConstantValueExpression;
-class DefaultValueExpression;
-class DerivedValueExpression;
-class FunctionExpression;
-class OperatorExpression;
-class ParameterValueExpression;
-class StarExpression;
-class TableStarExpression;
-class SubqueryExpression;
-class TypeCastExpression;
-
-// Clauses
-class GroupByDescription;
-class JoinDefinition;
-class LimitDescription;
-class OrderByDescription;
-class TableRef;
-
+class ForeignKeyDefinition;
 struct ColumnDefinition;
 } // namespace parser
 
 namespace binder {
 class BinderContext;
 class BinderSherpa;
+struct Clause;
 
 #ifdef DB7_ENABLE_BINDER_TRACE
 #define BINDER_LOG_TRACE(...) ::fmt::print(stderr, "[binder] {}\n", ::fmt::format(__VA_ARGS__))
@@ -73,10 +34,28 @@ class BinderSherpa;
   } while (0)
 #endif
 
+/**
+ * Walks a parsed statement and binds every name in it to the catalog.
+ *
+ * It only decides in which order things are bound. The rules are in their own files:
+ *   binder_context.hpp      which tables and columns a name can mean
+ *   type_coercion.hpp       which types fit together, and how to convert to them
+ *   clause.hpp              what WHERE, ON, HAVING, ... allow
+ *   select_item_lookup.hpp  ORDER BY 1 and ORDER BY alias
+ *   grouping_checker.hpp    GROUP BY and aggregates
+ *   binder_sherpa.hpp       $1 parameters
+ *
+ * The Visit methods are in src/binder/bind_node_visitor/:
+ *   bind_node_visitor.cpp               entry point and helpers
+ *   bind_node_visitor_select.cpp        SELECT and its clauses
+ *   bind_node_visitor_from.cpp          tables, subqueries and joins in FROM
+ *   bind_node_visitor_expression.cpp    expressions
+ *   bind_node_visitor_create_table.cpp  CREATE TABLE
+ */
 class BindNodeVisitor final : public SqlNodeVisitor {
 private:
   const ManagedPointer<catalog::CatalogAccessor> catalog_;
-  ManagedPointer<BinderContext> context_ = nullptr;
+  ManagedPointer<BinderContext> context_ = nullptr; // set by ContextScope only
   std::unique_ptr<BinderSherpa> sherpa_;
 
 public:
@@ -101,80 +80,77 @@ public:
                       ManagedPointer<std::vector<parser::ConstantValueExpression>> parameters,
                       ManagedPointer<std::vector<SqlType>> desired_parameter_types);
 
-  // Only statements the binder actually handles are overridden. The others (CREATE, COPY,
-  // ANALYZE, ...) use SqlNodeVisitor's empty Visit, i.e. they pass through unbound. Declaring an
-  // override without defining it is what caused "undefined reference to vtable".
-  void Visit(ManagedPointer<parser::SelectStatement> node) override;
-  void Visit(ManagedPointer<parser::VariableSetStatement> node) override;
+  // Only nodes that need binding are overridden. The other statements (COPY, ANALYZE, ...) use
+  // SqlNodeVisitor's empty Visit, and the other expressions the one that visits their children.
 
+  // SELECT
+  void Visit(ManagedPointer<parser::SelectStatement> node) override;
+  void Visit(ManagedPointer<parser::GroupByDescription> node) override;
+  void Visit(ManagedPointer<parser::LimitDescription> node) override;
+
+  // FROM
+  void Visit(ManagedPointer<parser::TableRef> node) override;
+  void Visit(ManagedPointer<parser::JoinDefinition> node) override;
+
+  // Expressions
   void Visit(ManagedPointer<parser::AggregateExpression> expr) override;
   void Visit(ManagedPointer<parser::CaseExpression> expr) override;
   void Visit(ManagedPointer<parser::ColumnValueExpression> expr) override;
   void Visit(ManagedPointer<parser::ComparisonExpression> expr) override;
   void Visit(ManagedPointer<parser::ConjunctionExpression> expr) override;
-  void Visit(ManagedPointer<parser::ConstantValueExpression> expr) override;
-  void Visit(ManagedPointer<parser::DefaultValueExpression> expr) override;
-  void Visit(ManagedPointer<parser::DerivedValueExpression> expr) override;
   void Visit(ManagedPointer<parser::FunctionExpression> expr) override;
   void Visit(ManagedPointer<parser::OperatorExpression> expr) override;
   void Visit(ManagedPointer<parser::ParameterValueExpression> expr) override;
-  void Visit(ManagedPointer<parser::StarExpression> expr) override;
   void Visit(ManagedPointer<parser::TableStarExpression> expr) override;
   void Visit(ManagedPointer<parser::SubqueryExpression> expr) override;
   void Visit(ManagedPointer<parser::TypeCastExpression> expr) override;
 
-  void Visit(ManagedPointer<parser::GroupByDescription> node) override;
-  void Visit(ManagedPointer<parser::JoinDefinition> node) override;
-  void Visit(ManagedPointer<parser::LimitDescription> node) override;
-  void Visit(ManagedPointer<parser::OrderByDescription> node) override;
-  void Visit(ManagedPointer<parser::TableRef> node) override;
-
+  // CREATE TABLE
   using ColumnDefs = std::vector<ManagedPointer<parser::ColumnDefinition>>;
   void BindForeignKey(ManagedPointer<parser::CreateTableStatement> node, const ColumnDefs &columns,
                       ManagedPointer<parser::ForeignKeyDefinition> fk);
   void Visit(ManagedPointer<parser::CreateTableStatement> node) override;
 
 private:
-  static void InitTableRef(ManagedPointer<parser::TableRef> node);
+  using Expr = ManagedPointer<parser::AbstractExpression>;
 
-  std::optional<SqlType> UnifyOperands(ManagedPointer<parser::AbstractExpression> expr,
-                                       size_t first, size_t last);
+  ManagedPointer<SqlNodeVisitor> Self() { return ManagedPointer<SqlNodeVisitor>(this); }
 
-  // Called with the position of an operand and the cast that replaces it.
-  using ReplaceOperand = std::function<void(size_t, std::unique_ptr<parser::AbstractExpression>)>;
-  std::optional<SqlType>
-  UnifyTypes(const std::vector<ManagedPointer<parser::AbstractExpression>> &operands,
-             const ReplaceOperand &replace);
+  /** Binds a node and everything in it. */
+  template <typename Node>
+  void Bind(const ManagedPointer<Node> node) {
+    node->Accept(Self());
+  }
 
-  bool NeedsConversion(const SqlType &from, const SqlType &to);
+  /** Binds only the children of an expression. */
+  template <typename Node>
+  void BindChildren(const ManagedPointer<Node> expr) {
+    expr->AcceptChildren(Self());
+  }
 
-  /**
-   * Change the type of exprs_ of order_by_description from ConstantValueExpression to
-   * ColumnValueExpression.
-   * @param order_by_description OrderByDescription
-   * @param select_items select columns
-   */
-  void UnifyOrderByExpression(
-      ManagedPointer<parser::OrderByDescription> order_by_description,
-      const std::vector<ManagedPointer<parser::AbstractExpression>> &select_items);
+  /** Binds an expression that a clause consists of, and checks that it's allowed there. */
+  void BindClause(Expr expr, const Clause &clause);
 
-  // /**
-  //  * Validate the database name.
-  //  * @param db_name The database name
-  //  */
-  // void ValidateDatabaseName(const std::string &db_name);
+  // Parts of SELECT, in the order they are bound.
+  void BindFrom(ManagedPointer<parser::SelectStatement> node);
+  void BindSelectList(ManagedPointer<parser::SelectStatement> node);
+  void BindOrderBy(ManagedPointer<parser::SelectStatement> node);
 
   /**
-   * Validate values that are being inserted into table and add any default/null values for missing
-   * columns
-   * @param node InsertStatement to validate
-   * @param values values that are being inserted
-   * @param table_schema schema of table being inserted into
+   * Binds the argument of LIMIT or OFFSET. It must be one number that is known before this query
+   * has its first row, so it can use subqueries and outer queries, but not the tables of this
+   * query.
    */
-  // void
-  // ValidateAndCorrectInsertValues(ManagedPointer<parser::InsertStatement> node,
-  //                                std::vector<ManagedPointer<parser::AbstractExpression>> *values,
-  //                                const catalog::Schema &table_schema);
+  void BindRowCount(Expr expr, const Clause &clause);
+
+  /** Binds a column like t.a. */
+  void BindQualifiedColumn(ManagedPointer<parser::ColumnValueExpression> expr);
+
+  /**
+   * Gives all children of a bound expression the same type.
+   * @return the type, or nullopt if every child is NULL. Throws if no type fits.
+   */
+  std::optional<SqlType> UnifyChildren(Expr expr);
 
   /**
    * Set the serial number of the table alias to a unique number if it isn't already set
@@ -186,14 +162,6 @@ private:
 
   const catalog::TableCatalogEntryBase &
   GetReferencedTable(ManagedPointer<parser::ForeignKeyDefinition> fk);
-
-  void CheckInSubquery(ManagedPointer<parser::ComparisonExpression> expr);
-
-  void CoerceToBoolean(ManagedPointer<parser::AbstractExpression> expr, const char *where);
-
-  void BindOrderBy(ManagedPointer<parser::SelectStatement> node);
-
-  void BindRowCount(ManagedPointer<parser::AbstractExpression> expr, const char *where);
 };
 } // namespace binder
 } // namespace db7

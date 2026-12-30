@@ -191,7 +191,7 @@ protected:
   std::vector<std::unique_ptr<AbstractExpression>> children_;
 
   friend class binder::BindNodeVisitor;
-  // friend class binder::BinderUtil;
+  // friend class binder::TypeCoercion;
   // friend class optimizer::QueryToOperatorTransformer;
 
   /**
