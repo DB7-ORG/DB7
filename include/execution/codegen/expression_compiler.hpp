@@ -245,7 +245,7 @@ public:
     CodeBuilder &cb = cg_.Builder();
 
     if (c.IsNull()) {
-      DB7_ASSERT(type.id != SqlTypeId::Invalid, "untyped NULL reached codegen");
+      DB7_ASSERT(type.id != SqlTypeId::Unknown, "untyped NULL reached codegen");
       return SqlValue(type, nullptr, Value<bool>(cb, true));
     }
 

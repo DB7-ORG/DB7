@@ -5,7 +5,6 @@
 #include "binder/binder_scope.hpp"
 #include "binder/binder_sherpa.hpp"
 #include "binder/clause.hpp"
-#include "catalog/catalog_accessor.hpp"
 #include "parser/select_statement.hpp"
 #include "parser/table_ref.hpp"
 

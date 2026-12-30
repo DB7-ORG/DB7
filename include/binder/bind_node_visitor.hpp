@@ -4,7 +4,6 @@
 #include "shared/types/sql_type_defs.hpp"
 
 #include <memory>
-#include <optional>
 #include <vector>
 
 namespace db7 {
@@ -98,6 +97,7 @@ public:
   void Visit(ManagedPointer<parser::ColumnValueExpression> expr) override;
   void Visit(ManagedPointer<parser::ComparisonExpression> expr) override;
   void Visit(ManagedPointer<parser::ConjunctionExpression> expr) override;
+  void Visit(ManagedPointer<parser::ConstantValueExpression> expr) override;
   void Visit(ManagedPointer<parser::FunctionExpression> expr) override;
   void Visit(ManagedPointer<parser::OperatorExpression> expr) override;
   void Visit(ManagedPointer<parser::ParameterValueExpression> expr) override;
@@ -147,10 +147,10 @@ private:
   void BindQualifiedColumn(ManagedPointer<parser::ColumnValueExpression> expr);
 
   /**
-   * Gives all children of a bound expression the same type.
-   * @return the type, or nullopt if every child is NULL. Throws if no type fits.
+   * Gives all children of a bound expression the same type. Throws if no type fits.
+   * @return that type
    */
-  std::optional<SqlType> UnifyChildren(Expr expr);
+  SqlType UnifyChildren(Expr expr);
 
   /**
    * Set the serial number of the table alias to a unique number if it isn't already set

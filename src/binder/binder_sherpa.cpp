@@ -20,26 +20,11 @@ void BinderSherpa::BindParameter(const Parameter expr) {
   (*desired_parameter_types_)[expr->GetValueIdx()] = type;
 }
 
-void BinderSherpa::ConvertParameter(const Parameter expr, const SqlType &type) {
+void BinderSherpa::ResolveParameter(const Parameter expr, const SqlType &type) {
   const auto value = GetValue(expr);
-  const SqlType current = value->GetReturnValueType();
-  if (IsParameterTypeFixed(expr) && !SqlType::SameType(current, type)) {
-    throw BINDER_EXCEPTION(fmt::format("parameter ${} is used both as {} and as {}",
-                                       expr->GetValueIdx() + 1, SqlTypeName(current),
-                                       SqlTypeName(type)),
-                           ErrorCode::ERRCODE_AMBIGUOUS_PARAMETER);
-  }
-  ConstantConversion::Convert(value, type);
-  FixParameterType(expr);
+  if (value->GetReturnValueType().id == SqlTypeId::Unknown)
+    ConstantConversion::Convert(value, type);
   BindParameter(expr);
-}
-
-void BinderSherpa::FixParameterType(const Parameter expr) {
-  fixed_parameters_.insert(expr->GetValueIdx());
-}
-
-bool BinderSherpa::IsParameterTypeFixed(const Parameter expr) const {
-  return fixed_parameters_.count(expr->GetValueIdx()) > 0;
 }
 
 } // namespace db7::binder

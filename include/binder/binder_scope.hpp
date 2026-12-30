@@ -12,6 +12,11 @@ namespace db7::binder {
  * Also when an error is thrown, so `current` never points at a context that no longer exists.
  */
 class ContextScope {
+private:
+  ManagedPointer<BinderContext> &current_;
+  const ManagedPointer<BinderContext> upper_;
+  BinderContext context_;
+
 public:
   explicit ContextScope(ManagedPointer<BinderContext> &current)
       : current_(current), upper_(current), context_(current) {
@@ -21,11 +26,6 @@ public:
 
   ContextScope(const ContextScope &) = delete;
   ContextScope &operator=(const ContextScope &) = delete;
-
-private:
-  ManagedPointer<BinderContext> &current_;
-  const ManagedPointer<BinderContext> upper_;
-  BinderContext context_;
 };
 
 /** Hides the tables [begin, end) of a FROM until it's destroyed. See BinderContext::HideTables. */

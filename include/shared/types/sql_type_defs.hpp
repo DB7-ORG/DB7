@@ -22,7 +22,9 @@ enum class SqlTypeId {
   // varlen
   Varchar,
   Varbinary,
-  // placeholder
+  // NULL, '18' and a $1 without a declared type. The binder replaces it: later stages never see it
+  Unknown,
+  // not a value, like a row or the subquery of IN, or not set yet
   Invalid
 };
 
@@ -51,6 +53,7 @@ struct SqlType {
     case SqlTypeId::Timestamp: return PhysicalType::I64; // microseconds since epoch
     case SqlTypeId::Varchar:
     case SqlTypeId::Varbinary: return PhysicalType::STRING;
+    case SqlTypeId::Unknown:
     case SqlTypeId::Invalid: break;
     }
     DB7_UNREACHABLE();
@@ -87,6 +90,7 @@ inline std::string_view SqlTypeIdToString(SqlTypeId id) {
   case SqlTypeId::Timestamp: return "TIMESTAMP";
   case SqlTypeId::Varchar: return "VARCHAR";
   case SqlTypeId::Varbinary: return "VARBINARY";
+  case SqlTypeId::Unknown: return "UNKNOWN";
   case SqlTypeId::Invalid: return "INVALID";
   }
   DB7_UNREACHABLE();
@@ -130,6 +134,7 @@ inline int NumericRank(SqlTypeId id) {
   case SqlTypeId::Timestamp:
   case SqlTypeId::Varchar:
   case SqlTypeId::Varbinary:
+  case SqlTypeId::Unknown:
   case SqlTypeId::Invalid: return -1;
   }
   return -1;

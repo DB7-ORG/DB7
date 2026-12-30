@@ -212,7 +212,8 @@ public:
     case SqlTypeId::Timestamp: break;
 
     case SqlTypeId::Varchar:
-    case SqlTypeId::Varbinary: return GetStringVal().is_null_;
+    case SqlTypeId::Varbinary:
+    case SqlTypeId::Unknown: return GetStringVal().is_null_;
 
     case SqlTypeId::Invalid: break;
     }

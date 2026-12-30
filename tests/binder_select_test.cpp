@@ -1938,6 +1938,7 @@ using Select = ManagedPointer<parser::SelectStatement>;
 const char *TypeText(const SqlType &type) {
   switch (type.GetTypeId()) {
   case SqlTypeId::Invalid: return "invalid";
+  case SqlTypeId::Unknown: return "unknown";
   case SqlTypeId::Boolean: return "bool";
   case SqlTypeId::TinyInt: return "tinyint";
   case SqlTypeId::SmallInt: return "smallint";
@@ -2104,11 +2105,11 @@ const TextCase kShapeCases[] = {
     {"InListBeforeAnd", "a IN (1) AND p", "(and (in a 1) p)"},
     {"IsDistinctFrom", "a IS DISTINCT FROM b", "(distinct a b)"},
     {"IsNotDistinctFrom", "a IS NOT DISTINCT FROM NULL", "(not (distinct a null))"},
-    {"Like", "s LIKE 'x%'", "(like s text)"},
-    {"NotLike", "s NOT LIKE 'x%'", "(notlike s text)"},
-    {"Concat", "s || 'x' || s", "(|| (|| s text) s)"},
+    {"Like", "s LIKE 'x%'", "(like s unknown)"},
+    {"NotLike", "s NOT LIKE 'x%'", "(notlike s unknown)"},
+    {"Concat", "s || 'x' || s", "(|| (|| s unknown) s)"},
 
-    {"Constants", "COALESCE(NULL, 1, 'x', 1.5, TRUE)", "(coalesce null 1 text double bool)"},
+    {"Constants", "COALESCE(NULL, 1, 'x', 1.5, TRUE)", "(coalesce null 1 unknown double bool)"},
     {"NullIf", "NULLIF(a, 0)", "(nullif a 0)"},
     {"CastBeforeArithmetic", "a + b::bigint", "(+ a (cast bigint b))"},
     {"CastBeforeMinus", "-a::bigint", "(neg (cast bigint a))"},
@@ -2116,7 +2117,7 @@ const TextCase kShapeCases[] = {
     {"Case", "CASE WHEN p THEN 1 WHEN q THEN 2 ELSE 3 END", "(case p 1 q 2 else 3)"},
     {"CaseWithoutElse", "CASE WHEN p THEN 1 END", "(case p 1)"},
     {"CaseWithValue", "CASE a WHEN 1 THEN 'x' WHEN b THEN 'y' END",
-     "(case (= a 1) text (= a b) text)"},
+     "(case (= a 1) unknown (= a b) unknown)"},
     {"CaseWithValueExpression", "CASE a + 1 WHEN 1 THEN 2 WHEN 3 THEN 4 END",
      "(case (= (+ a 1) 1) 2 (= (+ a 1) 3) 4)"},
 
@@ -2529,6 +2530,15 @@ const ParameterCase kParameterCases[] = {
     {"UsedTwice", "age = $1 OR id = $1", {"'7'"}, "int=7"},
     {"InSubquery", "EXISTS (SELECT 1 FROM orders WHERE total = $1)", {"'7'"}, "int=7"},
     {"Cast", "age = $1::int", {"'7'"}, "int=7"},
+    {"InInSubquery", "$1 IN (SELECT total FROM orders)", {"'7'"}, "int=7"},
+    {"Condition", "$1", {"'true'"}, "bool=bool"},
+    // IS NULL doesn't decide the type, the comparison after it does
+    {"IsNullBeforeComparison", "$1 IS NULL OR age = $1", {"'7'"}, "int=7"},
+    {"NullIsNullBeforeComparison", "$1 IS NULL OR age = $1", {"NULL"}, "int=null"},
+    // nothing decides, so it's text
+    {"OnlyIsNull", "$1 IS NULL", {"'7'"}, "text=text"},
+    // the text stays text, and the cast is done for every row
+    {"TextAndCast", "name = $1 AND age = $1::int", {"'7'"}, "text=text"},
 
     {"NotANumber", "age = $1", {"'abc'"}, ""},
     {"WrongType", "age = $1", {"TRUE"}, ""},
@@ -2570,9 +2580,9 @@ const TextCase kWhereShapeCases[] = {
     {"SameTypeNoCast", "age = id", "(= age id)"},
     {"TextNoCast", "name = 'abc'", "(= name text)"},
     {"InListOneBigInt", "id IN (1, 99999999999)", "(in (cast bigint id) 1 99999999999)"},
-    // a subquery is never copied into a cast
-    {"ScalarSubqueryNoCast", "99999999999 > (SELECT max(total) FROM orders)",
-     "(> 99999999999 <scalar (max total)>)"},
+    // a subquery gets a cast like any other operand
+    {"ScalarSubqueryCast", "99999999999 > (SELECT max(total) FROM orders)",
+     "(> 99999999999 (cast bigint <scalar (max total)>))"},
     {"StarExpandedInExists", "EXISTS (SELECT * FROM orders)",
      "(exists <exists id user_id total note>)"},
     {"RowUnchanged", "(id, name) IN (SELECT user_id, note FROM orders)",

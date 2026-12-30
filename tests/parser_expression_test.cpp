@@ -45,6 +45,7 @@ std::string TypeToString(const SqlType &t) {
   case SqlTypeId::Timestamp: return "TIMESTAMP";
   case SqlTypeId::Varchar: return "VARCHAR";
   case SqlTypeId::Varbinary: return "VARBINARY";
+  case SqlTypeId::Unknown: return "UNKNOWN";
   case SqlTypeId::Invalid: return "INVALID";
   }
   return "?";
@@ -94,7 +95,8 @@ std::string SelectToString(ManagedPointer<SelectStatement> s);
 std::string ConstantToString(ManagedPointer<ConstantValueExpression> c) {
   if (c->IsNull()) return "NULL";
   switch (c->GetReturnValueType().id) {
-  case SqlTypeId::Varchar: return "'" + std::string(c->Peek<std::string_view>()) + "'";
+  case SqlTypeId::Varchar:
+  case SqlTypeId::Unknown: return "'" + std::string(c->Peek<std::string_view>()) + "'";
   case SqlTypeId::Double: {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%g", c->Peek<double>());
@@ -485,9 +487,9 @@ TEST_F(ParserExpressionTest, ConstantTypes) {
       {"SELECT 10000000000", "BIGINT", false},
       {"SELECT 2.5", "DOUBLE", false},
       {"SELECT 1e3", "DOUBLE", false},
-      {"SELECT 'abc'", "VARCHAR", false},
+      {"SELECT 'abc'", "UNKNOWN", false}, // typed later by the binder
       {"SELECT TRUE", "BOOLEAN", false},
-      {"SELECT NULL", "INVALID", true}, // typed later by the binder
+      {"SELECT NULL", "UNKNOWN", true},
   });
 }
 

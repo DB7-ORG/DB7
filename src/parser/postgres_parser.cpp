@@ -792,8 +792,8 @@ std::unique_ptr<AbstractExpression>
 PostgresParser::ValueTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, A_Const *root) {
   // NULL literals no longer have their own node type
   if (root->isnull) {
-    // type unknown until the binder sees where the NULL is used
-    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Invalid), Val(true));
+    // the binder decides the type, from where the NULL is used
+    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Unknown), Val(true));
   }
 
   switch (nodeTag(&root->val)) {
@@ -802,9 +802,9 @@ PostgresParser::ValueTransform(DB7_MAYBE_UNUSED ParseResult *parse_result, A_Con
                                                      Integer(PgIntVal(&root->val)));
   }
 
-  case T_String: {
+  case T_String: { // '18' can be a number, so here too the binder decides the type
     auto string_val = ValueUtil::CreateStringVal(std::string_view{strVal(&root->val)});
-    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Varchar), string_val.first,
+    return std::make_unique<ConstantValueExpression>(SqlType(SqlTypeId::Unknown), string_val.first,
                                                      std::move(string_val.second));
   }
 

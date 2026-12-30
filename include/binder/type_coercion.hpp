@@ -5,7 +5,6 @@
 #include "shared/types/sql_type_defs.hpp"
 
 #include <memory>
-#include <optional>
 #include <vector>
 
 namespace db7::parser {
@@ -30,30 +29,29 @@ public:
   TypeCoercion() = delete;
 
   /**
-   * @return the one type that fits all operands, or nullopt if every operand is NULL. Throws if no
-   * type fits.
+   * @return the one type that fits all operands. Operands of type Unknown don't count; if there are
+   * no others, it's text. Throws if no type fits.
    */
-  static std::optional<SqlType> CommonType(const std::vector<Expr> &operands);
+  static SqlType CommonType(const std::vector<Expr> &operands);
+
+  /** Gives NULL, '18' or $1 a type if it's still Unknown. Does nothing for other expressions. */
+  static void ResolveUnknown(Expr expr, const SqlType &type, BinderSherpa &sherpa);
 
   /**
-   * Converts an operand to the target type. Constants and parameters are converted in place,
-   * anything else is wrapped in a cast.
+   * Converts an operand to the target type. The value of a constant is converted right away,
+   * anything else that has another type is wrapped in a cast.
    * @param operand the pointer that the parent expression owns it with
    */
   static void Coerce(std::unique_ptr<parser::AbstractExpression> &operand, const SqlType &target,
                      BinderSherpa &sherpa);
 
   /**
-   * Checks that a bound expression can be used as a condition, and makes NULL, 'true' and a text $1
-   * boolean.
+   * Checks that a bound expression can be used as a condition.
    * @param where name of the place, for the error message
    */
   static void CoerceToBoolean(Expr expr, const char *where, BinderSherpa &sherpa);
 
-  /** For operands that are all NULL: the result is text, like SELECT NULL. */
-  static void NullsToText(const std::vector<Expr> &operands);
-
-  /** Checks x IN (SELECT ...) and gives NULL, '5' and $1 in x the type of their column. */
+  /** Checks the number of columns and their types in x IN (SELECT ...). */
   static void CoerceInSubquery(Expr lhs, ManagedPointer<parser::SubqueryExpression> subquery,
                                BinderSherpa &sherpa);
 };

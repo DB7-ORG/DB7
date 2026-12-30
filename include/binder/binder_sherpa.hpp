@@ -7,8 +7,6 @@
 #include "shared/managed_pointer.hpp"
 #include "shared/types/sql_type_defs.hpp"
 
-#include <cstdint>
-#include <unordered_set>
 #include <vector>
 
 namespace db7::parser {
@@ -25,8 +23,8 @@ private:
   const ManagedPointer<parser::ParseResult> parse_result_ = nullptr;
   const ManagedPointer<std::vector<parser::ConstantValueExpression>> parameters_ = nullptr;
   const ManagedPointer<std::vector<SqlType>> desired_parameter_types_ = nullptr;
-  std::unordered_set<uint32_t> fixed_parameters_; // indexes of the ones whose type can't change
-  identifier_set_t cte_table_names_;              // reserved names for cte tables
+  std::vector<ManagedPointer<parser::AbstractExpression>> unknowns_; // see RememberUnknown
+  identifier_set_t cte_table_names_; // reserved names for cte tables
   parser::alias_oid_t unique_table_alias_serial_num_;
 
 public:
@@ -45,9 +43,6 @@ public:
 
   ManagedPointer<parser::ParseResult> GetParseResult() const { return parse_result_; }
 
-  // Parameters. A query can use $1 many times, but it has only one value, so it can only have one
-  // type. A text $1 has no fixed type at first; the first operand it's used with decides.
-
   /**
    * Gives the expression the current type of its parameter, and stores that type for the fast path.
    * Throws if there is no such parameter.
@@ -55,15 +50,23 @@ public:
   void BindParameter(Parameter expr);
 
   /**
-   * Converts the value of a parameter and fixes its type. Throws if it's fixed to another type.
+   * Gives a parameter a type and converts its value, if it has no type yet. A query can use $1 many
+   * times, but it has only one value: the first use that needs a type decides.
    */
-  void ConvertParameter(Parameter expr, const SqlType &type);
+  void ResolveParameter(Parameter expr, const SqlType &type);
 
-  /** From now on this parameter keeps the type it has. */
-  void FixParameterType(Parameter expr);
+  /**
+   * Remembers a constant or parameter if its type is Unknown. If nothing it's used with gives it a
+   * type, like in '5' IS NULL, it becomes text at the end.
+   */
+  void RememberUnknown(ManagedPointer<parser::AbstractExpression> expr) {
+    if (expr->GetReturnValueType().id == SqlTypeId::Unknown) unknowns_.push_back(expr);
+  }
 
-  /** @return true if ConvertParameter can't change the type anymore */
-  bool IsParameterTypeFixed(Parameter expr) const;
+  /** @return everything that RememberUnknown kept. Most of them have a type by now. */
+  const std::vector<ManagedPointer<parser::AbstractExpression>> &GetUnknowns() const {
+    return unknowns_;
+  }
 
   /**
    * Adds a CTE table name to the list of table names.

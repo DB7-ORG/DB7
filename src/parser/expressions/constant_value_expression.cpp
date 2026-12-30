@@ -47,7 +47,7 @@ void ConstantValueExpression::Validate() const {
     // } else if (std::holds_alternative<TimestampVal>(value_)) {
     //   assert(id == SqlTypeId::Timestamp && "Invalid SqlTypeId for TimestampVal.");
   } else if (std::holds_alternative<StringVal>(value_)) {
-    assert((id == SqlTypeId::Varchar || id == SqlTypeId::Varbinary) &&
+    assert((id == SqlTypeId::Varchar || id == SqlTypeId::Varbinary || id == SqlTypeId::Unknown) &&
            "Invalid SqlTypeId for StringVal.");
   } else {
     DB7_UNREACHABLE();
@@ -198,6 +198,7 @@ hash_t ConstantValueExpression::Hash() const {
 
   case SqlTypeId::Varchar:
   case SqlTypeId::Varbinary:
+  case SqlTypeId::Unknown:
     return HashUtil::CombineHashes(hash, HashUtil::Hash(Peek<std::string_view>()));
 
   case SqlTypeId::Invalid: break;
@@ -238,7 +239,8 @@ bool ConstantValueExpression::operator==(const AbstractExpression &other) const 
   case SqlTypeId::Timestamp: break; // only NULL possible, see Hash()
 
   case SqlTypeId::Varchar:
-  case SqlTypeId::Varbinary: return Peek<std::string_view>() == other_cve.Peek<std::string_view>();
+  case SqlTypeId::Varbinary:
+  case SqlTypeId::Unknown: return Peek<std::string_view>() == other_cve.Peek<std::string_view>();
 
   case SqlTypeId::Invalid: break;
   }
@@ -271,7 +273,8 @@ std::string ConstantValueExpression::ToString() const {
   case SqlTypeId::Timestamp: break; // only NULL possible, see Hash()
 
   case SqlTypeId::Varchar:
-  case SqlTypeId::Varbinary: return std::string(Peek<std::string_view>());
+  case SqlTypeId::Varbinary:
+  case SqlTypeId::Unknown: return std::string(Peek<std::string_view>());
 
   case SqlTypeId::Invalid: break;
   }
@@ -297,7 +300,8 @@ ConstantValueExpression ConstantValueExpression::FromString(const std::string &v
   }
 
   case SqlTypeId::Varchar:
-  case SqlTypeId::Varbinary: {
+  case SqlTypeId::Varbinary:
+  case SqlTypeId::Unknown: {
     auto string_val = ValueUtil::CreateStringVal(val);
     return ConstantValueExpression(type, string_val.first, std::move(string_val.second));
   }
@@ -329,7 +333,8 @@ nlohmann::json ConstantValueExpression::ToJson() const {
   case SqlTypeId::Decimal: j["value"] = static_cast<i64>(Peek<Decimal64>()); break;
 
   case SqlTypeId::Varchar:
-  case SqlTypeId::Varbinary: j["value"] = std::string(Peek<std::string_view>()); break;
+  case SqlTypeId::Varbinary:
+  case SqlTypeId::Unknown: j["value"] = std::string(Peek<std::string_view>()); break;
 
   case SqlTypeId::Date:
   case SqlTypeId::Timestamp: // no DateVal / TimestampVal yet: only NULL exists
@@ -363,7 +368,8 @@ ConstantValueExpression::FromJson(const nlohmann::json &j) {
   case SqlTypeId::Decimal: value_ = DecimalVal(j.at("value").get<i64>()); break;
 
   case SqlTypeId::Varchar:
-  case SqlTypeId::Varbinary: {
+  case SqlTypeId::Varbinary:
+  case SqlTypeId::Unknown: {
     auto string_val = ValueUtil::CreateStringVal(j.at("value").get<std::string>());
     value_ = string_val.first;
     buffer_ = std::move(string_val.second);

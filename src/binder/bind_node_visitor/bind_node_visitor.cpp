@@ -26,6 +26,11 @@ void BindNodeVisitor::BindNameToNode(
   DB7_ASSERT(sherpa_->GetParseResult()->GetStatements().size() == 1,
              "Binder can only bind one at a time.");
   Bind(sherpa_->GetParseResult()->GetStatement(0));
+
+  // Nothing decided the type of the ones that are still Unknown, so they are text.
+  for (const auto &expr : sherpa_->GetUnknowns()) {
+    TypeCoercion::ResolveUnknown(expr, SqlType(SqlTypeId::Varchar), *sherpa_);
+  }
 }
 
 void BindNodeVisitor::BindClause(const Expr expr, const Clause &clause) {

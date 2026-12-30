@@ -1,6 +1,7 @@
 #include "binder/bind_node_visitor.hpp"
 #include "binder/binder_context.hpp"
 #include "binder/binder_scope.hpp"
+#include "binder/type_coercion.hpp"
 #include "catalog/catalog_accessor.hpp"
 #include "catalog/constraints/constraint.hpp"
 #include "catalog/constraints/unique_constraint.hpp"
@@ -359,6 +360,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
     if (col->GetDefaultExpression() == nullptr) { continue; }
     CheckDefaultContents(col->GetDefaultExpression());
     Bind(col->GetDefaultExpression());
+    TypeCoercion::ResolveUnknown(col->GetDefaultExpression(), col->GetValueType(), *sherpa_);
     CheckDefaultType(col);
   }
 
@@ -367,6 +369,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CreateTableStatement> node) {
     DB7_ASSERT(check != nullptr, "Parser cant generate nullptr for this");
     RejectSubqueriesAndAggregates(check, "check constraint");
     Bind(check);
+    TypeCoercion::ResolveUnknown(check, SqlType(SqlTypeId::Boolean), *sherpa_);
     ValidateCheckType(check);
   }
 

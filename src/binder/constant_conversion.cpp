@@ -97,6 +97,7 @@ void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, s
   case SqlTypeId::Double:
     value->SetValue(desired, Real(ParseUtil::ParseDouble(str, desired)));
     return;
+  case SqlTypeId::Varchar: return value->SetReturnValueType(desired); // it's stored as text
   case SqlTypeId::Decimal:
     StoreDecimal(value, desired, ParseUtil::ParseDecimal(str, desired));
     return;
@@ -122,7 +123,7 @@ void ConstantConversion::Convert(const ManagedPointer<parser::ConstantValueExpre
 
   if (curr == desired) return;
 
-  if (curr.id == SqlTypeId::Invalid) {
+  if (value->IsNull()) {
     value->SetValue(desired, parser::Val(/*is_null=*/true));
     return;
   }
@@ -132,7 +133,7 @@ void ConstantConversion::Convert(const ManagedPointer<parser::ConstantValueExpre
     return;
   }
 
-  if (curr.id == SqlTypeId::Varchar) {
+  if (curr.id == SqlTypeId::Unknown) { // '18'
     CastStringConstant(value, value->Peek<std::string_view>(), desired);
     return;
   }

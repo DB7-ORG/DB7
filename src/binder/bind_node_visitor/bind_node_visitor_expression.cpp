@@ -22,7 +22,6 @@
 
 #include <fmt/format.h>
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -30,10 +29,9 @@ namespace db7::binder {
 
 using parser::ExpressionType;
 
-std::optional<SqlType> BindNodeVisitor::UnifyChildren(const Expr expr) {
-  const auto type = TypeCoercion::CommonType(expr->GetChildren());
-  if (!type.has_value()) return std::nullopt;
-  for (auto &child : expr->children_) TypeCoercion::Coerce(child, *type, *sherpa_);
+SqlType BindNodeVisitor::UnifyChildren(const Expr expr) {
+  const SqlType type = TypeCoercion::CommonType(expr->GetChildren());
+  for (auto &child : expr->children_) TypeCoercion::Coerce(child, type, *sherpa_);
   return type;
 }
 
@@ -100,6 +98,12 @@ void BindNodeVisitor::BindQualifiedColumn(ManagedPointer<parser::ColumnValueExpr
 void BindNodeVisitor::Visit(ManagedPointer<parser::ParameterValueExpression> expr) {
   BINDER_LOG_TRACE("Visiting ParameterValueExpression ...");
   sherpa_->BindParameter(expr);
+  sherpa_->RememberUnknown(expr.CastManagedPointerTo<parser::AbstractExpression>());
+}
+
+void BindNodeVisitor::Visit(ManagedPointer<parser::ConstantValueExpression> expr) {
+  BINDER_LOG_TRACE("Visiting ConstantValueExpression ...");
+  sherpa_->RememberUnknown(expr.CastManagedPointerTo<parser::AbstractExpression>());
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::TableStarExpression> expr) {
@@ -131,32 +135,36 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ConjunctionExpression> expr) 
   for (const auto child : expr->GetChildren()) TypeCoercion::CoerceToBoolean(child, op, *sherpa_);
 }
 
+// The SELECT of x IN (SELECT ...), and not one of x IN ((SELECT ...), 5).
+static bool IsInSubquery(const ManagedPointer<parser::AbstractExpression> expr) {
+  return expr->GetExpressionType() == ExpressionType::ROW_SUBQUERY &&
+         expr.CastManagedPointerTo<parser::SubqueryExpression>()->GetKind() ==
+             parser::SubqueryKind::In;
+}
+
 void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
   BINDER_LOG_TRACE("Visiting ComparisonExpression ...");
   BindChildren(expr);
 
-  const auto op = expr->GetExpressionType();
   const auto rhs = expr->GetChild(1);
-  if (rhs->GetExpressionType() == ExpressionType::ROW_SUBQUERY) {
-    const auto subquery = rhs.CastManagedPointerTo<parser::SubqueryExpression>();
-    if (subquery->GetKind() == parser::SubqueryKind::In) {
-      TypeCoercion::CoerceInSubquery(expr->GetChild(0), subquery, *sherpa_);
+  if (IsInSubquery(rhs)) {
+    TypeCoercion::CoerceInSubquery(
+        expr->GetChild(0), rhs.CastManagedPointerTo<parser::SubqueryExpression>(), *sherpa_);
+  } else {
+    const SqlType type = UnifyChildren(expr.CastManagedPointerTo<parser::AbstractExpression>());
+    const auto op = expr->GetExpressionType();
+    if ((op == ExpressionType::COMPARE_LIKE || op == ExpressionType::COMPARE_NOT_LIKE) &&
+        type.id != SqlTypeId::Varchar) {
+      throw BINDER_EXCEPTION("LIKE needs text operands", ErrorCode::ERRCODE_DATATYPE_MISMATCH);
     }
   }
 
-  const auto type = UnifyChildren(expr.CastManagedPointerTo<parser::AbstractExpression>());
-  if ((op == ExpressionType::COMPARE_LIKE || op == ExpressionType::COMPARE_NOT_LIKE) &&
-      type.has_value() && type->id != SqlTypeId::Varchar) {
-    throw BINDER_EXCEPTION("LIKE needs text operands", ErrorCode::ERRCODE_DATATYPE_MISMATCH);
-  }
-
-  // A cast of a constant was already done at bind time, so replace it with the constant. This comes
-  // after UnifyChildren, which must still see that '18'::text is text and not a quoted number.
-  for (size_t i = 0; i < expr->GetChildrenSize(); ++i) {
-    const auto child = expr->GetChild(i);
+  // A cast of a constant was already done at bind time, so only the constant is needed.
+  for (auto &child : expr->children_) {
     if (child->GetExpressionType() == ExpressionType::OPERATOR_CAST &&
         child->GetChild(0)->GetExpressionType() == ExpressionType::VALUE_CONSTANT) {
-      expr->SetChild(i, child->GetChild(0));
+      auto constant = std::move(child->children_[0]);
+      child = std::move(constant);
     }
   }
 }
@@ -179,26 +187,18 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::OperatorExpression> expr) {
   case ExpressionType::OPERATOR_IS_NOT_NULL:
   case ExpressionType::OPERATOR_EXISTS: break; // work on any type
   case ExpressionType::OPERATOR_NULL_IF:
-  case ExpressionType::OPERATOR_COALESCE: // any type, but the same one
-    if (!UnifyChildren(base).has_value()) TypeCoercion::NullsToText(expr->GetChildren());
-    break;
-  case ExpressionType::OPERATOR_CONCAT: {
-    const auto type = UnifyChildren(base);
-    if (!type.has_value()) {
-      TypeCoercion::NullsToText(expr->GetChildren());
-    } else if (type->id != SqlTypeId::Varchar) {
+  case ExpressionType::OPERATOR_COALESCE: UnifyChildren(base); break; // any type, but the same one
+  case ExpressionType::OPERATOR_CONCAT:
+    if (UnifyChildren(base).id != SqlTypeId::Varchar) {
       throw BINDER_EXCEPTION("|| needs text operands", ErrorCode::ERRCODE_DATATYPE_MISMATCH);
     }
     break;
-  }
-  default: { // + - * / % and unary minus
-    const auto type = UnifyChildren(base);
-    if (!type.has_value() || !IsNumeric(type->id)) {
+  default: // + - * / % and unary minus
+    if (!IsNumeric(UnifyChildren(base).id)) {
       throw BINDER_EXCEPTION("arithmetic needs numeric operands",
                              ErrorCode::ERRCODE_DATATYPE_MISMATCH);
     }
     break;
-  }
   }
 
   expr->DeriveReturnValueType();
@@ -219,40 +219,28 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CaseExpression> expr) {
     results.push_back(expr->GetDefaultClause());
   }
 
-  const auto type = TypeCoercion::CommonType(results);
-  if (!type.has_value()) {
-    TypeCoercion::NullsToText(results);
-    expr->SetReturnValueType(SqlType(SqlTypeId::Varchar));
-    return;
-  }
+  const SqlType type = TypeCoercion::CommonType(results);
   for (size_t i = 0; i < when_count; ++i) {
-    TypeCoercion::Coerce(expr->MutableWhenClauseResult(i), *type, *sherpa_);
+    TypeCoercion::Coerce(expr->MutableWhenClauseResult(i), type, *sherpa_);
   }
   if (expr->GetDefaultClause() != nullptr) {
-    TypeCoercion::Coerce(expr->MutableDefaultClause(), *type, *sherpa_);
+    TypeCoercion::Coerce(expr->MutableDefaultClause(), type, *sherpa_);
   }
-  expr->SetReturnValueType(*type);
+  expr->SetReturnValueType(type);
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::TypeCastExpression> expr) {
   BINDER_LOG_TRACE("Visiting TypeCastExpression...");
   DB7_ASSERT(1 == expr->GetChildrenSize(), "TypeCastExpression should have exactly 1 child.");
-  const auto child = expr->GetChild(0);
+  BindChildren(expr);
 
   // Values known at bind time are converted in place; anything else stays a runtime cast.
+  const auto child = expr->GetChild(0);
+  TypeCoercion::ResolveUnknown(child, expr->GetReturnValueType(), *sherpa_);
   if (child->GetExpressionType() == ExpressionType::VALUE_CONSTANT) {
     ConstantConversion::Convert(child.CastManagedPointerTo<parser::ConstantValueExpression>(),
                                 expr->GetReturnValueType());
-    return;
   }
-  if (child->GetExpressionType() == ExpressionType::VALUE_PARAMETER) {
-    const auto parameter = child.CastManagedPointerTo<parser::ParameterValueExpression>();
-    if (!sherpa_->IsParameterTypeFixed(parameter)) {
-      sherpa_->ConvertParameter(parameter, expr->GetReturnValueType());
-      return;
-    }
-  }
-  BindChildren(expr);
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::AggregateExpression> expr) {
@@ -260,6 +248,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::AggregateExpression> expr) {
   BindChildren(expr);
 
   const auto arg = expr->GetChild(0);
+  TypeCoercion::ResolveUnknown(arg, SqlType(SqlTypeId::Varchar), *sherpa_);
   const SqlTypeId type = arg->GetReturnValueType().id;
 
   if (arg->GetExpressionType() == ExpressionType::STAR &&
@@ -281,7 +270,6 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::AggregateExpression> expr) {
       throw BINDER_EXCEPTION("min and max don't work on booleans",
                              ErrorCode::ERRCODE_DATATYPE_MISMATCH);
     }
-    if (type == SqlTypeId::Invalid) TypeCoercion::NullsToText(expr->GetChildren());
     break;
   default: break; // count takes anything
   }

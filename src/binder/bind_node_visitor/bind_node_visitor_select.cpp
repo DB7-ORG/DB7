@@ -8,6 +8,7 @@
 #include "binder/constant_conversion.hpp"
 #include "binder/grouping_checker.hpp"
 #include "binder/select_item_lookup.hpp"
+#include "binder/type_coercion.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/table_star_expression.hpp"
 #include "parser/select_statement.hpp"
@@ -36,6 +37,9 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::SelectStatement> node) {
 
 void BindNodeVisitor::BindFrom(ManagedPointer<parser::SelectStatement> node) {
   Bind(node->GetSelectTable());
+  // Throws if we have an aggregate belonging to current query for example
+  // ERROR: SELECT * FROM users u, LATERAL (SELECT max(u.age)) r
+  // FINE: SELECT * FROM users u, LATERAL (SELECT max(u2.age) FROM users u2) r
   if (GroupingChecker::ContainsAggregate(node->GetSelectTable(), context_->GetDepth())) {
     throw BINDER_EXCEPTION("aggregate functions are not allowed in FROM",
                            ErrorCode::ERRCODE_GROUPING_ERROR);
@@ -59,14 +63,10 @@ void BindNodeVisitor::BindSelectList(ManagedPointer<parser::SelectStatement> nod
       continue;
     }
 
-    // SELECT NULL is text in Postgres. See #1020.
-    if (item->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT &&
-        item->GetReturnValueType().id == SqlTypeId::Invalid) {
-      ConstantConversion::Convert(item.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                  SqlType(SqlTypeId::Varchar));
-    }
-
     BindClause(item, kSelectList);
+    // SELECT NULL and SELECT 'x' are text, like in Postgres. An outer query can already need the
+    // type.
+    TypeCoercion::ResolveUnknown(item, SqlType(SqlTypeId::Varchar), *sherpa_);
     item->DeriveReturnValueType();
     item->DeriveExpressionName();
     items.push_back(item);
@@ -109,14 +109,14 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::LimitDescription> node) {
 void BindNodeVisitor::BindRowCount(const Expr expr, const Clause &clause) {
   const char *where = clause.no_aggregates; // "LIMIT" or "OFFSET"
   const bool is_constant = expr->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT;
-  if (is_constant) { // also LIMIT '2'
-    ConstantConversion::Convert(expr.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                SqlType(SqlTypeId::BigInt));
-  }
-
   {
     const HiddenTablesScope hidden(context_, 0, context_->GetTableCount());
     BindClause(expr, clause);
+  }
+  TypeCoercion::ResolveUnknown(expr, SqlType(SqlTypeId::BigInt), *sherpa_); // LIMIT '2'
+  if (is_constant) {
+    ConstantConversion::Convert(expr.CastManagedPointerTo<parser::ConstantValueExpression>(),
+                                SqlType(SqlTypeId::BigInt));
   }
 
   if (!IsIntegral(expr->GetReturnValueType().id)) {
