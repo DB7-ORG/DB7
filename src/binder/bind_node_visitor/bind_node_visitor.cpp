@@ -30,7 +30,7 @@ void BindNodeVisitor::BindNameToNode(
 
 void BindNodeVisitor::BindClause(const Expr expr, const Clause &clause) {
   Bind(expr);
-  if (clause.condition != nullptr) TypeCoercion::CoerceToBoolean(expr, clause.condition);
+  if (clause.condition != nullptr) TypeCoercion::CoerceToBoolean(expr, clause.condition, *sherpa_);
   if (clause.no_aggregates != nullptr &&
       GroupingChecker::ContainsAggregate(expr, context_->GetDepth())) {
     throw BINDER_EXCEPTION(

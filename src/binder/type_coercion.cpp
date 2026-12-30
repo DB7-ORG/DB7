@@ -1,20 +1,16 @@
 #include "binder/type_coercion.hpp"
 #include "binder/binder_sherpa.hpp"
+#include "binder/constant_conversion.hpp"
 #include "parser/expressions/comparison_expression.hpp"
-#include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/parameter_value_expression.hpp"
 #include "parser/expressions/subquery_expression.hpp"
 #include "parser/expressions/type_cast_expression.hpp"
-#include "parser/expressions/value.hpp"
-#include "parser/parse_util.hpp"
 #include "parser/select_statement.hpp"
 #include "shared/error/error_code.hpp"
 #include "shared/error/exception.hpp"
 
 #include <algorithm>
-#include <cstdint>
 #include <fmt/format.h>
-#include <string_view>
 #include <utility>
 
 namespace db7::binder {
@@ -70,152 +66,7 @@ SqlType CommonDecimal(const SqlType &l, const SqlType &r) {
   return t;
 }
 
-using parser::BoolVal;
-using parser::DecimalVal;
-using parser::Integer;
-using parser::Real;
-
-i128 Pow10(int n) {
-  i128 r = 1;
-  while (n-- > 0) r *= 10;
-  return r;
-}
-
-// Every integer type, unsigned included, is stored as Integer, which holds an int64_t.
-// UBigInt values above INT64_MAX are stored as their bit pattern (the cast wraps, which is
-// well-defined since C++20); ReadInteger casts back to uint64_t and gets the original value.
-template <typename T>
-void StoreInteger(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type, T v) {
-  value->SetValue(type, Integer(static_cast<int64_t>(v)));
-}
-
-// DecimalVal holds a Decimal64 (a scaled int64_t), so constants only fit up to precision 18.
-void StoreDecimal(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type,
-                  i128 scaled) {
-  if (type.precision > 18) {
-    throw BINDER_EXCEPTION("DECIMAL constants with precision above 18 are not supported yet",
-                           ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
-  }
-  value->SetValue(type, DecimalVal(static_cast<int64_t>(scaled)));
-}
-
-template <typename To, typename From>
-void StoreIfRepresentable(ManagedPointer<parser::ConstantValueExpression> value, From v,
-                          const SqlType &desired) {
-  // std::in_range compares signed and unsigned correctly (-1 does not fit in uint32_t).
-  if (!std::in_range<To>(v)) {
-    throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
-                           ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
-  }
-  StoreInteger(value, desired, static_cast<To>(v));
-}
-
-template <typename From>
-void CastIntegralConstant(ManagedPointer<parser::ConstantValueExpression> value, From v,
-                          const SqlType &desired) {
-  switch (desired.id) {
-  case SqlTypeId::TinyInt: return StoreIfRepresentable<int8_t>(value, v, desired);
-  case SqlTypeId::SmallInt: return StoreIfRepresentable<int16_t>(value, v, desired);
-  case SqlTypeId::Integer: return StoreIfRepresentable<int32_t>(value, v, desired);
-  case SqlTypeId::BigInt: return StoreIfRepresentable<int64_t>(value, v, desired);
-  case SqlTypeId::Double: value->SetValue(desired, Real(static_cast<double>(v))); return;
-  case SqlTypeId::Decimal: {
-    // 5 as DECIMAL(4,2) -> 500; needs precision - scale >= number of digits.
-    const i128 scaled = static_cast<i128>(v) * Pow10(desired.scale);
-    const i128 limit = Pow10(desired.precision);
-    if (scaled >= limit || scaled <= -limit) {
-      throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
-                             ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
-    }
-    StoreDecimal(value, desired, scaled);
-    return;
-  }
-  default:
-    throw BINDER_EXCEPTION(
-        fmt::format("cannot convert integer constant {} to {}", v, SqlTypeName(desired)),
-        ErrorCode::ERRCODE_DATATYPE_MISMATCH);
-  }
-}
-
-// Reads the stored int64_t and calls f with it at the constant's real C++ type. This avoids
-// Peek<T>, which has no unsigned instantiations.
-template <typename F>
-void VisitIntegral(ManagedPointer<parser::ConstantValueExpression> value, SqlTypeId id, F &&f) {
-  const int64_t raw = value->GetInteger().val_;
-  switch (id) {
-  case SqlTypeId::TinyInt: return f(static_cast<int8_t>(raw));
-  case SqlTypeId::SmallInt: return f(static_cast<int16_t>(raw));
-  case SqlTypeId::Integer: return f(static_cast<int32_t>(raw));
-  case SqlTypeId::BigInt: return f(raw);
-  default: DB7_UNREACHABLE();
-  }
-}
-
-void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, std::string_view str,
-                        const SqlType &desired) {
-  using parser::ParseUtil;
-  switch (desired.id) {
-  case SqlTypeId::Boolean:
-    value->SetValue(desired, BoolVal(ParseUtil::ParseBool(str, desired)));
-    return;
-
-  case SqlTypeId::TinyInt:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<int8_t>(str, desired));
-  case SqlTypeId::SmallInt:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<int16_t>(str, desired));
-  case SqlTypeId::Integer:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<int32_t>(str, desired));
-  case SqlTypeId::BigInt:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<int64_t>(str, desired));
-  case SqlTypeId::Double:
-    value->SetValue(desired, Real(ParseUtil::ParseDouble(str, desired)));
-    return;
-  case SqlTypeId::Decimal:
-    StoreDecimal(value, desired, ParseUtil::ParseDecimal(str, desired));
-    return;
-
-  case SqlTypeId::Date:
-  case SqlTypeId::Timestamp:
-    // The value variant has no DateVal / TimestampVal yet.
-    DB7_UNIMPLEMENTED();
-    return;
-
-  default:
-    throw BINDER_EXCEPTION(
-        fmt::format("cannot convert string \"{}\" to {}", str, SqlTypeName(desired)),
-        ErrorCode::ERRCODE_DATATYPE_MISMATCH);
-  }
-}
-
 } // namespace
-
-void TypeCoercion::ConvertConstant(const ManagedPointer<parser::ConstantValueExpression> value,
-                                   const SqlType &desired) {
-  const SqlType curr = value->GetReturnValueType();
-
-  if (SqlType::SameType(curr, desired)) return;
-
-  if (curr.id == SqlTypeId::Invalid) {
-    value->SetValue(desired, parser::Val(/*is_null=*/true));
-    return;
-  }
-
-  if (IsIntegral(curr.id)) {
-    VisitIntegral(value, curr.id, [&](auto v) { CastIntegralConstant(value, v, desired); });
-    return;
-  }
-
-  if (curr.id == SqlTypeId::Varchar) {
-    CastStringConstant(value, value->Peek<std::string_view>(), desired);
-    return;
-  }
-
-  // TODO: Decimal -> Decimal rescale, Decimal/Double -> integer, Date -> Timestamp.
-  throw BINDER_EXCEPTION(fmt::format("Binder conversion of expression failed. Desired type is {}, "
-                                     "expression type is {}",
-                                     SqlTypeName(desired), SqlTypeName(curr)),
-                         ErrorCode::ERRCODE_DATATYPE_MISMATCH);
-}
 
 std::optional<SqlType> TypeCoercion::CommonComparisonType(const SqlType &l, const SqlType &r) {
   if (l.id == SqlTypeId::Invalid || r.id == SqlTypeId::Invalid) return std::nullopt;
@@ -273,10 +124,8 @@ TypeCoercion::Coerce(const Expr operand, const SqlType &target, BinderSherpa &sh
   switch (operand->GetExpressionType()) {
   case ExpressionType::ROW_SUBQUERY: return nullptr; // a cast would copy the whole subquery
   case ExpressionType::VALUE_CONSTANT:
-    if (HasNoType(operand) || NeedsConversion(operand->GetReturnValueType(), target)) {
-      TypeCoercion::ConvertConstant(operand.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                    target);
-    }
+    ConstantConversion::Convert(operand.CastManagedPointerTo<parser::ConstantValueExpression>(),
+                                target);
     return nullptr;
   case ExpressionType::VALUE_PARAMETER: {
     const auto parameter = operand.CastManagedPointerTo<parser::ParameterValueExpression>();
@@ -298,11 +147,9 @@ TypeCoercion::Coerce(const Expr operand, const SqlType &target, BinderSherpa &sh
   return std::make_unique<parser::TypeCastExpression>(target, std::move(children));
 }
 
-void TypeCoercion::CoerceToBoolean(const Expr expr, const char *where) {
-  if (HasNoType(expr) && expr->GetExpressionType() == ExpressionType::VALUE_CONSTANT) {
-    TypeCoercion::ConvertConstant(expr.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                  SqlType(SqlTypeId::Boolean));
-  }
+void TypeCoercion::CoerceToBoolean(const Expr expr, const char *where, BinderSherpa &sherpa) {
+  if (HasNoType(expr) || IsQuoted(expr)) Coerce(expr, SqlType(SqlTypeId::Boolean), sherpa);
+
   if (expr->GetReturnValueType().id != SqlTypeId::Boolean) {
     throw BINDER_EXCEPTION(fmt::format("argument of {} must be type boolean", where),
                            ErrorCode::ERRCODE_DATATYPE_MISMATCH);
@@ -312,12 +159,12 @@ void TypeCoercion::CoerceToBoolean(const Expr expr, const char *where) {
 void TypeCoercion::NullsToText(const std::vector<Expr> &operands) {
   for (const auto &operand : operands) {
     if (operand->GetExpressionType() != ExpressionType::VALUE_CONSTANT) continue;
-    TypeCoercion::ConvertConstant(operand.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                  SqlType(SqlTypeId::Varchar));
+    ConstantConversion::Convert(operand.CastManagedPointerTo<parser::ConstantValueExpression>(),
+                                SqlType(SqlTypeId::Varchar));
   }
 }
 
-void TypeCoercion::CheckInSubquery(const ManagedPointer<parser::ComparisonExpression> expr) {
+void TypeCoercion::CheckInSubqueryTypes(const ManagedPointer<parser::ComparisonExpression> expr) {
   const auto lhs = expr->GetChild(0);
   const auto select =
       expr->GetChild(1).CastManagedPointerTo<parser::SubqueryExpression>()->GetSubselect();

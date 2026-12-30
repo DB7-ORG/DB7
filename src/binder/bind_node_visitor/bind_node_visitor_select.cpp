@@ -5,10 +5,10 @@
 #include "binder/binder_scope.hpp"
 #include "binder/binder_sherpa.hpp"
 #include "binder/clause.hpp"
+#include "binder/constant_conversion.hpp"
 #include "binder/grouping_checker.hpp"
 #include "binder/select_item_lookup.hpp"
 #include "binder/type_coercion.hpp"
-#include "catalog/catalog_accessor.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/table_star_expression.hpp"
 #include "parser/select_statement.hpp"
@@ -63,8 +63,8 @@ void BindNodeVisitor::BindSelectList(ManagedPointer<parser::SelectStatement> nod
     // SELECT NULL is text in Postgres. See #1020.
     if (item->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT &&
         item->GetReturnValueType().id == SqlTypeId::Invalid) {
-      TypeCoercion::ConvertConstant(item.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                    SqlType(SqlTypeId::Varchar));
+      ConstantConversion::Convert(item.CastManagedPointerTo<parser::ConstantValueExpression>(),
+                                  SqlType(SqlTypeId::Varchar));
     }
 
     BindClause(item, kSelectList);
@@ -111,8 +111,8 @@ void BindNodeVisitor::BindRowCount(const Expr expr, const Clause &clause) {
   const char *where = clause.no_aggregates; // "LIMIT" or "OFFSET"
   const bool is_constant = expr->GetExpressionType() == parser::ExpressionType::VALUE_CONSTANT;
   if (is_constant) { // also LIMIT '2'
-    TypeCoercion::ConvertConstant(expr.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                  SqlType(SqlTypeId::BigInt));
+    ConstantConversion::Convert(expr.CastManagedPointerTo<parser::ConstantValueExpression>(),
+                                SqlType(SqlTypeId::BigInt));
   }
 
   {

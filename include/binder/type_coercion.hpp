@@ -46,17 +46,13 @@ public:
    * Checks that a bound expression can be used as a condition, and makes an untyped NULL boolean.
    * @param where name of the place, for the error message
    */
-  static void CoerceToBoolean(Expr expr, const char *where);
+  static void CoerceToBoolean(Expr expr, const char *where, BinderSherpa &sherpa);
 
   /** For operands that are all NULL: the result is text, like SELECT NULL. */
   static void NullsToText(const std::vector<Expr> &operands);
 
   /** Checks the number of columns and their types in x IN (SELECT ...). */
-  static void CheckInSubquery(ManagedPointer<parser::ComparisonExpression> expr);
-
-  /**  */
-  static void ConvertConstant(const ManagedPointer<parser::ConstantValueExpression> value,
-                              const SqlType &desired);
+  static void CheckInSubqueryTypes(ManagedPointer<parser::ComparisonExpression> expr);
 
 private:
   /** Finds the common type between 2 expressions */

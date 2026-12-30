@@ -3,6 +3,7 @@
 #include "binder/bind_node_visitor.hpp"
 #include "binder/binder_context.hpp"
 #include "binder/binder_sherpa.hpp"
+#include "binder/constant_conversion.hpp"
 #include "binder/type_coercion.hpp"
 #include "catalog/catalog_accessor.hpp"
 #include "parser/expressions/aggregate_expression.hpp"
@@ -10,7 +11,6 @@
 #include "parser/expressions/column_value_expression.hpp"
 #include "parser/expressions/comparison_expression.hpp"
 #include "parser/expressions/conjunction_expression.hpp"
-#include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/function_expression.hpp"
 #include "parser/expressions/operator_expression.hpp"
 #include "parser/expressions/parameter_value_expression.hpp"
@@ -131,7 +131,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ConjunctionExpression> expr) 
   BINDER_LOG_TRACE("Visiting ConjunctionExpression ...");
   BindChildren(expr);
   const char *op = expr->GetExpressionType() == ExpressionType::CONJUNCTION_AND ? "AND" : "OR";
-  for (const auto child : expr->GetChildren()) TypeCoercion::CoerceToBoolean(child, op);
+  for (const auto child : expr->GetChildren()) TypeCoercion::CoerceToBoolean(child, op, *sherpa_);
 }
 
 void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
@@ -144,7 +144,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
       rhs->GetExpressionType() == ExpressionType::ROW_SUBQUERY &&
       rhs.CastManagedPointerTo<parser::SubqueryExpression>()->GetKind() ==
           parser::SubqueryKind::In) {
-    TypeCoercion::CheckInSubquery(expr);
+    TypeCoercion::CheckInSubqueryTypes(expr);
     if (expr->GetChild(0)->GetExpressionType() == ExpressionType::OPERATOR_ROW) return;
   }
 
@@ -176,7 +176,9 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::OperatorExpression> expr) {
 
   switch (expr->GetExpressionType()) {
   case ExpressionType::OPERATOR_ROW: return; // each field keeps its own type
-  case ExpressionType::OPERATOR_NOT: TypeCoercion::CoerceToBoolean(expr->GetChild(0), "NOT"); break;
+  case ExpressionType::OPERATOR_NOT:
+    TypeCoercion::CoerceToBoolean(expr->GetChild(0), "NOT", *sherpa_);
+    break;
   case ExpressionType::OPERATOR_IS_NULL:
   case ExpressionType::OPERATOR_IS_NOT_NULL:
   case ExpressionType::OPERATOR_EXISTS: break; // work on any type
@@ -212,7 +214,7 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CaseExpression> expr) {
   const size_t when_count = expr->GetWhenClauseSize();
   for (size_t i = 0; i < when_count; ++i) {
     Bind(expr->GetWhenClauseCondition(i));
-    TypeCoercion::CoerceToBoolean(expr->GetWhenClauseCondition(i), "CASE/WHEN");
+    TypeCoercion::CoerceToBoolean(expr->GetWhenClauseCondition(i), "CASE/WHEN", *sherpa_);
     Bind(expr->GetWhenClauseResult(i));
     results.push_back(expr->GetWhenClauseResult(i));
   }
@@ -246,8 +248,8 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::TypeCastExpression> expr) {
 
   // Values known at bind time are converted in place; anything else stays a runtime cast.
   if (child->GetExpressionType() == ExpressionType::VALUE_CONSTANT) {
-    TypeCoercion::ConvertConstant(child.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                  expr->GetReturnValueType());
+    ConstantConversion::Convert(child.CastManagedPointerTo<parser::ConstantValueExpression>(),
+                                expr->GetReturnValueType());
     return;
   }
   if (child->GetExpressionType() == ExpressionType::VALUE_PARAMETER) {

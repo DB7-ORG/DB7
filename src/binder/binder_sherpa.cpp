@@ -1,4 +1,5 @@
 #include "binder/binder_sherpa.hpp"
+#include "binder/constant_conversion.hpp"
 #include "binder/type_coercion.hpp"
 #include "parser/expressions/parameter_value_expression.hpp"
 
@@ -29,7 +30,7 @@ void BinderSherpa::ConvertParameter(const Parameter expr, const SqlType &type) {
                                        SqlTypeName(type)),
                            ErrorCode::ERRCODE_AMBIGUOUS_PARAMETER);
   }
-  TypeCoercion::ConvertConstant(value, type);
+  ConstantConversion::Convert(value, type);
   FixParameterType(expr);
   BindParameter(expr);
 }

@@ -1,0 +1,144 @@
+#include "binder/constant_conversion.hpp"
+#include "parser/expressions/constant_value_expression.hpp"
+#include "parser/expressions/value.hpp"
+#include "parser/parse_util.hpp"
+#include "shared/error/error_code.hpp"
+#include "shared/error/exception.hpp"
+
+#include <cstdint>
+#include <fmt/format.h>
+#include <string_view>
+#include <utility>
+
+namespace db7::binder {
+namespace {
+
+using parser::BoolVal;
+using parser::DecimalVal;
+using parser::Integer;
+using parser::Real;
+
+i128 Pow10(int n) {
+  i128 r = 1;
+  while (n-- > 0) r *= 10;
+  return r;
+}
+
+template <typename T>
+void StoreInteger(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type, T v) {
+  value->SetValue(type, Integer(static_cast<i64>(v)));
+}
+
+// DecimalVal holds a Decimal64 (a scaled i64), so constants only fit up to precision 18.
+void StoreDecimal(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type,
+                  i128 scaled) {
+  if (type.precision > 18) {
+    throw BINDER_EXCEPTION("DECIMAL constants with precision above 18 are not supported yet",
+                           ErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED);
+  }
+  value->SetValue(type, DecimalVal(static_cast<i64>(scaled)));
+}
+
+template <typename To>
+void StoreIfRepresentable(ManagedPointer<parser::ConstantValueExpression> value, i64 v,
+                          const SqlType &desired) {
+  if (!std::in_range<To>(v)) {
+    throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
+                           ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+  }
+  StoreInteger(value, desired, static_cast<To>(v));
+}
+
+// 5 as DECIMAL(4,2) -> 500; needs precision - scale >= number of digits.
+void StoreIntegerAsDecimal(ManagedPointer<parser::ConstantValueExpression> value, i64 v,
+                           const SqlType &desired) {
+  const i128 scaled = static_cast<i128>(v) * Pow10(desired.scale);
+  const i128 limit = Pow10(desired.precision);
+  if (scaled >= limit || scaled <= -limit) {
+    throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
+                           ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
+  }
+  StoreDecimal(value, desired, scaled);
+}
+
+void CastIntegralConstant(ManagedPointer<parser::ConstantValueExpression> value, i64 v,
+                          const SqlType &desired) {
+  switch (desired.id) {
+  case SqlTypeId::TinyInt: return StoreIfRepresentable<int8_t>(value, v, desired);
+  case SqlTypeId::SmallInt: return StoreIfRepresentable<int16_t>(value, v, desired);
+  case SqlTypeId::Integer: return StoreIfRepresentable<int32_t>(value, v, desired);
+  case SqlTypeId::BigInt: return StoreIfRepresentable<i64>(value, v, desired);
+  case SqlTypeId::Double: return value->SetValue(desired, Real(static_cast<double>(v)));
+  case SqlTypeId::Decimal: return StoreIntegerAsDecimal(value, v, desired);
+  default:
+    throw BINDER_EXCEPTION(
+        fmt::format("cannot convert integer constant {} to {}", v, SqlTypeName(desired)),
+        ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  }
+}
+
+void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, std::string_view str,
+                        const SqlType &desired) {
+  using parser::ParseUtil;
+  switch (desired.id) {
+  case SqlTypeId::Boolean:
+    value->SetValue(desired, BoolVal(ParseUtil::ParseBool(str, desired)));
+    return;
+
+  case SqlTypeId::TinyInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<int8_t>(str, desired));
+  case SqlTypeId::SmallInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<int16_t>(str, desired));
+  case SqlTypeId::Integer:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<int32_t>(str, desired));
+  case SqlTypeId::BigInt:
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<i64>(str, desired));
+  case SqlTypeId::Double:
+    value->SetValue(desired, Real(ParseUtil::ParseDouble(str, desired)));
+    return;
+  case SqlTypeId::Decimal:
+    StoreDecimal(value, desired, ParseUtil::ParseDecimal(str, desired));
+    return;
+
+  case SqlTypeId::Date:
+  case SqlTypeId::Timestamp:
+    // The value variant has no DateVal / TimestampVal yet.
+    DB7_UNIMPLEMENTED();
+    return;
+
+  default:
+    throw BINDER_EXCEPTION(
+        fmt::format("cannot convert string \"{}\" to {}", str, SqlTypeName(desired)),
+        ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  }
+}
+} // namespace
+
+void ConstantConversion::Convert(const ManagedPointer<parser::ConstantValueExpression> value,
+                                 const SqlType &desired) {
+  const SqlType curr = value->GetReturnValueType();
+
+  if (SqlType::SameType(curr, desired)) return;
+
+  if (curr.id == SqlTypeId::Invalid) {
+    value->SetValue(desired, parser::Val(/*is_null=*/true));
+    return;
+  }
+
+  if (IsIntegral(curr.id)) {
+    CastIntegralConstant(value, value->GetInteger().val_, desired);
+    return;
+  }
+
+  if (curr.id == SqlTypeId::Varchar) {
+    CastStringConstant(value, value->Peek<std::string_view>(), desired);
+    return;
+  }
+
+  // TODO: Decimal -> Decimal rescale, Decimal/Double -> integer, Date -> Timestamp.
+  throw BINDER_EXCEPTION(fmt::format("Binder conversion of expression failed. Desired type is {}, "
+                                     "expression type is {}",
+                                     SqlTypeName(desired), SqlTypeName(curr)),
+                         ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+}
+} // namespace db7::binder
