@@ -128,6 +128,10 @@ online index creation:
   SELECT a, b FROM t GROUP BY a;                           -- error: which b?
   )
 
+# Parser
+
+- replace invalid adding null
+
 # Papers
 
 **1. How to structure the compiler (theory of code generation)**

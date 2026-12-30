@@ -1,6 +1,5 @@
 #include "binder/binder_sherpa.hpp"
 #include "binder/constant_conversion.hpp"
-#include "binder/type_coercion.hpp"
 #include "parser/expressions/parameter_value_expression.hpp"
 
 #include <fmt/format.h>

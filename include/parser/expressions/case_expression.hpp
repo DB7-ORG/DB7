@@ -142,19 +142,14 @@ public:
     return ManagedPointer(default_expr_);
   }
 
-  /**
-   * @param index index of the WhenClause to change
-   * @param result new THEN expression
-   */
-  void SetWhenClauseResult(size_t index, std::unique_ptr<AbstractExpression> result) {
-    assert(index < when_clauses_.size() && "Index must be in bounds.");
-    when_clauses_[index].then_ = std::move(result);
+  /** @return the THEN expression at that index, so that the binder can put a cast around it */
+  std::unique_ptr<AbstractExpression> &MutableWhenClauseResult(size_t index) {
+    DB7_ASSERT(index < when_clauses_.size(), "Index must be in bounds.");
+    return when_clauses_[index].then_;
   }
 
-  /** @param expr new ELSE expression */
-  void SetDefaultClause(std::unique_ptr<AbstractExpression> expr) {
-    default_expr_ = std::move(expr);
-  }
+  /** @return the ELSE expression, so that the binder can put a cast around it */
+  std::unique_ptr<AbstractExpression> &MutableDefaultClause() { return default_expr_; }
 
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override;
 

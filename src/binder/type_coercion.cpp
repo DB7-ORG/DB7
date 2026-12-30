@@ -1,7 +1,7 @@
 #include "binder/type_coercion.hpp"
 #include "binder/binder_sherpa.hpp"
 #include "binder/constant_conversion.hpp"
-#include "parser/expressions/comparison_expression.hpp"
+#include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/parameter_value_expression.hpp"
 #include "parser/expressions/subquery_expression.hpp"
 #include "parser/expressions/type_cast_expression.hpp"
@@ -11,7 +11,10 @@
 
 #include <algorithm>
 #include <fmt/format.h>
+#include <memory>
+#include <optional>
 #include <utility>
+#include <vector>
 
 namespace db7::binder {
 namespace {
@@ -19,20 +22,19 @@ namespace {
 using Expr = TypeCoercion::Expr;
 using parser::ExpressionType;
 
+bool IsConstant(const Expr e) { return e->GetExpressionType() == ExpressionType::VALUE_CONSTANT; }
+bool IsParameter(const Expr e) { return e->GetExpressionType() == ExpressionType::VALUE_PARAMETER; }
+
 // NULL, and an IN (SELECT ...), which is not a value of its own.
-bool HasNoType(const Expr expr) { return expr->GetReturnValueType().id == SqlTypeId::Invalid; }
+bool HasNoType(const Expr e) { return e->GetReturnValueType().id == SqlTypeId::Invalid; }
 
-// '18' and a text parameter have no fixed type yet: they take the type of the other operands.
-bool IsQuoted(const Expr expr) {
-  return expr->GetReturnValueType().id == SqlTypeId::Varchar &&
-         (expr->GetExpressionType() == ExpressionType::VALUE_CONSTANT ||
-          expr->GetExpressionType() == ExpressionType::VALUE_PARAMETER);
+// '18' and a text $1
+bool IsQuoted(const Expr e) {
+  return (IsConstant(e) || IsParameter(e)) && e->GetReturnValueType().id == SqlTypeId::Varchar;
 }
 
-bool NeedsConversion(const SqlType &from, const SqlType &to) {
-  if (from.id != to.id) return true;
-  return to.id == SqlTypeId::Decimal && (from.precision != to.precision || from.scale != to.scale);
-}
+// NULL, '18' and a text $1 take the type of whatever they are used with.
+bool IsUntyped(const Expr e) { return HasNoType(e) || IsQuoted(e); }
 
 constexpr int kMaxDecimalPrecision = 18;
 
@@ -66,9 +68,7 @@ SqlType CommonDecimal(const SqlType &l, const SqlType &r) {
   return t;
 }
 
-} // namespace
-
-std::optional<SqlType> TypeCoercion::CommonComparisonType(const SqlType &l, const SqlType &r) {
+std::optional<SqlType> CommonComparisonType(const SqlType &l, const SqlType &r) {
   if (l.id == SqlTypeId::Invalid || r.id == SqlTypeId::Invalid) return std::nullopt;
 
   if (l.id == r.id) {
@@ -93,101 +93,95 @@ std::optional<SqlType> TypeCoercion::CommonComparisonType(const SqlType &l, cons
   return std::nullopt; // e.g. Integer vs Varchar, Boolean vs Integer
 }
 
+SqlType CommonTypeOrThrow(const SqlType &l, const SqlType &r) {
+  const auto common = CommonComparisonType(l, r);
+  if (!common.has_value()) {
+    throw BINDER_EXCEPTION(fmt::format("cannot combine {} with {}", SqlTypeName(l), SqlTypeName(r)),
+                           ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  }
+  return *common;
+}
+
+void CheckComparable(const SqlType &l, const SqlType &r) {
+  if (CommonComparisonType(l, r).has_value()) return;
+  throw BINDER_EXCEPTION(fmt::format("cannot compare {} with {}", SqlTypeName(l), SqlTypeName(r)),
+                         ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+}
+
+void CheckColumnCount(const size_t expected, const size_t actual) {
+  if (actual == expected) return;
+  throw BINDER_EXCEPTION(actual > expected ? "subquery has too many columns"
+                                           : "subquery has too few columns",
+                         ErrorCode::ERRCODE_SYNTAX_ERROR);
+}
+
+/** Adds cast above the constant or parameter if its valid */
+void ConvertInPlace(const Expr expr, const SqlType &type, BinderSherpa &sherpa) {
+  if (IsConstant(expr)) {
+    ConstantConversion::Convert(expr.CastManagedPointerTo<parser::ConstantValueExpression>(), type);
+  } else if (IsParameter(expr)) {
+    sherpa.ConvertParameter(expr.CastManagedPointerTo<parser::ParameterValueExpression>(), type);
+  }
+}
+
+void WrapInCast(std::unique_ptr<parser::AbstractExpression> &expr, const SqlType &type) {
+  std::vector<std::unique_ptr<parser::AbstractExpression>> children;
+  children.push_back(std::move(expr));
+  expr = std::make_unique<parser::TypeCastExpression>(type, std::move(children));
+}
+
+// The a and b of (a, b) IN (SELECT ...), or just the x of x IN (SELECT ...).
+std::vector<Expr> GetFields(const Expr lhs) {
+  if (lhs->GetExpressionType() == ExpressionType::OPERATOR_ROW) return lhs->GetChildren();
+  return {lhs};
+}
+
+} // namespace
+
 std::optional<SqlType> TypeCoercion::CommonType(const std::vector<Expr> &operands) {
   std::optional<SqlType> common;
-  bool has_quoted = false;
   for (const auto &operand : operands) {
-    if (HasNoType(operand)) continue;
-    if (IsQuoted(operand)) {
-      has_quoted = true;
-      continue;
-    }
+    if (IsUntyped(operand)) continue;
     const SqlType type = operand->GetReturnValueType();
-    if (!common.has_value()) {
-      common = type;
-      continue;
-    }
-    const auto next = TypeCoercion::CommonComparisonType(*common, type);
-    if (!next.has_value()) {
-      throw BINDER_EXCEPTION(
-          fmt::format("cannot combine {} with {}", SqlTypeName(*common), SqlTypeName(type)),
-          ErrorCode::ERRCODE_DATATYPE_MISMATCH);
-    }
-    common = next;
+    common = common.has_value() ? CommonTypeOrThrow(*common, type) : type;
   }
-  if (!common.has_value() && has_quoted) return SqlType(SqlTypeId::Varchar);
-  return common;
+  if (common.has_value()) return common;
+
+  // Nothing has a type: '1' = '2' compares text, and NULL = NULL has no type at all.
+  if (std::any_of(operands.begin(), operands.end(), IsQuoted)) return SqlType(SqlTypeId::Varchar);
+  return std::nullopt;
 }
 
-std::unique_ptr<parser::AbstractExpression>
-TypeCoercion::Coerce(const Expr operand, const SqlType &target, BinderSherpa &sherpa) {
-  switch (operand->GetExpressionType()) {
-  case ExpressionType::ROW_SUBQUERY: return nullptr; // a cast would copy the whole subquery
-  case ExpressionType::VALUE_CONSTANT:
-    ConstantConversion::Convert(operand.CastManagedPointerTo<parser::ConstantValueExpression>(),
-                                target);
-    return nullptr;
-  case ExpressionType::VALUE_PARAMETER: {
-    const auto parameter = operand.CastManagedPointerTo<parser::ParameterValueExpression>();
-    if (HasNoType(operand) || IsQuoted(operand)) {
-      sherpa.ConvertParameter(parameter, target);
-      return nullptr;
-    }
-    sherpa.FixParameterType(parameter);
-    break;
+void TypeCoercion::Coerce(std::unique_ptr<parser::AbstractExpression> &operand,
+                          const SqlType &target, BinderSherpa &sherpa) {
+  const Expr expr(operand);
+  if (IsConstant(expr) || IsUntyped(expr)) return ConvertInPlace(expr, target, sherpa);
+  if (IsParameter(expr)) {
+    sherpa.FixParameterType(expr.CastManagedPointerTo<parser::ParameterValueExpression>());
   }
-  default: break;
-  }
-
-  if (HasNoType(operand)) return nullptr; // no type known: nothing to convert from
-  if (!NeedsConversion(operand->GetReturnValueType(), target)) return nullptr;
-
-  std::vector<std::unique_ptr<parser::AbstractExpression>> children;
-  children.push_back(operand->Copy());
-  return std::make_unique<parser::TypeCastExpression>(target, std::move(children));
+  if (expr->GetReturnValueType() != target) WrapInCast(operand, target);
 }
 
-void TypeCoercion::CoerceToBoolean(const Expr expr, const char *where, BinderSherpa &sherpa) {
-  if (HasNoType(expr) || IsQuoted(expr)) Coerce(expr, SqlType(SqlTypeId::Boolean), sherpa);
+void TypeCoercion::CoerceInSubquery(const Expr lhs,
+                                    const ManagedPointer<parser::SubqueryExpression> subquery,
+                                    BinderSherpa &sherpa) {
+  const auto fields = GetFields(lhs);
+  const auto &columns = subquery->GetSubselect()->GetSelectColumns();
+  CheckColumnCount(fields.size(), columns.size());
 
-  if (expr->GetReturnValueType().id != SqlTypeId::Boolean) {
-    throw BINDER_EXCEPTION(fmt::format("argument of {} must be type boolean", where),
-                           ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+  for (size_t i = 0; i < fields.size(); i++) {
+    if (HasNoType(columns[i])) continue; // SELECT $1 with a NULL parameter
+    const SqlType type = columns[i]->GetReturnValueType();
+    if (IsUntyped(fields[i])) ConvertInPlace(fields[i], type, sherpa);
+    CheckComparable(fields[i]->GetReturnValueType(), type);
   }
 }
 
 void TypeCoercion::NullsToText(const std::vector<Expr> &operands) {
   for (const auto &operand : operands) {
-    if (operand->GetExpressionType() != ExpressionType::VALUE_CONSTANT) continue;
+    if (!IsConstant(operand)) continue;
     ConstantConversion::Convert(operand.CastManagedPointerTo<parser::ConstantValueExpression>(),
                                 SqlType(SqlTypeId::Varchar));
-  }
-}
-
-void TypeCoercion::CheckInSubqueryTypes(const ManagedPointer<parser::ComparisonExpression> expr) {
-  const auto lhs = expr->GetChild(0);
-  const auto select =
-      expr->GetChild(1).CastManagedPointerTo<parser::SubqueryExpression>()->GetSubselect();
-  const auto &columns = select->GetSelectColumns();
-
-  const bool is_row = lhs->GetExpressionType() == ExpressionType::OPERATOR_ROW;
-  const size_t left = is_row ? lhs->GetChildrenSize() : 1;
-  if (left != columns.size()) {
-    throw BINDER_EXCEPTION(columns.size() > left ? "subquery has too many columns"
-                                                 : "subquery has too few columns",
-                           ErrorCode::ERRCODE_SYNTAX_ERROR);
-  }
-
-  for (size_t i = 0; i < left; i++) {
-    const Expr field = is_row ? lhs->GetChild(i) : lhs;
-    if (HasNoType(field) || HasNoType(columns[i])) continue; // untyped NULL
-    const SqlType l = field->GetReturnValueType();
-    const SqlType r = columns[i]->GetReturnValueType();
-    if (!TypeCoercion::CommonComparisonType(l, r).has_value()) {
-      throw BINDER_EXCEPTION(
-          fmt::format("cannot compare {} with {}", SqlTypeName(l), SqlTypeName(r)),
-          ErrorCode::ERRCODE_DATATYPE_MISMATCH);
-    }
   }
 }
 

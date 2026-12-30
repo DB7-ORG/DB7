@@ -24,12 +24,13 @@ i128 Pow10(int n) {
   return r;
 }
 
-template <typename T>
-void StoreInteger(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type, T v) {
-  value->SetValue(type, Integer(static_cast<i64>(v)));
+// Every integer type is stored as Integer, which holds an i64.
+void StoreInteger(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type,
+                  i64 v) {
+  value->SetValue(type, Integer(v));
 }
 
-// DecimalVal holds a Decimal64 (a scaled i64), so constants only fit up to precision 18.
+// DecimalVal holds a Decimal64 (a scaled int64_t), so constants only fit up to precision 18.
 void StoreDecimal(ManagedPointer<parser::ConstantValueExpression> value, const SqlType &type,
                   i128 scaled) {
   if (type.precision > 18) {
@@ -46,7 +47,7 @@ void StoreIfRepresentable(ManagedPointer<parser::ConstantValueExpression> value,
     throw BINDER_EXCEPTION(fmt::format("{} out of range for type {}", v, SqlTypeName(desired)),
                            ErrorCode::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
   }
-  StoreInteger(value, desired, static_cast<To>(v));
+  StoreInteger(value, desired, v);
 }
 
 // 5 as DECIMAL(4,2) -> 500; needs precision - scale >= number of digits.
@@ -92,7 +93,7 @@ void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, s
   case SqlTypeId::Integer:
     return StoreInteger(value, desired, ParseUtil::ParseInteger<int32_t>(str, desired));
   case SqlTypeId::BigInt:
-    return StoreInteger(value, desired, ParseUtil::ParseInteger<i64>(str, desired));
+    return StoreInteger(value, desired, ParseUtil::ParseInteger<int64_t>(str, desired));
   case SqlTypeId::Double:
     value->SetValue(desired, Real(ParseUtil::ParseDouble(str, desired)));
     return;
@@ -112,13 +113,14 @@ void CastStringConstant(ManagedPointer<parser::ConstantValueExpression> value, s
         ErrorCode::ERRCODE_DATATYPE_MISMATCH);
   }
 }
+
 } // namespace
 
 void ConstantConversion::Convert(const ManagedPointer<parser::ConstantValueExpression> value,
                                  const SqlType &desired) {
   const SqlType curr = value->GetReturnValueType();
 
-  if (SqlType::SameType(curr, desired)) return;
+  if (curr == desired) return;
 
   if (curr.id == SqlTypeId::Invalid) {
     value->SetValue(desired, parser::Val(/*is_null=*/true));
@@ -141,4 +143,5 @@ void ConstantConversion::Convert(const ManagedPointer<parser::ConstantValueExpre
                                      SqlTypeName(desired), SqlTypeName(curr)),
                          ErrorCode::ERRCODE_DATATYPE_MISMATCH);
 }
+
 } // namespace db7::binder

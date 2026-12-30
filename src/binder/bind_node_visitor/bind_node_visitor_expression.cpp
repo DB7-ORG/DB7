@@ -11,6 +11,7 @@
 #include "parser/expressions/column_value_expression.hpp"
 #include "parser/expressions/comparison_expression.hpp"
 #include "parser/expressions/conjunction_expression.hpp"
+#include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/function_expression.hpp"
 #include "parser/expressions/operator_expression.hpp"
 #include "parser/expressions/parameter_value_expression.hpp"
@@ -32,11 +33,7 @@ using parser::ExpressionType;
 std::optional<SqlType> BindNodeVisitor::UnifyChildren(const Expr expr) {
   const auto type = TypeCoercion::CommonType(expr->GetChildren());
   if (!type.has_value()) return std::nullopt;
-  for (auto &child : expr->children_) {
-    if (auto cast = TypeCoercion::Coerce(ManagedPointer(child), *type, *sherpa_)) {
-      child = std::move(cast);
-    }
-  }
+  for (auto &child : expr->children_) TypeCoercion::Coerce(child, *type, *sherpa_);
   return type;
 }
 
@@ -140,12 +137,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
 
   const auto op = expr->GetExpressionType();
   const auto rhs = expr->GetChild(1);
-  if (op == ExpressionType::COMPARE_IN &&
-      rhs->GetExpressionType() == ExpressionType::ROW_SUBQUERY &&
-      rhs.CastManagedPointerTo<parser::SubqueryExpression>()->GetKind() ==
-          parser::SubqueryKind::In) {
-    TypeCoercion::CheckInSubqueryTypes(expr);
-    if (expr->GetChild(0)->GetExpressionType() == ExpressionType::OPERATOR_ROW) return;
+  if (rhs->GetExpressionType() == ExpressionType::ROW_SUBQUERY) {
+    const auto subquery = rhs.CastManagedPointerTo<parser::SubqueryExpression>();
+    if (subquery->GetKind() == parser::SubqueryKind::In) {
+      TypeCoercion::CoerceInSubquery(expr->GetChild(0), subquery, *sherpa_);
+    }
   }
 
   const auto type = UnifyChildren(expr.CastManagedPointerTo<parser::AbstractExpression>());
@@ -229,14 +225,11 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::CaseExpression> expr) {
     expr->SetReturnValueType(SqlType(SqlTypeId::Varchar));
     return;
   }
-  for (size_t i = 0; i < results.size(); ++i) {
-    auto cast = TypeCoercion::Coerce(results[i], *type, *sherpa_);
-    if (cast == nullptr) continue;
-    if (i < when_count) {
-      expr->SetWhenClauseResult(i, std::move(cast));
-    } else {
-      expr->SetDefaultClause(std::move(cast));
-    }
+  for (size_t i = 0; i < when_count; ++i) {
+    TypeCoercion::Coerce(expr->MutableWhenClauseResult(i), *type, *sherpa_);
+  }
+  if (expr->GetDefaultClause() != nullptr) {
+    TypeCoercion::Coerce(expr->MutableDefaultClause(), *type, *sherpa_);
   }
   expr->SetReturnValueType(*type);
 }

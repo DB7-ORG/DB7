@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace db7::parser {
-class ComparisonExpression;
+class SubqueryExpression;
 }
 
 namespace db7::binder {
@@ -36,14 +36,16 @@ public:
   static std::optional<SqlType> CommonType(const std::vector<Expr> &operands);
 
   /**
-   * Converts an operand to the target type. Constants and parameters are converted in place.
-   * @return a cast that the caller must put in place of the operand, or nullptr if it isn't needed
+   * Converts an operand to the target type. Constants and parameters are converted in place,
+   * anything else is wrapped in a cast.
+   * @param operand the pointer that the parent expression owns it with
    */
-  static std::unique_ptr<parser::AbstractExpression> Coerce(Expr operand, const SqlType &target,
-                                                            BinderSherpa &sherpa);
+  static void Coerce(std::unique_ptr<parser::AbstractExpression> &operand, const SqlType &target,
+                     BinderSherpa &sherpa);
 
   /**
-   * Checks that a bound expression can be used as a condition, and makes an untyped NULL boolean.
+   * Checks that a bound expression can be used as a condition, and makes NULL, 'true' and a text $1
+   * boolean.
    * @param where name of the place, for the error message
    */
   static void CoerceToBoolean(Expr expr, const char *where, BinderSherpa &sherpa);
@@ -51,12 +53,9 @@ public:
   /** For operands that are all NULL: the result is text, like SELECT NULL. */
   static void NullsToText(const std::vector<Expr> &operands);
 
-  /** Checks the number of columns and their types in x IN (SELECT ...). */
-  static void CheckInSubqueryTypes(ManagedPointer<parser::ComparisonExpression> expr);
-
-private:
-  /** Finds the common type between 2 expressions */
-  static std::optional<SqlType> CommonComparisonType(const SqlType &l, const SqlType &r);
+  /** Checks x IN (SELECT ...) and gives NULL, '5' and $1 in x the type of their column. */
+  static void CoerceInSubquery(Expr lhs, ManagedPointer<parser::SubqueryExpression> subquery,
+                               BinderSherpa &sherpa);
 };
 
 } // namespace db7::binder

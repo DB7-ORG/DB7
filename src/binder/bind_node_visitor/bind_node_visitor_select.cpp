@@ -8,7 +8,6 @@
 #include "binder/constant_conversion.hpp"
 #include "binder/grouping_checker.hpp"
 #include "binder/select_item_lookup.hpp"
-#include "binder/type_coercion.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
 #include "parser/expressions/table_star_expression.hpp"
 #include "parser/select_statement.hpp"

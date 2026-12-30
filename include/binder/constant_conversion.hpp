@@ -17,4 +17,5 @@ public:
   static void Convert(ManagedPointer<parser::ConstantValueExpression> value,
                       const SqlType &desired);
 };
+
 } // namespace db7::binder
