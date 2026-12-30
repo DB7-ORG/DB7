@@ -22,6 +22,7 @@
 
 #include <fmt/format.h>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -148,8 +149,12 @@ void BindNodeVisitor::Visit(ManagedPointer<parser::ComparisonExpression> expr) {
 
   const auto rhs = expr->GetChild(1);
   if (IsInSubquery(rhs)) {
-    TypeCoercion::CoerceInSubquery(
-        expr->GetChild(0), rhs.CastManagedPointerTo<parser::SubqueryExpression>(), *sherpa_);
+    auto &lhs = expr->children_[0];
+    const std::span fields = lhs->GetExpressionType() == ExpressionType::OPERATOR_ROW
+                                 ? std::span(lhs->children_)
+                                 : std::span(&lhs, 1);
+    TypeCoercion::CoerceInSubquery(fields, rhs.CastManagedPointerTo<parser::SubqueryExpression>(),
+                                   *sherpa_);
   } else {
     const SqlType type = UnifyChildren(expr.CastManagedPointerTo<parser::AbstractExpression>());
     const auto op = expr->GetExpressionType();

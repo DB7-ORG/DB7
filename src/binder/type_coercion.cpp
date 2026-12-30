@@ -13,6 +13,7 @@
 #include <fmt/format.h>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -89,12 +90,6 @@ SqlType CommonTypeOrThrow(const SqlType &l, const SqlType &r) {
   return *common;
 }
 
-void CheckComparable(const SqlType &l, const SqlType &r) {
-  if (CommonComparisonType(l, r).has_value()) return;
-  throw BINDER_EXCEPTION(fmt::format("cannot compare {} with {}", SqlTypeName(l), SqlTypeName(r)),
-                         ErrorCode::ERRCODE_DATATYPE_MISMATCH);
-}
-
 void CheckColumnCount(const size_t expected, const size_t actual) {
   if (actual == expected) return;
   throw BINDER_EXCEPTION(actual > expected ? "subquery has too many columns"
@@ -107,12 +102,6 @@ void WrapInCast(std::unique_ptr<parser::AbstractExpression> &expr, const SqlType
   std::vector<std::unique_ptr<parser::AbstractExpression>> children;
   children.push_back(std::move(expr));
   expr = std::make_unique<parser::TypeCastExpression>(type, std::move(children));
-}
-
-// The a and b of (a, b) IN (SELECT ...), or just the x of x IN (SELECT ...).
-std::vector<Expr> GetFields(const Expr lhs) {
-  if (lhs->GetExpressionType() == ExpressionType::OPERATOR_ROW) return lhs->GetChildren();
-  return {lhs};
 }
 
 } // namespace
@@ -157,17 +146,23 @@ void TypeCoercion::CoerceToBoolean(const Expr expr, const char *where, BinderShe
                          ErrorCode::ERRCODE_DATATYPE_MISMATCH);
 }
 
-void TypeCoercion::CoerceInSubquery(const Expr lhs,
-                                    const ManagedPointer<parser::SubqueryExpression> subquery,
-                                    BinderSherpa &sherpa) {
-  const auto fields = GetFields(lhs);
+void TypeCoercion::CoerceInSubquery(
+    const std::span<std::unique_ptr<parser::AbstractExpression>> fields,
+    const ManagedPointer<parser::SubqueryExpression> subquery, BinderSherpa &sherpa) {
   const auto &columns = subquery->GetSubselect()->GetSelectColumns();
   CheckColumnCount(fields.size(), columns.size());
 
   for (size_t i = 0; i < fields.size(); i++) {
-    const SqlType type = columns[i]->GetReturnValueType();
-    ResolveUnknown(fields[i], type, sherpa);
-    CheckComparable(fields[i]->GetReturnValueType(), type);
+    const SqlType column = columns[i]->GetReturnValueType();
+    ResolveUnknown(ManagedPointer(fields[i]), column, sherpa);
+    const SqlType field = fields[i]->GetReturnValueType();
+    const auto common = CommonComparisonType(field, column);
+    if (!common.has_value()) {
+      throw BINDER_EXCEPTION(
+          fmt::format("cannot compare {} with {}", SqlTypeName(field), SqlTypeName(column)),
+          ErrorCode::ERRCODE_DATATYPE_MISMATCH);
+    }
+    Coerce(fields[i], *common, sherpa);
   }
 }
 

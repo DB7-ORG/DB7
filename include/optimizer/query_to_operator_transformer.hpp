@@ -16,8 +16,7 @@ class AnnotatedExpression;
 enum class DependentJoinType;
 
 /** Subquery -> table alias of the join column that holds its result. */
-using SubqueryAliasMap =
-    std::unordered_map<const parser::AbstractExpression *, parser::AliasType>;
+using SubqueryAliasMap = std::unordered_map<const parser::AbstractExpression *, parser::AliasType>;
 
 class QueryToOperatorTransformer final : public binder::SqlNodeVisitor {
 private:
@@ -75,8 +74,32 @@ private:
   // Adds a join for every subquery in expr.
   void AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr);
 
-  void AddSubqueryJoin(ManagedPointer<parser::SubqueryExpression> subquery,
-                       DependentJoinType type);
+  // For EXISTS (SELECT ...) and a scalar (SELECT ...).
+  void AddSubqueryJoin(ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type);
+
+  // For x IN (SELECT ...).
+  void AddInJoin(ManagedPointer<parser::AbstractExpression> x,
+                 ManagedPointer<parser::SubqueryExpression> subquery);
+
+  // Names the column in which the join of this subquery puts its result.
+  parser::AliasType AddSubqueryAlias(ManagedPointer<parser::SubqueryExpression> subquery);
+
+  // Joins left with the current plan, which is the one of the subquery.
+  void JoinSubquery(std::unique_ptr<OperatorNode> left, DependentJoinType type, bool is_correlated,
+                    const parser::AliasType &alias, std::vector<AnnotatedExpression> predicates);
+
+  // x IN (SELECT a ...) matches where x = a, and (x, y) IN (SELECT a, b ...) where x = a and y = b.
+  // rows is the table alias of the subquery's columns.
+  std::vector<AnnotatedExpression> MakeInPredicates(ManagedPointer<parser::AbstractExpression> x,
+                                                    ManagedPointer<parser::SelectStatement> select,
+                                                    const parser::AliasType &rows);
+
+  // Copies an expression whose subqueries already have joins. The copy uses the same joins.
+  std::unique_ptr<parser::AbstractExpression>
+  CopyWithSubqueries(ManagedPointer<parser::AbstractExpression> expr);
+
+  void AddAliasesOfCopy(ManagedPointer<parser::AbstractExpression> original,
+                        ManagedPointer<parser::AbstractExpression> copy);
 };
 } // namespace optimizer
 } // namespace db7

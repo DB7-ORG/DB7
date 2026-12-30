@@ -11,17 +11,44 @@
 #include "parser/expression_util.hpp"
 #include "parser/expressions//subquery_expression.hpp"
 #include "parser/expressions/column_value_expression.hpp"
+#include "parser/expressions/comparison_expression.hpp"
+#include "parser/expressions/type_cast_expression.hpp"
+#include "parser/parse_result.hpp"
 
 #include <algorithm>
 
 namespace db7::optimizer {
+namespace {
+
+using ExprPtr = std::unique_ptr<parser::AbstractExpression>;
+
+// These keep the aliases of subqueries apart from the serials that the binder gives to tables.
+constexpr parser::alias_oid_t kSubqueryBit = parser::alias_oid_t(1) << 63;
+constexpr parser::alias_oid_t kSubqueryRowsBit = parser::alias_oid_t(1) << 62;
+
+ExprPtr CastTo(ExprPtr expr, const SqlType &type) {
+  if (expr->GetReturnValueType() == type) return expr;
+  std::vector<ExprPtr> children;
+  children.push_back(std::move(expr));
+  return std::make_unique<parser::TypeCastExpression>(type, std::move(children));
+}
+
+// x = column, for x IN (SELECT column ...). The binder already gave x the common type.
+ExprPtr MakeEqual(ExprPtr x, ExprPtr column) {
+  const SqlType type = x->GetReturnValueType();
+  std::vector<ExprPtr> children;
+  children.push_back(std::move(x));
+  children.push_back(CastTo(std::move(column), type));
+  return std::make_unique<parser::ComparisonExpression>(parser::ExpressionType::COMPARE_EQUAL,
+                                                        std::move(children));
+}
+
+} // namespace
 
 QueryToOperatorTransformer::QueryToOperatorTransformer(
     QueryArena &arena, ManagedPointer<catalog::CatalogAccessor> catalog,
     ManagedPointer<parser::ParseResult> parse_result)
-    : arena_(arena), catalog_(catalog), parse_result_(parse_result) {
-  (void)parse_result_; // TODO remove later
-}
+    : arena_(arena), catalog_(catalog), parse_result_(parse_result) {}
 
 // TODO belongs in the binder, move it later
 void ValidateFkActionType(ManagedPointer<parser::ForeignKeyDefinition> fk) {
@@ -259,39 +286,119 @@ void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::Abstrac
     return;
   case parser::ExpressionType::OPERATOR_CASE_EXPR:
     throw OPTIMIZER_EXCEPTION("Subqueries inside CASE are not supported");
-  case parser::ExpressionType::COMPARE_IN:
-    if (expr->GetChild(1)->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
-      throw OPTIMIZER_EXCEPTION("IN (SELECT ...) is not supported yet");
-    }
-    break;
+  case parser::ExpressionType::COMPARE_IN: {
+    if (expr->GetChild(1)->GetExpressionType() != parser::ExpressionType::ROW_SUBQUERY) break;
+    const auto subquery = expr->GetChild(1).CastManagedPointerTo<parser::SubqueryExpression>();
+    if (subquery->GetKind() != parser::SubqueryKind::In) break; // a list: x IN ((SELECT ...), 2)
+    AddInJoin(expr->GetChild(0), subquery);
+    return;
+  }
   default: break;
   }
   for (const auto &child : expr->GetChildren()) AddSubqueryJoins(child);
 }
 
+// EXISTS (SELECT ...) and a scalar (SELECT ...)
 void QueryToOperatorTransformer::AddSubqueryJoin(
     ManagedPointer<parser::SubqueryExpression> subquery, DependentJoinType type) {
-  DB7_ASSERT(output_expr_ != nullptr, "A subquery join needs a left side");
   // One join per subquery, also if two clauses share the expression, like in ORDER BY 1.
   if (subquery_aliases_.count(subquery.Get()) > 0) return;
   const auto select = subquery->GetSubselect();
+  const auto alias = AddSubqueryAlias(subquery);
+
+  auto left = std::move(output_expr_);
+  select->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+  JoinSubquery(std::move(left), type, select->IsCorrelated(), alias, {});
+}
+
+// x IN (SELECT ...)
+void QueryToOperatorTransformer::AddInJoin(ManagedPointer<parser::AbstractExpression> x,
+                                           ManagedPointer<parser::SubqueryExpression> subquery) {
+  if (subquery_aliases_.count(subquery.Get()) > 0) return;
+  AddSubqueryJoins(x); // x can have subqueries of its own
+  const auto select = subquery->GetSubselect();
+  const auto alias = AddSubqueryAlias(subquery);
+
+  auto left = std::move(output_expr_);
+  select->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
+
+  // Give the subquery's columns a table name, so the predicates can refer to them.
+  const parser::AliasType rows(Identifier(alias.GetName().GetIdentifierName() + ".rows"),
+                               alias.GetSerialNo() | kSubqueryRowsBit);
+  auto columns = select->GetSelectColumns();
+  Wrap(LogicalQueryDerivedGet::Make(arena_, rows, std::move(columns)));
+
+  JoinSubquery(std::move(left), DependentJoinType::MARK, select->IsCorrelated(), alias,
+               MakeInPredicates(x, select, rows));
+}
+
+parser::AliasType
+QueryToOperatorTransformer::AddSubqueryAlias(ManagedPointer<parser::SubqueryExpression> subquery) {
   const size_t id = subquery_aliases_.size() + 1;
-  // The top bit keeps it apart from the serials that the binder gives to tables
-  constexpr parser::alias_oid_t kSubqueryBit = parser::alias_oid_t(1) << 63;
-  const parser::AliasType alias(Identifier("subquery#" + std::to_string(id)), kSubqueryBit | id);
+  parser::AliasType alias(Identifier("subquery#" + std::to_string(id)), kSubqueryBit | id);
   subquery_aliases_.emplace(subquery.Get(), alias);
+  return alias;
+}
+
+void QueryToOperatorTransformer::JoinSubquery(std::unique_ptr<OperatorNode> left,
+                                              DependentJoinType type, bool is_correlated,
+                                              const parser::AliasType &alias,
+                                              std::vector<AnnotatedExpression> predicates) {
+  DB7_ASSERT(left != nullptr, "A subquery join needs a left side");
+  auto make_join = [&]() -> Operator {
+    if (is_correlated) {
+      return LogicalDependentJoin::Make(arena_, type, alias, std::move(predicates));
+    }
+    if (type == DependentJoinType::MARK) {
+      return LogicalMarkJoin::Make(arena_, alias, std::move(predicates));
+    }
+    return LogicalSingleJoin::Make(arena_, alias, std::move(predicates));
+  };
 
   std::vector<std::unique_ptr<AbstractOptimizerNode>> children;
-  children.push_back(std::move(output_expr_)); // left: the plan so far
-  select->Accept(ManagedPointer(this).CastManagedPointerTo<SqlNodeVisitor>());
-  children.push_back(std::move(output_expr_)); // right: the subquery
-
-  auto make_join = [&]() -> Operator {
-    if (select->IsCorrelated()) return LogicalDependentJoin::Make(arena_, type, alias);
-    if (type == DependentJoinType::MARK) return LogicalMarkJoin::Make(arena_, alias);
-    return LogicalSingleJoin::Make(arena_, alias);
-  };
+  children.push_back(std::move(left));
+  children.push_back(std::move(output_expr_));
   output_expr_ = std::make_unique<OperatorNode>(make_join(), std::move(children), arena_);
+}
+
+std::vector<AnnotatedExpression>
+QueryToOperatorTransformer::MakeInPredicates(ManagedPointer<parser::AbstractExpression> x,
+                                             ManagedPointer<parser::SelectStatement> select,
+                                             const parser::AliasType &rows) {
+  std::vector<ManagedPointer<parser::AbstractExpression>> fields{x};
+  if (x->GetExpressionType() == parser::ExpressionType::OPERATOR_ROW) fields = x->GetChildren();
+
+  std::vector<AnnotatedExpression> predicates;
+  for (size_t i = 0; i < fields.size(); i++) {
+    const auto column = select->GetSelectColumns()[i];
+    auto equal = MakeEqual(CopyWithSubqueries(fields[i]),
+                           std::make_unique<parser::ColumnValueExpression>(
+                               rows, Identifier(column->GetExpressionName()),
+                               column->GetReturnValueType(), parser::AliasType(),
+                               catalog::MakeTempOid(static_cast<catalog::col_oid_t>(i))));
+    ExtractPredicates(ManagedPointer(equal), &predicates);
+    parse_result_->AddExpression(std::move(equal)); // it has to live as long as the plan
+  }
+  return predicates;
+}
+
+std::unique_ptr<parser::AbstractExpression>
+QueryToOperatorTransformer::CopyWithSubqueries(ManagedPointer<parser::AbstractExpression> expr) {
+  auto copy = expr->Copy();
+  AddAliasesOfCopy(expr, ManagedPointer(copy));
+  return copy;
+}
+
+void QueryToOperatorTransformer::AddAliasesOfCopy(
+    ManagedPointer<parser::AbstractExpression> original,
+    ManagedPointer<parser::AbstractExpression> copy) {
+  if (const auto it = subquery_aliases_.find(original.Get()); it != subquery_aliases_.end()) {
+    const parser::AliasType alias = it->second;
+    subquery_aliases_.emplace(copy.Get(), alias);
+  }
+  for (size_t i = 0; i < original->GetChildrenSize(); i++) {
+    AddAliasesOfCopy(original->GetChild(i), copy->GetChild(i));
+  }
 }
 
 void QueryToOperatorTransformer::CollectPredicates(ManagedPointer<parser::AbstractExpression> expr,
@@ -335,7 +442,10 @@ void QueryToOperatorTransformer::GenerateTableAliasSet(
 bool QueryToOperatorTransformer::HasCorrelatedSubquery(
     ManagedPointer<parser::AbstractExpression> expr) {
   if (expr->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
-    return expr.CastManagedPointerTo<parser::SubqueryExpression>()->GetSubselect()->IsCorrelated();
+    const auto subquery = expr.CastManagedPointerTo<parser::SubqueryExpression>();
+    // The x of x IN (SELECT ...) can come from the left side of the join.
+    return subquery->GetKind() == parser::SubqueryKind::In ||
+           subquery->GetSubselect()->IsCorrelated();
   }
   const auto children = expr->GetChildren();
   return std::any_of(children.begin(), children.end(),

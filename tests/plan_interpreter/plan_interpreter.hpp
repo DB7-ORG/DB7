@@ -21,6 +21,7 @@
 #include "parser/expressions/case_expression.hpp"
 #include "parser/expressions/column_value_expression.hpp"
 #include "parser/expressions/constant_value_expression.hpp"
+#include "parser/expressions/subquery_expression.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -606,6 +607,13 @@ private:
     return nullptr;
   }
 
+  /** The SELECT of x IN (SELECT ...), and not one in a list: x IN ((SELECT ...), 5). */
+  static bool IsInSubquery(Expr expr) {
+    return expr->GetExpressionType() == Type::ROW_SUBQUERY &&
+           expr.CastManagedPointerTo<parser::SubqueryExpression>()->GetKind() ==
+               parser::SubqueryKind::In;
+  }
+
   Value SubqueryResult(Expr subquery, const Scope &scope) {
     const auto it = subquery_aliases_.find(subquery.Get());
     if (it == subquery_aliases_.end()) throw PlanError("a subquery has no join");
@@ -677,6 +685,7 @@ private:
       return Cast(arg(0), expr->GetChild(0)->GetReturnValueType(), expr->GetReturnValueType());
 
     case Type::COMPARE_IN: {
+      if (IsInSubquery(expr->GetChild(1))) return SubqueryResult(expr->GetChild(1), scope);
       const Value value = arg(0);
       Value result = false;
       for (size_t i = 1; i < expr->GetChildrenSize(); i++) {
@@ -818,7 +827,7 @@ private:
       for (char &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
       static const std::set<std::string> kTrue{"t",  "tr",  "tru", "true", "y",
                                                "ye", "yes", "on",  "1"};
-      static const std::set<std::string> kFalse{"f",  "fa", "fal", "fals", "false",
+      static const std::set<std::string> kFalse{"f", "fa", "fal", "fals", "false",
                                                 "n", "no", "of",  "off",  "0"};
       if (kTrue.count(lower) > 0) return true;
       if (kFalse.count(lower) > 0) return false;
@@ -927,8 +936,8 @@ private:
   Value AggregateValue(Expr expr, const Scope &scope) {
     const Type type = expr->GetExpressionType();
     const Scope &owner = AggregateScope(expr, scope);
-    const bool is_star = expr->GetChildrenSize() == 0 ||
-                         expr->GetChild(0)->GetExpressionType() == Type::STAR;
+    const bool is_star =
+        expr->GetChildrenSize() == 0 || expr->GetChild(0)->GetExpressionType() == Type::STAR;
 
     i64 count = 0;
     Value sum = kNull, best = kNull;
@@ -949,9 +958,8 @@ private:
         const int order = IsNull(best) ? 0 : Compare(value, best);
         if (IsNull(best) || (type == Type::AGGREGATE_MIN ? order < 0 : order > 0)) best = value;
       } else if (type != Type::AGGREGATE_COUNT) {
-        sum = IsNull(sum)
-                  ? value
-                  : Arithmetic(Type::OPERATOR_PLUS, sum, value, SqlType(SqlTypeId::BigInt));
+        sum = IsNull(sum) ? value
+                          : Arithmetic(Type::OPERATOR_PLUS, sum, value, SqlType(SqlTypeId::BigInt));
       }
     }
 

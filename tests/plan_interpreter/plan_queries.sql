@@ -299,3 +299,25 @@ SELECT u.id, d.a, d.b FROM users u LEFT JOIN (SELECT o.user_id AS a, c.id AS b F
 SELECT u.id, o.id FROM users u LEFT JOIN orders o ON EXISTS (SELECT 1 FROM no_rows n WHERE n.id = u.id AND n.x = o.id)
 SELECT u.id FROM users u WHERE EXISTS (SELECT 1 FROM orders o LEFT JOIN customer c ON c.id = o.user_id AND EXISTS (SELECT 1 WHERE c.age = u.age) WHERE c.id IS NOT NULL)
 SELECT u.id, count(o.id) FROM users u LEFT JOIN orders o ON o.user_id = u.id AND EXISTS (SELECT 1 WHERE o.total > u.age) GROUP BY u.id
+
+-- IN (SELECT ...)
+SELECT id FROM users WHERE id IN ((SELECT min(user_id) FROM orders), 5)
+SELECT id FROM users WHERE (id, age) IN (SELECT user_id, total FROM orders)
+SELECT id, (id, age) NOT IN (SELECT user_id, total FROM orders) FROM users
+SELECT id, id IN (SELECT id::bigint FROM orders) FROM users
+SELECT id, id::bigint IN (SELECT user_id FROM orders) FROM users
+SELECT id FROM users WHERE '2' IN (SELECT user_id FROM orders)
+SELECT id, NULL IN (SELECT user_id FROM orders), NULL IN (SELECT x FROM no_rows) FROM users
+SELECT id FROM users WHERE id + 1 IN (SELECT user_id FROM orders) OR age IS NULL
+SELECT id FROM users WHERE (SELECT max(id) FROM users) IN (SELECT id FROM orders)
+SELECT id FROM users u WHERE (SELECT max(o.id) FROM orders o WHERE o.user_id = u.id) IN (SELECT id FROM orders)
+SELECT id FROM users u WHERE ((SELECT max(o.id) FROM orders o WHERE o.user_id = u.id) + 1, u.id) IN (SELECT id + 1, user_id FROM orders)
+SELECT id FROM users WHERE (id IN (SELECT user_id FROM orders)) IN (SELECT id > 1 FROM users)
+SELECT id FROM users WHERE id IN (SELECT user_id FROM orders WHERE id IN (SELECT max(id) FROM orders GROUP BY user_id))
+SELECT id FROM users WHERE id IN (SELECT DISTINCT user_id FROM orders)
+SELECT id FROM users WHERE id IN (SELECT user_id FROM orders ORDER BY id LIMIT 1)
+SELECT age, count(*) FROM users GROUP BY age HAVING max(id) IN (SELECT user_id FROM orders)
+SELECT id FROM users ORDER BY id IN (SELECT user_id FROM orders), id
+SELECT u.id, o.id FROM users u JOIN orders o ON o.user_id = u.id AND u.id IN (SELECT id FROM orders)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND u.id IN (SELECT id FROM customer WHERE id > 1)
+SELECT u.id, o.id FROM users u RIGHT JOIN orders o ON o.user_id = u.id AND o.id IN (SELECT id FROM customer WHERE id > 1)

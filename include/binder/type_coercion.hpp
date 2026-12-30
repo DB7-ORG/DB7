@@ -5,6 +5,7 @@
 #include "shared/types/sql_type_defs.hpp"
 
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace db7::parser {
@@ -51,8 +52,14 @@ public:
    */
   static void CoerceToBoolean(Expr expr, const char *where, BinderSherpa &sherpa);
 
-  /** Checks the number of columns and their types in x IN (SELECT ...). */
-  static void CoerceInSubquery(Expr lhs, ManagedPointer<parser::SubqueryExpression> subquery,
+  /**
+   * For x IN (SELECT ...): checks the number of columns and their types, and gives x the type that
+   * it has in common with its column. The columns keep theirs, so x = column can still need a cast
+   * of the column to the type of x.
+   * @param fields x, or the a and b of (a, b) IN (SELECT ...)
+   */
+  static void CoerceInSubquery(std::span<std::unique_ptr<parser::AbstractExpression>> fields,
+                               ManagedPointer<parser::SubqueryExpression> subquery,
                                BinderSherpa &sherpa);
 };
 
