@@ -765,9 +765,7 @@ void CreateTable(Identifier table, std::string sql, binder::BindNodeVisitor &vis
 
 int main() {
   std::string sql = R"(
-                      SELECT u.id
-                      FROM users u
-                      WHERE (SELECT u1.id FROM users u1 LIMIT 1) = (SELECT u2.id FROM orders u2 LIMIT 1)
+                     SELECT u.active, max((SELECT max(total) FROM orders o WHERE o.user_id = u.id)) FROM users u GROUP BY u.active, EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)
                     )";
   storage::StorageManager storage(".data");
 
@@ -790,9 +788,9 @@ int main() {
   auto schema_name = Identifier(DEFAULT_SCHEMA);
   catalog.CreateSchema(*context, schema_name);
 
-  CreateTable("users", "CREATE TABLE users (id INT, name INT)", visitor);
-  CreateTable("orders", "CREATE TABLE orders (id INT, user_id INT, total INT)", visitor);
-  CreateTable("customer", "CREATE TABLE customer (id INT, age INT)", visitor);
+  CreateTable("users", "CREATE TABLE users (id int, name text, age int, active boolean)", visitor);
+  CreateTable("orders", "CREATE TABLE orders (id int, user_id int, total int, note text)", visitor);
+  CreateTable("customer", "CREATE TABLE customer (id int, age int)", visitor);
 
   // parser
   auto result = parser::PostgresParser::BuildParseTree(sql);

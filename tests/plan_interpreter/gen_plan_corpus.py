@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Asks Postgres for the answers that plan_test.cpp expects.
 
-Reads plan_tables.sql, plan_queries.sql and the valid queries of binder_corpus.inc, and writes
-plan_corpus.inc. Run it after changing one of them:
+Reads plan_tables.sql, plan_queries.sql, the files made by gen_plan_queries.py and the valid queries
+of binder_corpus.inc, and writes plan_corpus.inc. Run it after changing one of them:
 
     python3 tests/plan_interpreter/gen_plan_corpus.py
 
@@ -22,18 +22,20 @@ NO_ANSWER = "FULL JOIN is only supported with"
 
 
 def read_queries():
+    """Returns (test name, query) pairs."""
     queries = []
-    for line in (HERE / "plan_queries.sql").read_text().splitlines():
-        line = line.strip().rstrip(";")
-        if line and not line.startswith("--"):
-            queries.append(line)
-    own = len(queries)
+    for file, prefix in (("plan_queries.sql", "p{:03}"), ("plan_generated.sql", "g{:05}"),
+                         ("plan_random.sql", "r{:05}")):
+        path = HERE / file
+        if not path.exists():
+            continue
+        lines = [line.strip().rstrip(";") for line in path.read_text().splitlines()]
+        lines = [line for line in lines if line and not line.startswith("--")]
+        queries += [(prefix.format(i + 1), line) for i, line in enumerate(lines)]
     case = re.compile(r'\{"q\d+", ("(?:[^"\\]|\\.)*"), (nullptr|")')
-    for line in (HERE.parent / "binder_corpus.inc").read_text().splitlines():
-        match = case.match(line)
-        if match and match[2] != "nullptr":
-            queries.append(ast.literal_eval(match[1]))
-    return queries, own
+    corpus = [case.match(line) for line in (HERE.parent / "binder_corpus.inc").read_text().splitlines()]
+    corpus = [ast.literal_eval(match[1]) for match in corpus if match and match[2] != "nullptr"]
+    return queries + [(f"corpus{i + 1:04}", query) for i, query in enumerate(corpus)]
 
 
 def copy(query):
@@ -55,6 +57,7 @@ def run(tables_sql, table_names, queries, row_order=None, setting=None):
         "BEGIN;",
         "CREATE SCHEMA main;",
         "SET LOCAL search_path = main;",
+        "SET LOCAL jit = off;",  # compiling thousands of small queries takes much longer than running them
         tables_sql,
     ]
     if setting:
@@ -120,7 +123,8 @@ def c_string(text):
 def main():
     tables_sql = (HERE / "plan_tables.sql").read_text()
     table_names = re.findall(r"CREATE TABLE (\w+)", tables_sql)
-    queries, own = read_queries()
+    names, queries = zip(*read_queries())
+    queries = list(queries)
     columns, answers = run(tables_sql, table_names, queries)
     others = [run(tables_sql, table_names, queries, row_order, setting)[1]
               for row_order, setting in (("ctid DESC", "enable_hashagg = off"),
@@ -144,10 +148,9 @@ def main():
             "// {name, sql, nullptr, 0, false, error message}"]
     counts = {"rows": 0, "error": 0, "left out": 0, "with any order": 0, "in order": 0}
     first = len(table_names)
-    for i, sql in enumerate(queries):
+    for i, (name, sql) in enumerate(zip(names, queries)):
         error, rows = answers[first + i]
         other_answers = [other[first + i] for other in others]
-        name = f"p{i + 1:03}" if i < own else f"corpus{i - own + 1:04}"
         if error and NO_ANSWER in error:
             counts["left out"] += 1
         elif any(bool(error) != bool(other_error) or
@@ -155,7 +158,7 @@ def main():
                  for other_error, other_rows in other_answers):
             # like LIMIT without ORDER BY: more than one answer is right
             counts["with any order"] += 1
-            if i < own:
+            if not name.startswith("corpus"):
                 print(f"left out, the answer depends on the order of the rows: {sql}")
         elif error:
             counts["error"] += 1
