@@ -337,3 +337,16 @@ SELECT (SELECT max(c.age + (SELECT count(*) FROM orders o WHERE o.user_id = u.id
 SELECT max((SELECT total FROM orders o WHERE o.user_id = u.id)) FROM users u
 SELECT sum((SELECT max(total) FROM orders o WHERE o.user_id = u.id)) + (SELECT count(*) FROM orders) FROM users u
 SELECT u.id, count(o.id) FROM users u LEFT JOIN orders o ON o.user_id = u.id GROUP BY u.id HAVING max((SELECT c.age FROM customer c WHERE c.id = o.id)) IS NULL
+
+-- subqueries in GROUP BY
+SELECT count(*) FROM users u GROUP BY (SELECT count(*) FROM orders o WHERE o.user_id = u.id)
+SELECT count(*), sum(u.age) FROM users u GROUP BY (SELECT max(total) FROM orders o WHERE o.user_id = u.id) + 1
+SELECT count(*) FROM users GROUP BY (SELECT max(total) FROM orders)
+SELECT count(*) FROM users u GROUP BY EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)
+SELECT count(*) FROM users GROUP BY id IN (SELECT user_id FROM orders)
+SELECT u.active, count(*) FROM users u GROUP BY u.active, (SELECT count(*) FROM orders o WHERE o.user_id = u.id)
+SELECT u.active, max((SELECT max(total) FROM orders o WHERE o.user_id = u.id)) FROM users u GROUP BY u.active, EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)
+SELECT count(*) FROM users u GROUP BY (SELECT count(*) FROM orders o WHERE o.user_id = u.id) HAVING count(*) > 1
+SELECT count(*), (SELECT max(id) FROM orders) FROM users u GROUP BY (SELECT count(*) FROM orders o WHERE o.user_id = u.id) ORDER BY 1
+SELECT count(*) FROM no_rows GROUP BY (SELECT max(total) FROM orders)
+SELECT count(*) FROM users u GROUP BY (SELECT total FROM orders o WHERE o.user_id = u.id)

@@ -163,9 +163,7 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
     std::vector<ManagedPointer<parser::AbstractExpression>> columns; // empty = one big group
     if (group_by != nullptr) {
       for (const auto &col : group_by->GetColumns()) {
-        if (col->HasSubquery()) {
-          throw OPTIMIZER_EXCEPTION("Subqueries in GROUP BY not supported");
-        }
+        AddSubqueryJoins(col); // before grouping, because the groups are made from its result
         columns.emplace_back(col);
       }
     }
