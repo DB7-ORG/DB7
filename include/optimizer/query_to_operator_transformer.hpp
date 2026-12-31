@@ -71,6 +71,9 @@ private:
   // Whether a subquery in this part of FROM uses columns of the tables next to it (LATERAL).
   bool IsLateral(ManagedPointer<parser::TableRef> table);
 
+  // Adds a join only for the subqueries inside aggregate functions, like sum((SELECT ...)).
+  void AddJoinsInAggregates(ManagedPointer<parser::AbstractExpression> expr);
+
   // Adds a join for every subquery in expr.
   void AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr);
 

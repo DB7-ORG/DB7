@@ -321,3 +321,19 @@ SELECT id FROM users ORDER BY id IN (SELECT user_id FROM orders), id
 SELECT u.id, o.id FROM users u JOIN orders o ON o.user_id = u.id AND u.id IN (SELECT id FROM orders)
 SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND u.id IN (SELECT id FROM customer WHERE id > 1)
 SELECT u.id, o.id FROM users u RIGHT JOIN orders o ON o.user_id = u.id AND o.id IN (SELECT id FROM customer WHERE id > 1)
+
+-- subqueries inside aggregates
+SELECT count((SELECT max(total) FROM orders WHERE total > 100)), count(*) FROM users
+SELECT u.active, max((SELECT count(*) FROM orders o WHERE o.user_id = u.id)) FROM users u GROUP BY u.active
+SELECT u.active FROM users u GROUP BY u.active HAVING sum((SELECT count(*) FROM orders o WHERE o.user_id = u.id)) > 2
+SELECT u.active FROM users u GROUP BY u.active ORDER BY sum((SELECT count(*) FROM orders o WHERE o.user_id = u.id)), u.active
+SELECT sum((SELECT count(*) FROM orders o WHERE o.user_id = u.id) + u.age) FROM users u
+SELECT count(DISTINCT (SELECT count(*) FROM orders o WHERE o.user_id = u.id)) FROM users u
+SELECT sum((SELECT max(total) FROM orders)) FROM no_rows
+SELECT count(NULLIF(EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id), false)) FROM users u
+SELECT count(NULLIF(u.id IN (SELECT user_id FROM orders), false)) FROM users u
+SELECT sum((SELECT sum((SELECT c.age FROM customer c WHERE c.id = o.user_id)) FROM orders o WHERE o.user_id = u.id)) FROM users u
+SELECT (SELECT max(c.age + (SELECT count(*) FROM orders o WHERE o.user_id = u.id)) FROM customer c) FROM users u
+SELECT max((SELECT total FROM orders o WHERE o.user_id = u.id)) FROM users u
+SELECT sum((SELECT max(total) FROM orders o WHERE o.user_id = u.id)) + (SELECT count(*) FROM orders) FROM users u
+SELECT u.id, count(o.id) FROM users u LEFT JOIN orders o ON o.user_id = u.id GROUP BY u.id HAVING max((SELECT c.age FROM customer c WHERE c.id = o.id)) IS NULL

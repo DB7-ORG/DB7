@@ -170,6 +170,17 @@ void QueryToOperatorTransformer::Visit(ManagedPointer<parser::SelectStatement> n
       }
     }
 
+    // sum((SELECT ...)) needs the subquery's result for every row, so join it before grouping
+    for (const auto &col : node->GetSelectColumns()) AddJoinsInAggregates(col);
+    if (group_by != nullptr && group_by->GetHaving() != nullptr) {
+      AddJoinsInAggregates(group_by->GetHaving());
+    }
+    if (node->GetSelectOrderBy() != nullptr) {
+      for (const auto &expr : node->GetSelectOrderBy()->GetOrderByExpressions()) {
+        AddJoinsInAggregates(expr);
+      }
+    }
+
     Wrap(LogicalAggregateAndGroupBy::Make(arena_, std::move(columns)));
 
     if (group_by != nullptr && group_by->GetHaving() != nullptr) {
@@ -268,12 +279,21 @@ void QueryToOperatorTransformer::SplitPredicates(
   }
 }
 
+void QueryToOperatorTransformer::AddJoinsInAggregates(
+    ManagedPointer<parser::AbstractExpression> expr) {
+  if (!expr->HasSubquery()) return;
+  const bool is_aggregate =
+      parser::ExpressionUtil::IsAggregateExpression(expr->GetExpressionType());
+  for (const auto &child : expr->GetChildren()) {
+    is_aggregate ? AddSubqueryJoins(child) : AddJoinsInAggregates(child);
+  }
+}
+
 void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::AbstractExpression> expr) {
   if (!expr->HasSubquery()) return;
 
-  if (parser::ExpressionUtil::IsAggregateExpression(expr->GetExpressionType())) {
-    throw OPTIMIZER_EXCEPTION("Subqueries inside aggregate functions are not supported");
-  }
+  // AddJoinsInAggregates already did these
+  if (parser::ExpressionUtil::IsAggregateExpression(expr->GetExpressionType())) return;
 
   switch (expr->GetExpressionType()) {
   case parser::ExpressionType::OPERATOR_EXISTS:
