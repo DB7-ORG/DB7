@@ -148,21 +148,14 @@ private:
     return out;
   }
 
-  // Calls fn(child, level) for everything directly inside expr, including CASE and subqueries,
-  // which don't keep their parts in GetChildren().
+  // Calls fn(child, level) for everything directly inside expr, including subqueries, which don't
+  // keep their parts in GetChildren().
   template <typename F>
   static void ForEachChild(const Expr expr, const int level, const F &fn) {
     for (const auto &child : expr->GetChildren()) {
       if (child != nullptr) fn(child, level);
     }
-    if (expr->GetExpressionType() == parser::ExpressionType::OPERATOR_CASE_EXPR) {
-      const auto case_expr = expr.CastManagedPointerTo<parser::CaseExpression>();
-      for (size_t i = 0; i < case_expr->GetWhenClauseSize(); i++) {
-        fn(case_expr->GetWhenClauseCondition(i), level);
-        fn(case_expr->GetWhenClauseResult(i), level);
-      }
-      if (case_expr->GetDefaultClause() != nullptr) fn(case_expr->GetDefaultClause(), level);
-    } else if (expr->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
+    if (expr->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
       ForEachExpression(expr.CastManagedPointerTo<parser::SubqueryExpression>()->GetSubselect(),
                         level + 1, fn);
     }

@@ -302,8 +302,6 @@ void QueryToOperatorTransformer::AddSubqueryJoins(ManagedPointer<parser::Abstrac
     AddSubqueryJoin(expr.CastManagedPointerTo<parser::SubqueryExpression>(),
                     DependentJoinType::SINGLE);
     return;
-  case parser::ExpressionType::OPERATOR_CASE_EXPR:
-    throw OPTIMIZER_EXCEPTION("Subqueries inside CASE are not supported");
   case parser::ExpressionType::COMPARE_IN: {
     if (expr->GetChild(1)->GetExpressionType() != parser::ExpressionType::ROW_SUBQUERY) break;
     const auto subquery = expr->GetChild(1).CastManagedPointerTo<parser::SubqueryExpression>();

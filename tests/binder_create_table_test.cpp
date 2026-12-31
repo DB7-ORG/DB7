@@ -247,6 +247,10 @@ const CreateTableCase kDefaultCases[] = {
      "cannot use column reference in DEFAULT expression"},
     {"Subquery", "CREATE TABLE t (a INT DEFAULT (SELECT 1))", false,
      "cannot use subquery in DEFAULT expression"},
+    {"DefaultSubqueryInCase", "CREATE TABLE t (a int DEFAULT CASE WHEN true THEN (SELECT 1) END)",
+     false, "cannot use subquery in DEFAULT expression"},
+    {"DefaultAggregateInCase", "CREATE TABLE t (a int DEFAULT CASE WHEN count(*) > 1 THEN 1 END)",
+     false, "aggregate functions are not allowed in DEFAULT expressions"},
     {"Aggregate", "CREATE TABLE t (a INT DEFAULT count(*))", false,
      "aggregate functions are not allowed in DEFAULT expressions"},
 
@@ -301,6 +305,10 @@ const CreateTableCase kCheckCases[] = {
     // only the row being written may be read
     {"Subquery", "CREATE TABLE t (a INT CHECK (a IN (SELECT id FROM users)))", false,
      "cannot use subquery in check constraint"},
+    {"CheckSubqueryInCase", "CREATE TABLE t (a int CHECK (CASE WHEN a > 1 THEN (SELECT true) END))",
+     false, "cannot use subquery in check constraint"},
+    {"CheckAggregateInCase", "CREATE TABLE t (a int CHECK (CASE WHEN sum(a) > 1 THEN true END))",
+     false, "aggregate functions are not allowed in check constraints"},
     {"Aggregate", "CREATE TABLE t (a INT CHECK (count(a) > 0))", false,
      "aggregate functions are not allowed in check constraints"},
 };

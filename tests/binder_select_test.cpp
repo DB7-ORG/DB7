@@ -2272,14 +2272,7 @@ void CollectColumns(const Expr expr, std::string *out) {
     *out += Shape(expr) + "@" + std::to_string(static_cast<int>(expr->GetDepth()));
   }
   for (const auto &child : expr->GetChildren()) CollectColumns(child, out);
-  if (expr->GetExpressionType() == parser::ExpressionType::OPERATOR_CASE_EXPR) {
-    const auto case_expr = expr.CastManagedPointerTo<parser::CaseExpression>();
-    for (size_t i = 0; i < case_expr->GetWhenClauseSize(); i++) {
-      CollectColumns(case_expr->GetWhenClauseCondition(i), out);
-      CollectColumns(case_expr->GetWhenClauseResult(i), out);
-    }
-    CollectColumns(case_expr->GetDefaultClause(), out);
-  } else if (expr->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
+  if (expr->GetExpressionType() == parser::ExpressionType::ROW_SUBQUERY) {
     CollectColumns(expr.CastManagedPointerTo<parser::SubqueryExpression>()->GetSubselect(), out);
   }
 }

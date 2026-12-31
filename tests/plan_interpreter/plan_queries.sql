@@ -350,3 +350,23 @@ SELECT count(*) FROM users u GROUP BY (SELECT count(*) FROM orders o WHERE o.use
 SELECT count(*), (SELECT max(id) FROM orders) FROM users u GROUP BY (SELECT count(*) FROM orders o WHERE o.user_id = u.id) ORDER BY 1
 SELECT count(*) FROM no_rows GROUP BY (SELECT max(total) FROM orders)
 SELECT count(*) FROM users u GROUP BY (SELECT total FROM orders o WHERE o.user_id = u.id)
+
+-- subqueries in CASE
+SELECT id, CASE WHEN active THEN (SELECT count(*) FROM orders o WHERE o.user_id = u.id) ELSE -1 END FROM users u
+SELECT id, CASE WHEN active THEN 1 ELSE (SELECT max(total) FROM orders) END FROM users
+SELECT id, CASE WHEN EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id) THEN 'yes' ELSE 'no' END FROM users u
+SELECT id, CASE WHEN id IN (SELECT user_id FROM orders) THEN name END FROM users
+SELECT id, CASE WHEN id = 1 THEN 0 ELSE (SELECT o.total FROM orders o WHERE o.user_id = u.id AND u.id <> 5) END FROM users u
+SELECT id, CASE WHEN id > 0 THEN (SELECT o.total FROM orders o WHERE o.user_id = u.id) END FROM users u
+SELECT id FROM users u WHERE CASE WHEN active THEN (SELECT count(*) FROM orders o WHERE o.user_id = u.id) ELSE 1 END > 1
+SELECT id, CASE WHEN active THEN CASE WHEN age > 30 THEN (SELECT min(total) FROM orders) ELSE 7 END END FROM users
+SELECT sum(CASE WHEN active THEN (SELECT count(*) FROM orders o WHERE o.user_id = u.id) ELSE 0 END) FROM users u
+SELECT CASE WHEN count(*) > 5 THEN sum((SELECT count(*) FROM orders o WHERE o.user_id = u.id)) END FROM users u
+SELECT count(*) FROM users u GROUP BY CASE WHEN active THEN (SELECT count(*) FROM orders o WHERE o.user_id = u.id) END
+SELECT id FROM users u ORDER BY CASE WHEN active THEN (SELECT count(*) FROM orders o WHERE o.user_id = u.id) END, id
+SELECT id FROM users u WHERE CASE WHEN active THEN (SELECT max(id) FROM orders o WHERE o.user_id = u.id) END IN (SELECT id FROM orders)
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND CASE WHEN u.active THEN EXISTS (SELECT 1 FROM customer c WHERE c.id = u.id) ELSE true END
+-- CASE without subqueries, inside aggregates
+SELECT sum(CASE WHEN active THEN 1 ELSE 0 END) FROM users
+SELECT sum(COALESCE(age, 0)), count(NULLIF(age, 30)) FROM users
+SELECT name, max(age + 1) + 1 FROM users GROUP BY name
