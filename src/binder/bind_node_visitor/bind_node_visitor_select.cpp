@@ -75,22 +75,22 @@ void BindNodeVisitor::BindSelectList(ManagedPointer<parser::SelectStatement> nod
 }
 
 void BindNodeVisitor::BindOrderBy(ManagedPointer<parser::SelectStatement> node) {
-  const auto &items = node->GetSelectColumns();
-  for (auto &expr : node->GetSelectOrderBy()->GetOrderByExpressions()) {
-    if (const Expr item = FindSelectItem(expr, items); item != nullptr) {
-      expr = item; // already bound, and it must not be bound twice
+  const auto &select_exprs = node->GetSelectColumns();
+  for (auto &order_expr : node->GetSelectOrderBy()->GetOrderByExpressions()) {
+    if (const Expr item = FindSelectItem(order_expr, select_exprs); item != nullptr) {
+      order_expr = item; // already bound, and it must not be bound twice
       continue;
     }
-    BindClause(expr, kOrderBy);
+    BindClause(order_expr, kOrderBy);
 
-    // DISTINCT leaves only the select items to sort by.
+    // DISTINCT leaves only the select select_exprs to sort by.
     if (!node->IsSelectDistinct()) continue;
-    const Expr item = FindEqualSelectItem(expr, items);
+    const Expr item = FindEqualSelectItem(order_expr, select_exprs);
     if (item == nullptr) {
       throw BINDER_EXCEPTION("for SELECT DISTINCT, ORDER BY expressions must appear in select list",
                              ErrorCode::ERRCODE_INVALID_COLUMN_REFERENCE);
     }
-    expr = item;
+    order_expr = item;
   }
 }
 
