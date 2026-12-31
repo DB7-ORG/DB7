@@ -48478,22 +48478,32 @@ SELECT u.id FROM users u WHERE u.id IN ((SELECT id FROM orders LIMIT 0), 1)
 SELECT u.id FROM users u WHERE u.id IN ((SELECT DISTINCT 1 FROM users), 1)
 SELECT u.id FROM users u WHERE u.id IN ((SELECT 1 FROM users HAVING true), 1)
 SELECT u.id FROM users u WHERE u.id IN ((SELECT total FROM orders WHERE false), 1)
+
+-- no outer rows, so no error
+SELECT u.id, (SELECT total FROM orders) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT total FROM orders WHERE total > 15) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT o.total FROM orders o WHERE o.user_id = u.id) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT o.id FROM orders o WHERE o.total >= u.age) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT u.id, (SELECT count(*) FROM orders GROUP BY user_id) FROM (SELECT id, x AS age FROM no_rows) u
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT total FROM orders) > 1
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT total FROM orders WHERE total > 15) > 1
+SELECT u.id, (SELECT DISTINCT total FROM orders) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT u.id FROM customer) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT id FROM orders LIMIT 2) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT 1 FROM users) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT o.total FROM orders o WHERE o.user_id = u.id) > 1
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT count(*) FROM orders GROUP BY user_id) > 1
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT DISTINCT total FROM orders) > 1
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT id FROM orders LIMIT 2) > 1
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT 1 FROM users) > 1
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT total FROM orders) IS NULL
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT total FROM orders WHERE total > 15) IS NULL
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT count(*) FROM orders GROUP BY user_id) IS NULL
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT DISTINCT total FROM orders) IS NULL
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT o.id FROM orders o WHERE o.total >= u.age) > 1
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT u.id FROM customer) > 1
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT o.total FROM orders o WHERE o.user_id = u.id) IS NULL
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT o.id FROM orders o WHERE o.total >= u.age) IS NULL
 SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT u.id FROM customer) IS NULL
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT id FROM orders LIMIT 2) IS NULL
-SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE (SELECT 1 FROM users) IS NULL
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT total FROM orders), u.id
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT total FROM orders WHERE total > 15), u.id
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT o.total FROM orders o WHERE o.user_id = u.id), u.id
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT o.id FROM orders o WHERE o.total >= u.age), u.id
 SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT count(*) FROM orders GROUP BY user_id), u.id
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT DISTINCT total FROM orders), u.id
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT u.id FROM customer), u.id
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT id FROM orders LIMIT 2), u.id
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u ORDER BY (SELECT 1 FROM users), u.id
 SELECT sum((SELECT total FROM orders)) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT sum((SELECT total FROM orders WHERE total > 15)) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT sum((SELECT o.total FROM orders o WHERE o.user_id = u.id)) FROM (SELECT id, x AS age FROM no_rows) u
@@ -48504,15 +48514,55 @@ SELECT sum((SELECT u.id FROM customer)) FROM (SELECT id, x AS age FROM no_rows) 
 SELECT sum((SELECT id FROM orders LIMIT 2)) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT sum((SELECT 1 FROM users)) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT total FROM orders)
+SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT total FROM orders WHERE total > 15)
+SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT o.total FROM orders o WHERE o.user_id = u.id)
+SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT o.id FROM orders o WHERE o.total >= u.age)
+SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT count(*) FROM orders GROUP BY user_id)
 SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT DISTINCT total FROM orders)
+SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT u.id FROM customer)
+SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT id FROM orders LIMIT 2)
+SELECT count(*) FROM (SELECT id, x AS age FROM no_rows) u GROUP BY (SELECT 1 FROM users)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT total FROM orders)
 SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT total FROM orders WHERE total > 15)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT o.total FROM orders o WHERE o.user_id = u.id)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT o.id FROM orders o WHERE o.total >= u.age)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT count(*) FROM orders GROUP BY user_id)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT DISTINCT total FROM orders)
 SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT u.id FROM customer)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT id FROM orders LIMIT 2)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u JOIN customer c ON c.id = (SELECT 1 FROM users)
+SELECT d.x FROM (SELECT (SELECT total FROM orders) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
+SELECT d.x FROM (SELECT (SELECT total FROM orders WHERE total > 15) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
 SELECT d.x FROM (SELECT (SELECT o.total FROM orders o WHERE o.user_id = u.id) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
+SELECT d.x FROM (SELECT (SELECT o.id FROM orders o WHERE o.total >= u.age) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
+SELECT d.x FROM (SELECT (SELECT count(*) FROM orders GROUP BY user_id) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
+SELECT d.x FROM (SELECT (SELECT DISTINCT total FROM orders) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
+SELECT d.x FROM (SELECT (SELECT u.id FROM customer) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
 SELECT d.x FROM (SELECT (SELECT id FROM orders LIMIT 2) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
+SELECT d.x FROM (SELECT (SELECT 1 FROM users) AS x FROM (SELECT id, x AS age FROM no_rows) u) d
+SELECT u.id, (SELECT total FROM orders) + (SELECT total FROM orders) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT total FROM orders WHERE total > 15) + (SELECT total FROM orders WHERE total > 15) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT o.total FROM orders o WHERE o.user_id = u.id) + (SELECT o.total FROM orders o WHERE o.user_id = u.id) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT u.id, (SELECT o.id FROM orders o WHERE o.total >= u.age) + (SELECT o.id FROM orders o WHERE o.total >= u.age) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT count(*) FROM orders GROUP BY user_id) + (SELECT count(*) FROM orders GROUP BY user_id) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT DISTINCT total FROM orders) + (SELECT DISTINCT total FROM orders) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT u.id FROM customer) + (SELECT u.id FROM customer) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT id FROM orders LIMIT 2) + (SELECT id FROM orders LIMIT 2) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT u.id, (SELECT 1 FROM users) + (SELECT 1 FROM users) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT max((SELECT total FROM orders)) FROM customer) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT max((SELECT total FROM orders WHERE total > 15)) FROM customer) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT max((SELECT count(*) FROM orders GROUP BY user_id)) FROM customer) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT max((SELECT DISTINCT total FROM orders)) FROM customer) FROM (SELECT id, x AS age FROM no_rows) u
 SELECT u.id, (SELECT max((SELECT id FROM orders LIMIT 2)) FROM customer) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id, (SELECT max((SELECT 1 FROM users)) FROM customer) FROM (SELECT id, x AS age FROM no_rows) u
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT total FROM orders), 1)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT total FROM orders WHERE total > 15), 1)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT o.total FROM orders o WHERE o.user_id = u.id), 1)
 SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT o.id FROM orders o WHERE o.total >= u.age), 1)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT count(*) FROM orders GROUP BY user_id), 1)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT DISTINCT total FROM orders), 1)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT u.id FROM customer), 1)
+SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT id FROM orders LIMIT 2), 1)
 SELECT u.id FROM (SELECT id, x AS age FROM no_rows) u WHERE u.id IN ((SELECT 1 FROM users), 1)
 
 -- maybe new: joins in brackets

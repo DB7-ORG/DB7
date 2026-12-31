@@ -962,6 +962,12 @@ const SelectCase kOrderByCases[] = {
      "non-integer constant in ORDER BY"},
     {"PositionIsText", "SELECT id FROM users ORDER BY 'id'", false,
      "non-integer constant in ORDER BY"},
+    {"AmbiguousAlias", "SELECT id AS x, age AS x FROM users ORDER BY x", false, "is ambiguous"},
+    {"AmbiguousName", "SELECT u.id, o.id FROM users u, orders o ORDER BY id", false,
+     "is ambiguous"},
+    {"AmbiguousFunction", "SELECT count(id), count(age) FROM users ORDER BY count", false,
+     "is ambiguous"},
+    {"SameColumnTwice", "SELECT id, id FROM users ORDER BY id", true},
     // a position is never ambiguous
     {"PositionOfDuplicateName", "SELECT id AS x, age AS x FROM users ORDER BY 2", true},
     // ORDER BY 1 means the select item itself. Binding that a second time reads the 5 (which
@@ -1094,6 +1100,17 @@ const SelectCase kFromSubqueryCases[] = {
     {"DuplicateColumnNotUsed",
      "SELECT r.total FROM (SELECT u.id, o.id, o.total FROM users u, orders o) r", true},
 
+    // columns without AS have a name too
+    {"NamedAfterFunction", "SELECT r.count FROM (SELECT count(*) FROM users) r", true},
+    {"NamedAfterFunctionUnqualified", "SELECT max + 1 FROM (SELECT max(age) FROM users) r", true},
+    {"CastKeepsColumnName", "SELECT r.id FROM (SELECT id::text FROM users) r", true},
+    {"NoRealName", "SELECT r.\"?column?\" FROM (SELECT age + 1 FROM users) r", true},
+    {"SameFunctionTwiceNotUsed", "SELECT * FROM (SELECT count(id), count(age) FROM users) r", true},
+
+    {"SameFunctionTwice", "SELECT r.count FROM (SELECT count(id), count(age) FROM users) r", false,
+     "Ambiguous"},
+    {"AliasReplacesFunctionName", "SELECT r.count FROM (SELECT count(*) AS n FROM users) r", false,
+     "Cannot find column"},
     {"NoAlias", "SELECT nope FROM (SELECT id FROM users)", false, ""},
     {"ColumnNotInSubquery", "SELECT r.age FROM (SELECT id FROM users) r", false, ""},
     {"UnqualifiedColumnNotInSubquery", "SELECT age FROM (SELECT id FROM users) r", false,
@@ -1711,18 +1728,12 @@ const SelectCase kGapCases[] = {
     {"GroupByColumnWinsOverAlias", "SELECT age AS name FROM users GROUP BY name", false,
      "must appear in the GROUP BY clause"},
 
-    {"OrderByAmbiguousAlias", "SELECT id AS x, age AS x FROM users ORDER BY x", false, ""},
-    {"OrderByAmbiguousName", "SELECT u.id, o.id FROM users u, orders o ORDER BY id", false, ""},
     // a quoted constant takes the type of the subquery's column
     {"InQuotedInt", "SELECT id FROM users WHERE '5' IN (SELECT total FROM orders)", true},
     {"RowQuotedInt", "SELECT id FROM users WHERE (id, '5') IN (SELECT user_id, total FROM orders)",
      true},
 
     {"UnaryPlusText", "SELECT +name FROM users", false, ""},
-    // columns without an alias are named after the function
-    {"DerivedColumnNamedAfterFunction", "SELECT r.count FROM (SELECT count(*) FROM users) r", true},
-    // a cast keeps the name of its column
-    {"CastKeepsColumnName", "SELECT r.id FROM (SELECT id::text FROM users) r", true},
 
     // * of a table of the outer query
     {"OuterStarInSubquery", "SELECT id FROM users u WHERE EXISTS (SELECT u.* FROM orders)", true},
@@ -2617,6 +2628,7 @@ const TextCase kSortCases[] = {
     {"AliasOfNegatedColumn", "SELECT -age AS age FROM users ORDER BY age", "(neg age)"},
     // ...but not when it's qualified or inside an expression
     {"QualifiedIsTheColumn", "SELECT name AS age FROM users ORDER BY users.age", "age"},
+    {"FunctionName", "SELECT age, count(*) FROM users GROUP BY age ORDER BY count", "(count *)"},
     {"ExpressionUsesTheColumn", "SELECT name AS age FROM users ORDER BY age + 1", "(+ age 1)"},
     {"ConstantExpression", "SELECT id FROM users ORDER BY 1 + 1", "(+ 1 1)"},
     {"Aggregate", "SELECT age, count(*) FROM users GROUP BY age ORDER BY 2, age", "(count *), age"},
@@ -2625,6 +2637,67 @@ const TextCase kSortCases[] = {
      "name, age, name"},
 };
 INSTANTIATE_TEST_SUITE_P(Sorting, BinderOrderByTest, ::testing::ValuesIn(kSortCases), CaseName);
+
+// -------------------------------------------------------------------------
+// Names of the columns in a SELECT list
+// -------------------------------------------------------------------------
+
+class BinderColumnNameTest : public BinderSelectFixture,
+                             public ::testing::WithParamInterface<TextCase> {};
+
+// The names that Postgres shows above the result, separated by commas.
+TEST_P(BinderColumnNameTest, HasNames) {
+  const auto result = Bind(GetParam().sql);
+  std::string names;
+  for (const auto &column : GetSelect(result)->GetSelectColumns()) {
+    if (!names.empty()) names += ",";
+    names += column->GetExpressionName();
+  }
+  EXPECT_EQ(names, GetParam().expected) << GetParam().sql;
+}
+
+const TextCase kColumnNameCases[] = {
+    {"Alias", "SELECT id AS x, count(*) AS n FROM users GROUP BY id", "x,n"},
+    {"Column", "SELECT id, u.age FROM users u", "id,age"},
+    {"Star", "SELECT * FROM users", "id,name,age,active"},
+    {"StarOfSubquery", "SELECT * FROM (SELECT count(*), max(age) AS m, 1 FROM users) r",
+     "count,m,?column?"},
+    {"Aggregates", "SELECT count(*), count(id), sum(age), min(age), max(age), avg(age) FROM users",
+     "count,count,sum,min,max,avg"},
+    {"FunctionInUpperCase", "SELECT COUNT(*) FROM users", "count"},
+    {"Coalesce", "SELECT COALESCE(age, 0), NULLIF(age, 1) FROM users", "coalesce,nullif"},
+    {"Exists", "SELECT EXISTS (SELECT 1), NOT EXISTS (SELECT 1)", "exists,?column?"},
+    {"Constants", "SELECT 1, -1, 1.5, 'x', NULL, true",
+     "?column?,?column?,?column?,?column?,?column?,?column?"},
+    {"Operators", "SELECT age + 1, -age, age > 1, name || 'x', NOT active FROM users",
+     "?column?,?column?,?column?,?column?,?column?"},
+    {"Conditions", "SELECT age IS NULL, age IN (1, 2), id IN (SELECT 1), active OR true FROM users",
+     "?column?,?column?,?column?,?column?"},
+    {"FunctionInOperator", "SELECT max(age) + 1 FROM users", "?column?"},
+    // a cast keeps the name inside it, or uses the name of its type
+    {"CastOfColumn", "SELECT id::text, u.age::bigint FROM users u", "id,age"},
+    {"CastOfFunction", "SELECT max(age)::bigint FROM users", "max"},
+    {"CastOfConstant", "SELECT 5::int, 5::bigint, '5'::text, '5'::varchar",
+     "int4,int8,text,varchar"},
+    {"CastOfOperator", "SELECT (age + 1)::bigint FROM users", "int8"},
+    {"CastOfCast", "SELECT 5::int::bigint, age::int::bigint FROM users", "int8,age"},
+    // the same for CASE and its ELSE
+    {"Case", "SELECT CASE WHEN active THEN age END FROM users", "case"},
+    {"CaseElseColumn", "SELECT CASE WHEN active THEN 1 ELSE age END FROM users", "age"},
+    {"CaseElseFunction", "SELECT CASE WHEN count(*) > 1 THEN 1 ELSE max(age) END FROM users",
+     "max"},
+    {"CaseElseConstant", "SELECT CASE WHEN active THEN 1 ELSE 2 END FROM users", "case"},
+    {"CaseElseCast", "SELECT CASE WHEN active THEN 1 ELSE 2::int END FROM users", "case"},
+    {"CastOfCase", "SELECT (CASE WHEN active THEN 1 END)::bigint FROM users", "int8"},
+    // a subquery is called like its column
+    {"SubqueryColumn", "SELECT (SELECT id FROM orders LIMIT 1)", "id"},
+    {"SubqueryFunction", "SELECT (SELECT max(id) FROM orders) FROM users", "max"},
+    {"SubqueryAlias", "SELECT (SELECT max(id) AS m FROM orders) FROM users", "m"},
+    {"SubqueryConstant", "SELECT (SELECT 1), (SELECT 1)::bigint", "?column?,?column?"},
+    {"SubqueryInSubquery", "SELECT (SELECT (SELECT max(id) FROM orders))", "max"},
+};
+INSTANTIATE_TEST_SUITE_P(ColumnNames, BinderColumnNameTest, ::testing::ValuesIn(kColumnNameCases),
+                         CaseName);
 
 // -------------------------------------------------------------------------
 // Binder: the subquery flag

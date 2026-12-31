@@ -73,8 +73,8 @@ public:
 
   hash_t Hash() const override;
 
-  bool operator==(const AbstractExpression &rhs) const override {
-    if (!AbstractExpression::operator==(rhs)) return false;
+  bool EqualsIgnoringAlias(const AbstractExpression &rhs) const override {
+    if (!AbstractExpression::EqualsIgnoringAlias(rhs)) return false;
     auto const &other = dynamic_cast<const FunctionExpression &>(rhs);
     return GetFuncName() == other.GetFuncName() && GetNamespaceName() == other.GetNamespaceName();
   }
@@ -90,9 +90,6 @@ public:
     if (namespace_name_.empty()) { return func_name_.GetIdentifierName(); }
     return namespace_name_ + "." + func_name_;
   }
-
-  /** Like Postgres, the column header is the bare function name, without the schema. */
-  void DeriveExpressionName() override { SetExpressionName(func_name_.GetIdentifierName()); }
 
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override;
 

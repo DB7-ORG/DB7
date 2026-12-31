@@ -867,6 +867,68 @@ std::unique_ptr<SelectStatement> PostgresParser::SelectTransform(ParseResult *pa
   return result;
 }
 
+// The name of a column in a SELECT list, also when it has no AS.
+static std::string ColumnName(ResTarget *target);
+
+// How good a name is. A cast and CASE only use their own name if there is no better one inside.
+enum class NameStrength { NONE, WEAK, STRONG };
+
+// The same rules as FigureColnameInternal in Postgres. Leaves name alone if it returns NONE.
+static NameStrength FindColumnName(Node *node, std::string *name) {
+  if (node == nullptr) return NameStrength::NONE;
+
+  switch (nodeTag(node)) {
+  case T_ColumnRef: { // u.id is called id
+    auto *last = static_cast<Node *>(llast(reinterpret_cast<ColumnRef *>(node)->fields));
+    if (nodeTag(last) != T_String) return NameStrength::NONE; // *
+    *name = strVal(last);
+    return NameStrength::STRONG;
+  }
+  case T_FuncCall:
+    *name = strVal(llast(reinterpret_cast<FuncCall *>(node)->funcname));
+    return NameStrength::STRONG;
+  case T_CoalesceExpr: *name = "coalesce"; return NameStrength::STRONG;
+  case T_RowExpr: *name = "row"; return NameStrength::STRONG;
+  case T_A_Expr:
+    if (reinterpret_cast<A_Expr *>(node)->kind != AEXPR_NULLIF) return NameStrength::NONE;
+    *name = "nullif";
+    return NameStrength::STRONG;
+  case T_SubLink: {
+    auto *link = reinterpret_cast<SubLink *>(node);
+    if (link->subLinkType == EXISTS_SUBLINK) {
+      *name = "exists";
+      return NameStrength::STRONG;
+    }
+    if (link->subLinkType != EXPR_SUBLINK) return NameStrength::NONE; // IN
+    // (SELECT max(id) FROM users) is called max
+    List *targets = reinterpret_cast<SelectStmt *>(link->subselect)->targetList;
+    if (targets == nullptr) return NameStrength::NONE;
+    *name = ColumnName(static_cast<ResTarget *>(linitial(targets)));
+    return NameStrength::STRONG;
+  }
+  case T_CaseExpr: {
+    auto *default_result = reinterpret_cast<Node *>(reinterpret_cast<CaseExpr *>(node)->defresult);
+    if (FindColumnName(default_result, name) == NameStrength::STRONG) return NameStrength::STRONG;
+    *name = "case";
+    return NameStrength::WEAK;
+  }
+  case T_TypeCast: { // id::text is called id, and 5::text is called text
+    auto *cast = reinterpret_cast<TypeCast *>(node);
+    if (FindColumnName(cast->arg, name) == NameStrength::STRONG) return NameStrength::STRONG;
+    *name = strVal(llast(cast->typeName->names));
+    return NameStrength::WEAK;
+  }
+  default: return NameStrength::NONE;
+  }
+}
+
+static std::string ColumnName(ResTarget *target) {
+  if (target->name != nullptr) return target->name; // AS
+  std::string name = "?column?";
+  FindColumnName(target->val, &name);
+  return name;
+}
+
 // Postgres.SelectStmt.targetList -> noisepage.SelectStatement.select_
 std::vector<ManagedPointer<AbstractExpression>>
 PostgresParser::TargetTransform(ParseResult *parse_result, List *root) {
@@ -877,6 +939,7 @@ PostgresParser::TargetTransform(ParseResult *parse_result, List *root) {
   for (int i = 0; i < list_length(root); i++) {
     auto *target = static_cast<ResTarget *>(list_nth(root, i));
     auto expr = ExprTransform(parse_result, target->val, target->name);
+    expr->SetExpressionName(ColumnName(target));
     auto expr_managed = ManagedPointer(expr);
     parse_result->AddExpression(std::move(expr));
     result.emplace_back(expr_managed);

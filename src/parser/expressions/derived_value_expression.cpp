@@ -18,8 +18,8 @@ hash_t DerivedValueExpression::Hash() const {
   return hash;
 }
 
-bool DerivedValueExpression::operator==(const AbstractExpression &rhs) const {
-  if (!AbstractExpression::operator==(rhs)) return false;
+bool DerivedValueExpression::EqualsIgnoringAlias(const AbstractExpression &rhs) const {
+  if (!AbstractExpression::EqualsIgnoringAlias(rhs)) return false;
   auto const &other = dynamic_cast<const DerivedValueExpression &>(rhs);
   if (GetTupleIdx() != other.GetTupleIdx()) return false;
   return GetValueIdx() == other.GetValueIdx();

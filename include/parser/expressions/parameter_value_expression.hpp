@@ -67,8 +67,8 @@ public:
 
   hash_t Hash() const override;
 
-  bool operator==(const AbstractExpression &rhs) const override {
-    if (!AbstractExpression::operator==(rhs)) return false;
+  bool EqualsIgnoringAlias(const AbstractExpression &rhs) const override {
+    if (!AbstractExpression::EqualsIgnoringAlias(rhs)) return false;
     auto const &other = dynamic_cast<const ParameterValueExpression &>(rhs);
     return GetValueIdx() == other.GetValueIdx();
   }

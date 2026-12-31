@@ -206,8 +206,8 @@ hash_t ConstantValueExpression::Hash() const {
   DB7_UNREACHABLE();
 }
 
-bool ConstantValueExpression::operator==(const AbstractExpression &other) const {
-  if (!AbstractExpression::operator==(other)) return false;
+bool ConstantValueExpression::EqualsIgnoringAlias(const AbstractExpression &other) const {
+  if (!AbstractExpression::EqualsIgnoringAlias(other)) return false;
   const auto &other_cve = dynamic_cast<const ConstantValueExpression &>(other);
 
   if (IsNull() != other_cve.IsNull()) return false;
@@ -231,7 +231,7 @@ bool ConstantValueExpression::operator==(const AbstractExpression &other) const 
 
   case SqlTypeId::Decimal:
     // Decimal<T> converts to its underlying integer; the scales are equal because
-    // AbstractExpression::operator== already compared the full types
+    // AbstractExpression::EqualsIgnoringAlias already compared the full types
     return type.precision <= 18 ? Peek<Decimal64>() == other_cve.Peek<Decimal64>()
                                 : Peek<Decimal128>() == other_cve.Peek<Decimal128>();
 

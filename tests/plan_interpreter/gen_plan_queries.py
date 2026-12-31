@@ -651,7 +651,10 @@ def errors():
               "SELECT u.id FROM users u ORDER BY {s}, u.id", "SELECT sum({s}) FROM users u", "SELECT count(*) FROM users u GROUP BY {s}",
               "SELECT u.id FROM users u JOIN customer c ON c.id = {s}", "SELECT d.x FROM (SELECT {s} AS x FROM users u) d", "SELECT u.id, {s} + {s} FROM users u",
               "SELECT u.id, (SELECT max({s}) FROM customer) FROM users u", "SELECT u.id FROM users u WHERE u.id IN ({s}, 1)"]
-    yield "one row or an error", [fill(p, s=s) for p, s in itertools.product(places, many + one)] + [
+    yield "one row or an error", [fill(p, s=s) for p, s in itertools.product(places, many + one)]
+    # Without outer rows, Postgres sometimes runs the subquery anyway and fails. Not failing is right
+    # too, so those are left out.
+    yield "no outer rows, so no error", [
         fill(p, s=s).replace("users u", "(SELECT id, x AS age FROM no_rows) u") for p, s in itertools.product(places, many)]
 
 
@@ -1045,7 +1048,7 @@ def main():
         good, bad = check(new, may_fail=title == "one row or an error")
         # Almost nothing can go wrong in a query without rows, so only some of them are kept.
         empty = [query for query, has_answer in good if not has_answer]
-        kept = set(empty[::5])
+        kept = set(empty if title == "no outer rows, so no error" else empty[::5])
         good = [query for query, has_answer in good if has_answer or query in kept]
         out += ["", f"-- {title}"] + good
         print(f"{len(good):6} {title}" + (f"   (left out: {bad})" if bad else ""))

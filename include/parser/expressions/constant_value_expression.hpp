@@ -85,7 +85,7 @@ public:
 
   hash_t Hash() const override;
 
-  bool operator==(const AbstractExpression &other) const override;
+  bool EqualsIgnoringAlias(const AbstractExpression &other) const override;
 
   /**
    * Copies this ConstantValueExpression
@@ -107,12 +107,6 @@ public:
     assert(children.empty() && "ConstantValueExpression should have 0 children");
     (void)children;
     return Copy();
-  }
-
-  void DeriveExpressionName() override {
-    if (!this->GetAliasName().empty()) {
-      this->SetExpressionName(this->GetAliasName().GetIdentifierName());
-    }
   }
 
   /**

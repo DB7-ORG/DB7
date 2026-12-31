@@ -24,7 +24,7 @@ class CatalogAccessor;
 namespace binder {
 
 struct NestedColumn {
-  Identifier name; // empty if it has none, e.g. count(*) without an alias
+  Identifier name; // like Postgres, e.g. count for count(*) without an alias
   SqlType type;
 };
 

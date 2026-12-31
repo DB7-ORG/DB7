@@ -62,7 +62,7 @@ public:
   /** Hashes the expression **/
   hash_t Hash() const override;
 
-  bool operator==(const AbstractExpression &rhs) const override;
+  bool EqualsIgnoringAlias(const AbstractExpression &rhs) const override;
 
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override;
 

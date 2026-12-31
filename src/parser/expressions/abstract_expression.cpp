@@ -68,26 +68,14 @@ hash_t AbstractExpression::Hash() const {
   return hash;
 }
 
-bool AbstractExpression::operator==(const AbstractExpression &rhs) const {
+bool AbstractExpression::EqualsIgnoringAlias(const AbstractExpression &rhs) const {
   if (expression_type_ != rhs.expression_type_) return false;
-  // Since AliasType has an == function but not a != function, we need to
-  // negate the output of the == comparison
-  if (!(alias_ == rhs.alias_)) return false;
-  if (expression_name_ != rhs.expression_name_) return false;
   if (depth_ != rhs.depth_) return false;
   if (has_subquery_ != rhs.has_subquery_) return false;
   if (children_.size() != rhs.children_.size()) return false;
   for (size_t i = 0; i < children_.size(); i++)
     if (*(children_[i]) != *(rhs.children_[i])) return false;
   return SqlType::SameType(return_value_type_, rhs.return_value_type_);
-}
-
-bool AbstractExpression::EqualsIgnoringAlias(const AbstractExpression &rhs) const {
-  if (expression_type_ != rhs.expression_type_) return false; // cheap check before copying
-  const auto copy = Copy();
-  copy->alias_ = rhs.alias_;
-  copy->expression_name_ = rhs.expression_name_;
-  return *copy == rhs;
 }
 
 std::vector<ManagedPointer<AbstractExpression>> AbstractExpression::GetChildren() const {
@@ -276,16 +264,6 @@ int AbstractExpression::DeriveDepth() {
     }
   }
   return depth_;
-}
-
-void AbstractExpression::DeriveExpressionName() {
-  // If alias exists, it will be used in TrafficCop
-  if (!alias_.Empty()) {
-    expression_name_ = alias_.GetName().GetIdentifierName();
-    return;
-  }
-  // TODO(WAN): I don't understand why we need to derive an expression name at
-  // all. And aliases are known early.
 }
 
 DEFINE_JSON_BODY_DECLARATIONS(AbstractExpression);

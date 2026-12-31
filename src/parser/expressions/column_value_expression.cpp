@@ -26,7 +26,7 @@ hash_t ColumnValueExpression::Hash() const {
   return hash;
 }
 
-bool ColumnValueExpression::operator==(const AbstractExpression &rhs) const {
+bool ColumnValueExpression::EqualsIgnoringAlias(const AbstractExpression &rhs) const {
   if (GetExpressionType() != rhs.GetExpressionType()) return false;
   if (!SqlType::SameType(GetReturnValueType(), rhs.GetReturnValueType())) return false;
 
@@ -35,15 +35,7 @@ bool ColumnValueExpression::operator==(const AbstractExpression &rhs) const {
   if (GetTableAlias() != other.GetTableAlias()) return false;
   if (GetColumnOid() != other.GetColumnOid()) return false;
   if (GetTableOid() != other.GetTableOid()) return false;
-  if (!(GetAlias() == rhs.GetAlias())) return false;
   return GetDatabaseOid() == other.GetDatabaseOid();
-}
-
-void ColumnValueExpression::DeriveExpressionName() {
-  if (!(this->GetAlias().Empty()))
-    this->SetExpressionName(this->GetAlias().GetName().GetIdentifierName());
-  else
-    this->SetExpressionName(column_name_.GetIdentifierName());
 }
 
 nlohmann::json ColumnValueExpression::ToJson() const {

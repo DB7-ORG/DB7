@@ -236,13 +236,6 @@ protected:
         alias_(other.alias_), return_value_type_(other.return_value_type_), depth_(other.depth_),
         has_subquery_(other.has_subquery_) {}
 
-  /**
-   * @param expression_name Set the expression name of the current expression
-   */
-  void SetExpressionName(std::string expression_name) {
-    expression_name_ = std::move(expression_name);
-  }
-
 public:
   /**
    * @param return_value_type Set the return value type of the current
@@ -273,18 +266,25 @@ public:
   /**
    * Logical equality check.
    * @param rhs other
-   * @return true if the two expressions are logically equal
+   * @return true if the two expressions are logically equal and have the same alias and name
    */
-  virtual bool operator==(const AbstractExpression &rhs) const;
+  bool operator==(const AbstractExpression &rhs) const {
+    return alias_ == rhs.alias_ && expression_name_ == rhs.expression_name_ &&
+           EqualsIgnoringAlias(rhs);
+  }
 
-  bool EqualsIgnoringAlias(const AbstractExpression &rhs) const;
+  /**
+   * Whether both compute the same value, whatever they are called: age AS x matches GROUP BY age.
+   * Subclasses with more fields override this one, and operator== uses it.
+   */
+  virtual bool EqualsIgnoringAlias(const AbstractExpression &rhs) const;
 
   /**
    * Logical inequality check.
    * @param rhs other
    * @return true if the two expressions are logically not equal
    */
-  virtual bool operator!=(const AbstractExpression &rhs) const { return !operator==(rhs); }
+  bool operator!=(const AbstractExpression &rhs) const { return !operator==(rhs); }
 
   /**
    * Creates a deep copy of the current AbstractExpression.
@@ -338,13 +338,18 @@ public:
     return ManagedPointer(children_[index]);
   }
 
-  /** @return Name of the expression. */
+  /**
+   * @return Name of the column that this expression makes, if it is an item of a SELECT list. The
+   * parser sets it: the alias, or a name like "count" or "?column?" if there is none.
+   */
   const std::string &GetExpressionName() const { return expression_name_; }
 
   /**
-   * Walks the expression trees and generate the correct expression name
+   * @param expression_name Set the expression name of the current expression
    */
-  virtual void DeriveExpressionName();
+  void SetExpressionName(std::string expression_name) {
+    expression_name_ = std::move(expression_name);
+  }
 
   /** @return alias name of this abstract expression */
   const Identifier &GetAliasName() const { return alias_.GetName(); }

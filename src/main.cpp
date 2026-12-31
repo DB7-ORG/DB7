@@ -110,7 +110,6 @@ int main3() {
         std::cout << "table: " << select->GetSelectTable()->GetTableName() << "\n";
 
         for (auto column : select->GetSelectColumns()) {
-          column->DeriveExpressionName();
           std::cout << "column: " << column->GetExpressionName() << "\n";
         }
       }

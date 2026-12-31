@@ -63,21 +63,15 @@ void BinderContext::AddNestedTable(
                            ErrorCode::ERRCODE_DUPLICATE_ALIAS);
   }
 
-  // Every column is kept, also when it has no name or the same name as another one: SELECT * must
-  // return all of them, in this order.
+  // Every column is kept, also when it has the same name as another one: SELECT * must return all
+  // of them, in this order.
   std::vector<NestedColumn> columns;
   columns.reserve(select_list.size());
   for (size_t i = 0; i < select_list.size(); i++) {
     const auto &expr = select_list[i];
-    Identifier name;
-    if (i < col_aliases.size()) {
-      name = col_aliases[i].GetName();
-    } else if (!expr->GetAliasName().empty()) {
-      name = expr->GetAlias().GetName();
-    } else if (expr->GetExpressionType() == parser::ExpressionType::COLUMN_VALUE) {
-      name = expr.CastManagedPointerTo<parser::ColumnValueExpression>()->GetColumnName();
-    }
-    columns.push_back({name, expr->GetReturnValueType()});
+    columns.push_back(
+        {i < col_aliases.size() ? col_aliases[i].GetName() : Identifier(expr->GetExpressionName()),
+         expr->GetReturnValueType()});
   }
   nested_table_alias_map_[table_alias] = std::move(columns);
   from_order_.push_back(table_alias);
@@ -326,7 +320,7 @@ void BinderContext::GenerateAllColumnExpressions(
         auto column =
             std::make_unique<parser::ColumnValueExpression>(table_alias, Identifier(col.GetName()));
         column->SetReturnValueType(col.GetType());
-        column->DeriveExpressionName();
+        column->SetExpressionName(col.GetName().GetIdentifierName());
         column->SetDatabaseOID(catalog->GetDatabaseOid());
         column->SetTableOID(table->oid);
         column->SetColumnOID(col.GetColumnId());
@@ -341,7 +335,7 @@ void BinderContext::GenerateAllColumnExpressions(
     for (size_t i = 0; i < columns.size(); i++) {
       auto column = std::make_unique<parser::ColumnValueExpression>(table_alias, columns[i].name);
       column->SetReturnValueType(columns[i].type);
-      column->DeriveExpressionName();
+      column->SetExpressionName(columns[i].name.GetIdentifierName());
       column->SetColumnOID(NestedColumnOid(i));
       column->SetDepth(depth_);
       add_column(std::move(column));

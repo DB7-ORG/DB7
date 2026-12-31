@@ -170,17 +170,7 @@ public:
    */
   hash_t Hash() const override;
 
-  /**
-   * Logical equality check.
-   * @param rhs other
-   * @return true if the two expressions are logically equal
-   */
-  bool operator==(const AbstractExpression &rhs) const override;
-
-  /**
-   * Walks the expression trees and generate the correct expression name
-   */
-  void DeriveExpressionName() override;
+  bool EqualsIgnoringAlias(const AbstractExpression &rhs) const override;
 
   void Accept(ManagedPointer<binder::SqlNodeVisitor> v) override;
 

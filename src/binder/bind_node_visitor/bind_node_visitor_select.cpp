@@ -68,7 +68,6 @@ void BindNodeVisitor::BindSelectList(ManagedPointer<parser::SelectStatement> nod
     // type.
     TypeCoercion::ResolveUnknown(item, SqlType(SqlTypeId::Varchar), *sherpa_);
     item->DeriveReturnValueType();
-    item->DeriveExpressionName();
     items.push_back(item);
   }
   node->SetSelectColumns(items);

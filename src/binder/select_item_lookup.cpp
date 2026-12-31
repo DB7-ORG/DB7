@@ -31,10 +31,17 @@ Expr FindByName(const ManagedPointer<parser::ColumnValueExpression> column,
                 const std::vector<Expr> &select_items) {
   const Identifier &name = column->GetColumnName();
   if (name.empty() || !column->GetTableAlias().Empty()) return nullptr; // t.x is never an alias
+  Expr found = nullptr;
   for (const auto &item : select_items) {
-    if (item->GetExpressionName() == name) return item;
+    if (item->GetExpressionName() != name) continue;
+    // SELECT id, id is fine, because both sort the same way
+    if (found != nullptr && !item->EqualsIgnoringAlias(*found)) {
+      throw BINDER_EXCEPTION(fmt::format("ORDER BY \"{}\" is ambiguous", name.GetIdentifierName()),
+                             ErrorCode::ERRCODE_AMBIGUOUS_COLUMN);
+    }
+    if (found == nullptr) found = item;
   }
-  return nullptr;
+  return found;
 }
 
 } // namespace
